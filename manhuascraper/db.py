@@ -157,6 +157,8 @@ def upsert_series(
             ch = Chapter(source_chapter_id=info.chapter_id, number=info.number, state=DownloadState.MISSING, locked=False)
             series.chapters.append(ch)
             new.append(ch)
+            # Sites sometimes list the same chapter twice; keep one row.
+            existing[info.chapter_id] = ch
         ch.number = info.number
         ch.title = info.title
         ch.url = info.url

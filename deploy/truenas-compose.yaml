@@ -5,7 +5,7 @@
 # tag to the newest release (github.com/Xpoteka/ManhuaScraper/releases), Save.
 services:
   manhuascraper:
-    image: ghcr.io/xpoteka/manhuascraper:0.2.0
+    image: ghcr.io/xpoteka/manhuascraper:0.2.1
     container_name: manhuascraper
     user: "568:568"            # TrueNAS "apps" user; it must own both datasets
     environment:
