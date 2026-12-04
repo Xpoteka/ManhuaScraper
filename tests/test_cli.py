@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import zipfile
 
 import pytest
@@ -10,6 +11,12 @@ from typer.testing import CliRunner
 from manhuascraper.cli import app
 
 runner = CliRunner()
+
+
+def plain(text: str) -> str:
+    """Error output without colours and box borders (CI forces Rich colours on)."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
 
 
 @pytest.fixture
@@ -51,16 +58,16 @@ def test_info_json(env):
 
 def test_info_needs_source_or_url(env):
     result = runner.invoke(app, ["info", "tower"])
-    assert result.exit_code != 0 and "--source" in result.output
+    assert result.exit_code != 0 and "Give --source" in plain(result.output)
     result = runner.invoke(app, ["info", "https://unknown.example/x"])
-    assert result.exit_code != 0 and "No source recognises" in result.output
+    assert result.exit_code != 0 and "No source recognises" in plain(result.output)
 
 
 def test_pages(env):
     out = run("pages", "-s", "demo", "tower", "2")
     assert "https://demo.example/2/0.png" in out and "https://demo.example/2/2.png" in out
     result = runner.invoke(app, ["pages", "-s", "demo", "tower", "42"])
-    assert result.exit_code != 0 and "Chapter 42 not found" in result.output
+    assert result.exit_code != 0 and "Chapter 42 not found" in plain(result.output)
 
 
 def test_add_and_list(env):
