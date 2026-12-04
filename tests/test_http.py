@@ -1,0 +1,128 @@
+"""The shared HTTP client: retries, errors, rate limiting and cookies."""
+
+from __future__ import annotations
+
+import pytest
+
+from manhuascraper.sources import http as http_mod
+from manhuascraper.sources.http import HttpClient, HttpError, RateLimiter
+
+
+class Resp:
+    def __init__(self, status=200, text="", headers=None):
+        self.status_code = status
+        self.text = text
+        self.headers = headers or {}
+
+
+class ScriptedSession:
+    """Plays back a list of responses (or exceptions) in order."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+
+    def request(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    slept = []
+    monkeypatch.setattr(http_mod.time, "sleep", slept.append)
+    return slept
+
+
+def client(script, retries=3):
+    c = HttpClient(rate_limit=0, retries=retries)
+    c.session.close()
+    c.session = ScriptedSession(script)
+    return c
+
+
+def test_returns_first_good_response(sleeps):
+    c = client([Resp(200, "ok")])
+    assert c.get("https://x.example/a", params={"q": 1}).text == "ok"
+    assert c.session.calls == [("GET", "https://x.example/a", {"params": {"q": 1}})]
+    assert sleeps == []
+
+
+def test_retries_server_errors_with_backoff(sleeps):
+    c = client([Resp(503), Resp(502), Resp(200, "ok")])
+    assert c.get("https://x.example").text == "ok"
+    assert sleeps == [1, 2]
+
+
+def test_honours_retry_after(sleeps):
+    c = client([Resp(429, headers={"Retry-After": "7"}), Resp(200)])
+    c.get("https://x.example")
+    assert sleeps == [7.0]
+
+
+def test_gives_up_after_last_retry(sleeps):
+    c = client([Resp(503, "busy")] * 3)
+    with pytest.raises(HttpError) as err:
+        c.get("https://x.example")
+    assert err.value.status == 503 and err.value.body == "busy"
+
+
+def test_client_errors_are_not_retried(sleeps):
+    c = client([Resp(404, "nope")])
+    with pytest.raises(HttpError) as err:
+        c.post("https://x.example/p")
+    assert err.value.status == 404 and "HTTP 404 for https://x.example/p" in str(err.value)
+    assert len(c.session.calls) == 1
+
+
+def test_check_false_returns_error_responses(sleeps):
+    c = client([Resp(403, "cloudflare")])
+    assert c.get("https://x.example", check=False).status_code == 403
+
+
+def test_network_errors_are_retried_then_raised(sleeps):
+    c = client([ConnectionError("reset"), ConnectionError("reset"), ConnectionError("dns")])
+    with pytest.raises(HttpError) as err:
+        c.get("https://x.example")
+    assert err.value.status == 0 and "dns" in err.value.body
+    assert sleeps == [1, 2, 4]
+
+
+def test_network_error_then_success(sleeps):
+    c = client([TimeoutError("slow"), Resp(200, "ok")])
+    assert c.get("https://x.example").text == "ok"
+
+
+def test_rate_limiter_spaces_out_calls(monkeypatch):
+    now = [100.0]
+    slept = []
+    monkeypatch.setattr(http_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(http_mod.time, "sleep", slept.append)
+    limiter = RateLimiter(2.0)  # one call every 0.5 s
+    for _ in range(3):
+        limiter.wait()
+    assert slept == [0.5, 1.0]
+
+
+def test_rate_limit_zero_means_unlimited(monkeypatch):
+    slept = []
+    monkeypatch.setattr(http_mod.time, "sleep", slept.append)
+    limiter = RateLimiter(0)
+    for _ in range(5):
+        limiter.wait()
+    assert slept == []
+
+
+def test_cookie_lookup_tolerates_duplicate_domains():
+    c = HttpClient(rate_limit=0)
+    c.set_cookie("mhub_access", "old", "mangahub.io")
+    c.set_cookie("mhub_access", "new", ".mangahub.io")
+    assert c.cookie("mhub_access") in ("old", "new")
+    assert c.cookie("missing") is None
+    c.close()

@@ -123,8 +123,14 @@ def make_sessionmaker(db_path: str) -> sessionmaker[Session]:
     return sessionmaker(make_engine(db_path), expire_on_commit=False)
 
 
-def upsert_series(session: Session, details: SeriesDetails) -> tuple[Series, list[Chapter]]:
-    """Insert or update a series and its chapters. Returns (series, new_chapters)."""
+def upsert_series(
+    session: Session, details: SeriesDetails, unlocked: list[Chapter] | None = None
+) -> tuple[Series, list[Chapter]]:
+    """Insert or update a series and its chapters. Returns (series, new_chapters).
+
+    Chapters whose premium / early-access lock ended are appended to
+    ``unlocked`` when a list is given.
+    """
     series = session.scalar(
         select(Series).where(Series.source == details.source, Series.source_id == details.series_id)
     )
@@ -161,5 +167,7 @@ def upsert_series(session: Session, details: SeriesDetails) -> tuple[Series, lis
             ch.state = DownloadState.SKIPPED
         elif was_locked and not info.locked and ch.state == DownloadState.SKIPPED:
             ch.state = DownloadState.MISSING  # early access ended
+            if unlocked is not None:
+                unlocked.append(ch)
     session.flush()
     return series, new

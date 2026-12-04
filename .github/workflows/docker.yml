@@ -24,7 +24,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - run: pytest -q --cov=manhuascraper --cov-report=term-missing:skip-covered
 
   docker:
     needs: test

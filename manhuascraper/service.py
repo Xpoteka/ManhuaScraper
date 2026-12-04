@@ -181,9 +181,11 @@ class Library:
         src = self.source(key)
         details = src.get_series(sid)
         with self.Session.begin() as session:
-            series, new = upsert_series(session, details)
+            unlocked: list[Chapter] = []
+            series, new = upsert_series(session, details, unlocked)
             if series.monitored:
-                for ch in new:
+                # New chapters, and early-access ones that just became free.
+                for ch in new + unlocked:
                     if ch.state == DownloadState.MISSING:
                         ch.state = DownloadState.QUEUED
                         ch.queued_at = utcnow()
@@ -191,7 +193,8 @@ class Library:
                 nums = ", ".join(f"{c.number:g}" for c in new[:10]) + ("..." if len(new) > 10 else "")
                 self._event(session, "refreshed", f"{series.title}: {len(new)} new chapter(s) ({nums})", "info", series)
             count = len(new)
-        if count:
+            wake = bool(series.monitored and (new or unlocked))
+        if wake:
             self._wake_worker.set()
         return count
 

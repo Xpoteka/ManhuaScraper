@@ -36,8 +36,8 @@ _IMAGE_TYPES = {
 
 def safe_name(name: str, max_len: int = 150) -> str:
     """Make a string safe for use as a file or folder name on any OS."""
+    name = re.sub(r"\s+", " ", name)  # tabs and newlines become spaces first
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip().rstrip(".")
-    name = re.sub(r"\s+", " ", name)
     return name[:max_len] or "Untitled"
 
 
