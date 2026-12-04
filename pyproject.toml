@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "manhuascraper"
+version = "0.1.0"
+description = "A Sonarr-like indexer and scraper for manhua"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "curl_cffi>=0.7",
+    "selectolax>=1.0",
+    "sqlalchemy>=2.0",
+    "typer>=0.12",
+    "cryptography>=42",
+    "pillow>=10",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+manhuascraper = "manhuascraper.cli:app"
+
+# Third-party source plugins register themselves here:
+# [project.entry-points."manhuascraper.sources"]
+# mysite = "my_package.module:MySiteSource"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
