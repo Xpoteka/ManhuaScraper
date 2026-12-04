@@ -148,7 +148,7 @@ def upsert_series(session: Session, details: SeriesDetails) -> tuple[Series, lis
     for info in details.chapters:
         ch = existing.get(info.chapter_id)
         if ch is None:
-            ch = Chapter(source_chapter_id=info.chapter_id, number=info.number)
+            ch = Chapter(source_chapter_id=info.chapter_id, number=info.number, state=DownloadState.MISSING, locked=False)
             series.chapters.append(ch)
             new.append(ch)
         ch.number = info.number

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ManhuaScraper</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="menu-toggle" id="menuToggle" aria-label="Menu">☰</button>
+    <a href="#/" class="logo"><img src="/favicon.svg" alt=""> ManhuaScraper</a>
+    <form class="top-search" id="topSearch">
+      <input type="search" id="topSearchInput" placeholder="Search your library…" autocomplete="off">
+    </form>
+    <div class="top-status" id="topStatus"></div>
+  </header>
+
+  <nav class="sidebar" id="sidebar">
+    <a href="#/" data-nav="series"><span class="ico">▤</span> Series</a>
+    <a href="#/add" data-nav="add" class="sub"><span class="ico">＋</span> Add New</a>
+    <a href="#/activity" data-nav="activity"><span class="ico">⇣</span> Activity <span class="badge" id="queueBadge" hidden></span></a>
+    <a href="#/history" data-nav="history" class="sub"><span class="ico">↺</span> History</a>
+    <a href="#/settings" data-nav="settings"><span class="ico">⚙</span> Settings</a>
+  </nav>
+
+  <main id="view" class="view"></main>
+  <div id="toasts" class="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -57,13 +57,17 @@ class HttpClient:
         self.session.headers.update(DEFAULT_HEADERS)
         self.limiter = RateLimiter(rate_limit)
         self.retries = retries
+        # curl_cffi sessions are not thread-safe; the web UI and the download
+        # worker share one client per source, so requests take turns.
+        self._lock = threading.Lock()
 
     def request(self, method: str, url: str, *, check: bool = True, **kwargs: Any) -> cffi.Response:
         last_exc: Exception | None = None
         for attempt in range(self.retries):
             self.limiter.wait()
             try:
-                resp = self.session.request(method, url, **kwargs)
+                with self._lock:
+                    resp = self.session.request(method, url, **kwargs)
             except Exception as exc:  # network errors
                 last_exc = exc
             else:

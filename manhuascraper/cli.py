@@ -106,5 +106,55 @@ def list_series() -> None:
             typer.echo(f"{s.id:4} {s.source:12} {len(s.chapters):5} ch  {s.title}")
 
 
+@app.command()
+def serve(
+    host: str = typer.Option("0.0.0.0", envvar="MANHUASCRAPER_HOST"),
+    port: int = typer.Option(8787, envvar="MANHUASCRAPER_PORT"),
+) -> None:
+    """Run the web UI, download worker and monitor."""
+    import logging
+
+    import uvicorn
+
+    from .web import create_app
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    uvicorn.run(create_app(), host=host, port=port, log_level="info")
+
+
+@app.command()
+def download(
+    series: str = typer.Argument(..., help="Series id or a URL from the site"),
+    chapters: str = typer.Argument(..., help="Chapter numbers: 1,2,5-10"),
+    source: str | None = typer.Option(None, "--source", "-s"),
+) -> None:
+    """Add a series (index only) and download the given chapters right now."""
+    from sqlalchemy import select as sa_select
+
+    from .db import Chapter, Series as SeriesRow
+    from .service import Library, MonitorMode
+
+    src, sid = _resolve(source, series)
+    lib = Library()
+    series_id = lib.add_series(src.key, sid, MonitorMode.NONE)
+    wanted: set[float] = set()
+    for part in chapters.split(","):
+        if "-" in part:
+            a, b = part.split("-", 1)
+            wanted.update(x for x in range(int(float(a)), int(float(b)) + 1))
+        elif part.strip():
+            wanted.add(float(part))
+    with lib.Session() as session:
+        title = session.get(SeriesRow, series_id).title
+        ids = session.scalars(sa_select(Chapter.id).where(Chapter.series_id == series_id, Chapter.number.in_(wanted))).all()
+    lib.set_chapters_state(list(ids), True)
+    typer.echo(f"{title}: downloading {len(ids)} chapter(s) to {lib.settings.library_dir}")
+    while lib.process_one():
+        pass
+    with lib.Session() as session:
+        for c in session.scalars(sa_select(Chapter).where(Chapter.id.in_(ids)).order_by(Chapter.number)):
+            typer.echo(f"  {c.number:g}: {c.state.value} {c.file_path or c.error or ''}")
+
+
 if __name__ == "__main__":
     app()

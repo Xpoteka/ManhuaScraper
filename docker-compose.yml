@@ -1,0 +1,12 @@
+services:
+  manhuascraper:
+    build: .
+    image: manhuascraper:latest
+    container_name: manhuascraper
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./config:/config
+      - ./library:/library   # point Komga / Kavita at this folder
+    # user: "1000:1000"        # run as your own user so files in ./library are yours
+    restart: unless-stopped

@@ -2,7 +2,14 @@
 
 A Sonarr-like indexer and downloader for manhua. Manhua rarely have torrents or ready-made CBZ releases, so ManhuaScraper scrapes the chapters itself: you add a series, it indexes the metadata (cover, authors, genres, status) and every chapter, watches for new ones, and downloads the pages into CBZ files that Komga or Kavita can read.
 
-> Status: early development. Step 1 (sources and library database) is in place; downloading, monitoring and the web UI are next.
+Features:
+
+- Sonarr-style web UI: poster library, series pages with every chapter and its status, search to add series, download queue, history and settings
+- Indexes title, cover, authors, artists, genres, status, description and alternative titles
+- Downloads chapters as CBZ with a `ComicInfo.xml`, in a folder layout Komga and Kavita read directly
+- Monitors series and downloads new chapters automatically (default: every 60 minutes)
+- Retries failed downloads, skips premium / early-access chapters until they unlock
+- Each site is a plugin, so new sites are one module
 
 ## Supported sites
 
@@ -13,18 +20,43 @@ A Sonarr-like indexer and downloader for manhua. Manhua rarely have torrents or 
 
 Sites are plugins, see [Adding a site](#adding-a-site).
 
-## Quick start
+## Run with Docker
+
+```bash
+git clone https://github.com/Xpoteka/ManhuaScraper && cd ManhuaScraper
+docker compose up -d --build
+```
+
+Then open http://localhost:8787. Downloads go to `./library`, the database and settings to `./config`.
+
+## Run with Python
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e .
+manhuascraper serve            # web UI on http://localhost:8787
+```
 
+## Command line
+
+```bash
 manhuascraper sources                                   # list sites
 manhuascraper search mangahub "martial peak"            # search a site
 manhuascraper info https://mangahub.io/manga/martial-peak   # metadata + chapters
 manhuascraper pages -s mangahub martial-peak 1          # page image URLs of chapter 1
 manhuascraper add https://asurascans.com/comics/<slug>  # add to the library
 manhuascraper list                                      # series in the library
+manhuascraper download -s mangahub martial-peak 1-3     # download chapters right now
+```
+
+## Library layout
+
+```
+library/
+  Martial Peak/
+    cover.jpg
+    Martial Peak - Ch. 0001.cbz
+    Martial Peak - Ch. 0001.5.cbz
 ```
 
 Settings come from environment variables:
@@ -33,6 +65,7 @@ Settings come from environment variables:
 | --- | --- | --- |
 | `MANHUASCRAPER_DATA` | `./data` | Database and app data |
 | `MANHUASCRAPER_LIBRARY` | `$MANHUASCRAPER_DATA/library` | Where CBZ files go |
+| `MANHUASCRAPER_PORT` | `8787` | Web UI port |
 
 ## Adding a site
 
@@ -63,12 +96,14 @@ mysite = "my_package.mysite:MySite"
 
 `self.http` is a rate-limited client with a browser TLS fingerprint (curl_cffi), which gets through most Cloudflare checks.
 
-## Roadmap
+## Development
 
-1. Sources and library database ✅
-2. Downloader: pages to CBZ with ComicInfo.xml, retries, queue
-3. Monitoring: scheduled checks for new chapters
-4. Web UI (Sonarr style) and Docker image
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+Parser tests use trimmed real responses in `tests/fixtures/`. When a site changes, capture a new response there and fix the parser in `manhuascraper/sources/`.
 
 ## Disclaimer
 
