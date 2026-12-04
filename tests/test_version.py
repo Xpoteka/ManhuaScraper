@@ -14,4 +14,4 @@ def test_versions_agree():
     assert project == __version__
     compose = (ROOT / "deploy" / "truenas-compose.yaml").read_text()
     tag = re.search(r"image:\s*ghcr\.io/xpoteka/manhuascraper:(\S+)", compose).group(1)
-    assert tag == __version__, "deploy/truenas-compose.yaml should pin the current release"
+    assert tag in ("stable", __version__), "deploy/truenas-compose.yaml should use :stable or the current release"

@@ -59,6 +59,6 @@ To test against the live sites, run the CLI (`manhuascraper info ...`, `manhuasc
 1. `pytest` with coverage.
 2. Builds the Docker image for amd64 and arm64, and smoke-tests it the way TrueNAS runs it (as user 568 with mounted folders): the API answers, the sources load, the UI is served and the database is created.
 3. On `main`, pushes `ghcr.io/xpoteka/manhuascraper:latest` and `:sha-<commit>`.
-4. Release: when the version in `pyproject.toml` has no GitHub Release yet, tags that image `:X.Y.Z` and `:X.Y`, and creates the release `vX.Y.Z` with generated notes and the TrueNAS update steps.
+4. Release: when the version in `pyproject.toml` has no GitHub Release yet, tags that image `:X.Y.Z`, `:X.Y` and `:stable`, and creates the release `vX.Y.Z` with generated notes and the TrueNAS update steps.
 
-To release a version, bump `version` in `pyproject.toml`, `manhuascraper/__init__.py` and the image tag in `deploy/truenas-compose.yaml` (a test checks they agree) and push to `main`. CI does the rest. Pushing a `vX.Y.Z` tag yourself works too.
+To release a version, bump `version` in `pyproject.toml`, `manhuascraper/__init__.py` (a test checks they agree) and push to `main`. CI does the rest. Pushing a `vX.Y.Z` tag yourself works too.
