@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -147,7 +146,10 @@ class Library:
     def _unique_folder(self, session: Session, title: str) -> str:
         base = safe_name(title)
         name, n = base, 2
-        while session.scalar(select(Series.id).where(Series.folder == name)):
+        # Skip names used by another series, or folders already on disk
+        # (another tool's files must never mix with ours).
+        while (session.scalar(select(Series.id).where(Series.folder == name))
+               or (self.settings.library_dir / name).exists()):
             name = f"{base} ({n})"
             n += 1
         return name
@@ -207,11 +209,33 @@ class Library:
             if series is None:
                 raise KeyError(series_id)
             folder = self.downloader.series_dir(series)
+            files = [c.file_path for c in series.chapters if c.file_path]
             title = series.title
             session.delete(series)
             self._event(session, "deleted", f"Removed {title}" + (" and its files" if delete_files else ""), "warning")
-        if delete_files and folder.exists() and folder.resolve().is_relative_to(self.settings.library_dir.resolve()):
-            shutil.rmtree(folder)
+        if delete_files:
+            self._delete_series_files(folder, files)
+
+    def _delete_series_files(self, folder: Path, files: list[str]) -> None:
+        """Delete only what we downloaded: our chapter files and cover.
+
+        The folder itself goes only if that leaves it empty, and the library
+        root is never touched, so other tools' files are safe.
+        """
+        library = self.settings.library_dir.resolve()
+        folder = folder.resolve()
+        if folder == library or not folder.is_relative_to(library) or not folder.is_dir():
+            return
+        for rel in files:
+            path = (library / rel).resolve()
+            if path.parent == folder and path.is_file():
+                path.unlink()
+        for cover in folder.glob("cover.*"):
+            cover.unlink()
+        try:
+            folder.rmdir()
+        except OSError:
+            log.info("Kept %s: it still holds files ManhuaScraper did not download", folder)
 
     def set_chapters_state(self, chapter_ids: list[int], queue: bool) -> int:
         """Queue chapters for download, or un-queue them."""

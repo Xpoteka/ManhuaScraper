@@ -155,8 +155,10 @@ def test_web_api(lib):
     assert "ManhuaScraper" in client.get("/").text
     assert client.get("/api/nope").status_code == 404
 
+    folder = lib.settings.library_dir / "The Tower Return"
+    (folder / "from another tool.cbz").write_bytes(b"x")
     assert client.delete(f"/api/series/{sid}", params={"delete_files": True}).status_code == 204
-    assert not (lib.settings.library_dir / "The Tower Return").exists()
+    assert [p.name for p in folder.iterdir()] == ["from another tool.cbz"]
 
 
 def test_unscramble_restores_tiles():
@@ -175,3 +177,23 @@ def test_unscramble_restores_tiles():
     for i, c in enumerate(colors):
         px = out.getpixel(((i % 2) * 10 + 5, (i // 2) * 10 + 5))
         assert all(abs(a - b) < 8 for a, b in zip(px, c)), (i, px, c)
+
+
+def test_delete_files_removes_own_folder_but_never_the_library(lib):
+    sid = lib.add_series("fake", "tower", MonitorMode.ALL)
+    drain(lib)
+    folder = lib.settings.library_dir / "The Tower Return"
+    assert folder.exists()
+    lib.delete_series(sid, delete_files=True)
+    assert not folder.exists()
+    (lib.settings.library_dir / "other.cbz").write_bytes(b"x")
+    lib._delete_series_files(lib.settings.library_dir, ["other.cbz"])
+    assert (lib.settings.library_dir / "other.cbz").exists()
+
+
+def test_new_series_never_reuses_an_existing_folder(lib):
+    (lib.settings.library_dir / "The Tower Return").mkdir(parents=True)
+    sid = lib.add_series("fake", "tower", MonitorMode.NONE)
+    with lib.Session() as s:
+        from manhuascraper.db import Series
+        assert s.get(Series, sid).folder == "The Tower Return (2)"
