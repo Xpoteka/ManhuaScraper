@@ -107,15 +107,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          if gh release view "v$v" >/dev/null 2>&1; then
-            echo "Release v$v already exists, nothing to do."; exit 0
-          fi
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manhuascraper"
-          docker buildx imagetools create -t "$image:$v" -t "$image:${v%.*}" "$image:sha-${GITHUB_SHA::7}"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            # Keep :stable on the newest release (TrueNAS shows "Update available" when it moves).
+            docker buildx imagetools create -t "$image:stable" "$image:$v"
+            echo "Release v$v already exists."; exit 0
+          fi
+          docker buildx imagetools create -t "$image:$v" -t "$image:${v%.*}" -t "$image:stable" "$image:sha-${GITHUB_SHA::7}"
           {
             echo "Docker image: \`$image:$v\`"
             echo
-            echo "**Update on TrueNAS:** Apps > manhuascraper > Edit, change the end of the \`image:\` line to \`:$v\`, Save."
+            echo "**Update on TrueNAS:** with the recommended \`:stable\` tag, TrueNAS shows *Update available* for this release; click **Update**. With a pinned tag, use Apps > manhuascraper > Edit, change it to \`:$v\`, Save."
             echo
           } > notes.md
           gh release create "v$v" --target "$GITHUB_SHA" --title "ManhuaScraper $v" --notes-file notes.md --generate-notes
