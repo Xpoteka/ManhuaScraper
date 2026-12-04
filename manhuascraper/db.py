@@ -82,12 +82,27 @@ class Chapter(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    state: Mapped[DownloadState] = mapped_column(Enum(DownloadState), default=DownloadState.MISSING)
+    state: Mapped[DownloadState] = mapped_column(Enum(DownloadState), default=DownloadState.MISSING, index=True)
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     file_path: Mapped[str | None] = mapped_column(String(1000))
     page_count: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
 
     series: Mapped[Series] = relationship(back_populates="chapters")
+
+
+class Event(Base):
+    """Activity history shown in the UI."""
+
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    level: Mapped[str] = mapped_column(String(16), default="info")  # info, success, warning, error
+    kind: Mapped[str] = mapped_column(String(32))  # added, refreshed, grabbed, downloaded, failed, deleted
+    series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id", ondelete="SET NULL"), index=True)
+    chapter_id: Mapped[int | None] = mapped_column(ForeignKey("chapters.id", ondelete="SET NULL"))
+    message: Mapped[str] = mapped_column(Text)
 
 
 def make_engine(db_path: str):

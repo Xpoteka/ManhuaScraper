@@ -3,13 +3,12 @@
 import base64
 import json
 import os
-from html import escape
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from manhuascraper import sources
 from manhuascraper.db import DownloadState, make_sessionmaker, upsert_series
-from manhuascraper.sources.asurascans import AsuraScans, strip_suffix, unwrap_astro
+from manhuascraper.sources.asurascans import AsuraScans, strip_suffix
 from manhuascraper.sources.base import SeriesStatus
 from manhuascraper.sources.mangahub import MangaHub, decrypt_pages, parse_page_list
 
@@ -18,68 +17,8 @@ def b64(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
 
 
-def astro(value):
-    """Encode a Python value the way Astro serializes island props."""
-    if isinstance(value, list):
-        return [1, [astro(v) for v in value]]
-    if isinstance(value, dict):
-        return [0, {k: astro(v) for k, v in value.items()}]
-    return [0, value]
-
-
-def island(props: dict) -> str:
-    encoded = {k: astro(v) for k, v in props.items()}
-    return f'<astro-island props="{escape(json.dumps(encoded))}"></astro-island>'
-
-
 def test_registry_has_builtin_sources():
     assert {"mangahub", "asurascans"} <= set(sources.available())
-
-
-def test_unwrap_astro_roundtrip():
-    value = {"a": [1, 2, 3], "b": {"c": "x", "d": None}, "e": [[1, 2]]}
-    assert unwrap_astro({k: astro(v) for k, v in value.items()}) == value
-
-
-def test_asura_parse_series_and_pages():
-    html = "".join([
-        island({
-            "title": "Solo Leveling",
-            "description": "<p>Hunter <b>story</b></p>",
-            "coverUrl": "https://cdn.example/cover.webp",
-            "author": "Chugong",
-            "artist": "DUBU",
-            "status": "completed",
-            "alternativeTitles": "Na Honjaman • Only I Level Up",
-            "genres": [{"name": "Action", "slug": "action"}],
-        }),
-        island({"publicUrl": "/comics/solo-leveling-ab12cd34", "seriesSlug": "solo-leveling"}),
-        island({"chapters": [
-            {"number": 2, "title": None, "created_at": "2024-01-02T00:00:00Z", "series_slug": "solo-leveling"},
-            {"number": 1, "title": "Start", "created_at": "2024-01-01T00:00:00Z", "series_slug": "solo-leveling"},
-            {"number": 3, "is_premium": True, "created_at": "2024-01-03T00:00:00Z"},
-        ]}),
-    ])
-    src = AsuraScans()
-    d = src.parse_series("solo-leveling", html)
-    assert d.title == "Solo Leveling"
-    assert d.description == "Hunter story"
-    assert d.authors == ["Chugong"] and d.artists == ["DUBU"]
-    assert d.genres == ["Action"]
-    assert d.alt_titles == ["Na Honjaman", "Only I Level Up"]
-    assert d.status is SeriesStatus.COMPLETED
-    assert [c.number_str for c in d.chapters] == ["1", "2", "3"]
-    assert d.chapters[0].url == "https://asurascans.com/comics/solo-leveling-ab12cd34/chapter/1"
-    assert d.chapters[2].locked
-
-    pages_html = island({"pages": [
-        {"url": "https://cdn.example/1.webp"},
-        {"url": "https://cdn.example/2.webp", "tiles": [3, 0, 1, 2], "tile_cols": 2, "tile_rows": 2},
-    ]})
-    pages = src.parse_pages(pages_html)
-    assert [p.url for p in pages] == ["https://cdn.example/1.webp", "https://cdn.example/2.webp"]
-    assert pages[0].tiles is None
-    assert pages[1].tiles.order == [3, 0, 1, 2] and pages[1].tiles.cols == 2
 
 
 def test_asura_url_parsing():

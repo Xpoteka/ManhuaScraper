@@ -67,7 +67,7 @@ class ChapterInfo:
     @property
     def display_name(self) -> str:
         name = f"Chapter {self.number_str}"
-        if self.title and self.title.strip() and self.title.strip() != name:
+        if self.title and self.title.strip() and self.title.strip().lower() != name.lower():
             name += f" - {self.title.strip()}"
         return name
 

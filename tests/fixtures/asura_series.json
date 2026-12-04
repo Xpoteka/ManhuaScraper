@@ -1,0 +1,26 @@
+{
+  "series": {"id": 1896, "slug": "solo-max-level-newbie", "title": "Solo Max-Level Newbie",
+    "alt_titles": ["Нуб максимального уровня", "满级新手", "I'm the Max-Level Newbie"],
+    "alternative_titles": "나 혼자 만렙 뉴비 • Solo Max-Level Newbie",
+    "description": "<p>Jinhyuk, a gaming Nutuber, was the only person who saw the ending of the game [Tower of Trials].\nHowever, when the game's popularity declined, it became difficult for him to continue making a living as a gaming Nutuber.</p>",
+    "cover": "https://cdn.asurascans.com/asura-images/covers/solo-max-level-newbie.bac83f.webp",
+    "status": "ongoing", "type": "manhwa", "author": "Maslow", "artist": "Swingbat",
+    "chapter_count": 289, "created_at": "0001-01-01T00:00:00Z",
+    "public_url": "/comics/solo-max-level-newbie-ce13e3a9",
+    "genres": [{"id": 1, "name": "Action", "slug": "action"}, {"id": 4, "name": "Adventure", "slug": "adventure"}, {"id": 67, "name": "Tower", "slug": "tower"}]},
+  "chapters": [
+    {"id": 271404, "series_id": 1896, "number": 288, "title": "Unique Holy Spear: White Night (1)", "slug": "chapter-288", "page_count": 26, "is_premium": false, "early_access_until": "2026-12-04T12:54:03.404621Z", "published_at": "2026-12-04T06:54:03.404621Z", "created_at": "2026-12-04T06:54:05.716704Z", "series_slug": "solo-max-level-newbie"},
+    {"id": 271001, "series_id": 1896, "number": 287, "title": "Demon King of Exploitation, Gunthafer (2)", "slug": "chapter-287", "page_count": 26, "is_premium": false, "early_access_until": "2026-11-28T02:11:41.544423Z", "published_at": "2026-11-27T20:11:41.544423Z", "series_slug": "solo-max-level-newbie"},
+    {"id": 143809, "series_id": 1896, "number": 1, "title": "The Top of the Tower", "slug": "0958f7e6-b6ed-4fcf-b9f0-26202ade76af", "page_count": 9, "is_premium": false, "published_at": "2023-11-15T13:49:51Z", "series_slug": "solo-max-level-newbie"},
+    {"id": 143802, "series_id": 1896, "number": 0, "title": "The Beginning of Everything", "slug": "chapter-0", "page_count": 19, "is_premium": false, "published_at": "2023-11-15T13:49:40Z", "series_slug": "solo-max-level-newbie"}
+  ],
+  "pages": [
+    {"url": "https://cdn.asurascans.com/asura-images/chapters/solo-max-level-newbie/1/001.webp?v=1791880194", "width": 1080, "height": 1920},
+    {"url": "https://cdn.asurascans.com/asura-images/chapters/solo-max-level-newbie/1/002.webp?v=1791880194", "width": 690, "height": 14400},
+    {"url": "https://cdn.asurascans.com/asura-images/chapters/solo-max-level-newbie/1/003_p1.webp?v=1791880194", "width": 690, "height": 16000}
+  ],
+  "search": {"data": [
+    {"slug": "solo-max-level-newbie", "title": "Solo Max-Level Newbie", "cover": "https://cdn.asurascans.com/asura-images/covers/solo-max-level-newbie.bac83f.webp", "public_url": "/comics/solo-max-level-newbie-ce13e3a9"},
+    {"slug": "solo-farming-in-the-tower", "title": "Solo Farming In The Tower", "cover": "https://cdn.asurascans.com/asura-images/covers/solo-farming-in-the-tower.d60872.webp", "public_url": "/comics/solo-farming-in-the-tower-ce13e3a9"}],
+   "meta": {"total": 12, "per_page": 2, "has_more": true}}
+}
