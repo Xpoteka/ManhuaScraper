@@ -74,6 +74,20 @@ def test_upsert_series(tmp_path):
         assert series.chapters[0].state is DownloadState.MISSING
 
 
+def test_upsert_series_ignores_repeated_chapters(tmp_path):
+    # MangaHub sometimes lists a chapter twice (seen on Tonikaku Cawaii).
+    Session = make_sessionmaker(str(tmp_path / "t.db"))
+    src = MangaHub()
+    ch = {"number": 1, "title": "", "date": ""}
+    data = {"title": "T", "status": "ongoing", "chapters": [ch, dict(ch), {"number": 2, "title": "", "date": ""}]}
+    with Session.begin() as s:
+        series, new = upsert_series(s, src.parse_series("t", data))
+        assert [c.number for c in new] == [1.0, 2.0]
+    with Session() as s:
+        series, new = upsert_series(s, src.parse_series("t", data))
+        assert new == [] and len(series.chapters) == 2
+
+
 def test_asura_keeps_real_eight_letter_words():
     assert strip_suffix("solo-leveling") == "solo-leveling"
     assert strip_suffix("30-years-since-the-prologue") == "30-years-since-the-prologue"
