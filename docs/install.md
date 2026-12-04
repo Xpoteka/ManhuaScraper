@@ -9,7 +9,7 @@ ManhuaScraper is one container (or one Python process). It needs two folders:
 
 The web UI listens on port **8787**. It has **no login**, so keep it on your home network or put it behind a reverse proxy that adds authentication. Do not forward the port to the internet.
 
-The image is `ghcr.io/xpoteka/manhuascraper:latest`. GitHub Actions builds it for `linux/amd64` and `linux/arm64` on every push to `main`, after the tests pass. Tags `v1.2.3` also publish `1.2.3`, and every build publishes a `sha-<commit>` tag you can pin.
+The image is `ghcr.io/xpoteka/manhuascraper`. GitHub Actions builds it for `linux/amd64` and `linux/arm64` after the tests pass. Each [release](https://github.com/Xpoteka/ManhuaScraper/releases) publishes a version tag such as `0.2.0` (and `0.2`); every push to `main` updates `latest`, and every build publishes a `sha-<commit>` tag. Use a version tag on servers so you decide when to update.
 
 ## TrueNAS SCALE (24.10 or newer)
 
@@ -22,7 +22,7 @@ The image is `ghcr.io/xpoteka/manhuascraper:latest`. GitHub Actions builds it fo
 3. **Install.** Go to **Apps > Discover Apps > ⋮ (top right) > Install via YAML**, name the app `manhuascraper` and paste [`deploy/truenas-compose.yaml`](../deploy/truenas-compose.yaml). Change the two host paths on the left of `:/config` and `:/library` to your datasets, and `TZ` to your time zone.
 4. **Open** `http://<truenas-ip>:8787`.
 
-**Updating.** Open **Apps > manhuascraper** and choose **Update** (or **Edit > Save**, which redeploys). TrueNAS pulls the newest `latest` image. Your database and files stay in the datasets.
+**Updating.** The YAML pins a version (`image: ghcr.io/xpoteka/manhuascraper:0.2.0`). When a new [release](https://github.com/Xpoteka/ManhuaScraper/releases) comes out, open **Apps > manhuascraper > Edit**, change the version at the end of the `image:` line to the new one, and **Save**. TrueNAS pulls that image and restarts the app. Your database and files stay in the datasets. (TrueNAS's own **Update** button for custom apps only appears when it notices a newer image for the same tag, which can take a while or not happen at all with `latest`; changing the tag always works.)
 
 **Komga / Kavita on the same box.** Add the library dataset to their app as a read-only host path and create a library on it. New chapters show up after their next scan.
 

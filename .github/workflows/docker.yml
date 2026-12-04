@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # create GitHub Releases for v* tags
   packages: write
 
 env:
@@ -23,6 +23,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - name: Tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match pyproject version $v"; exit 1; }
       - run: pip install -e ".[dev]" playwright
       - name: Install Chromium for the UI browser test
         run: playwright install --with-deps chromium
@@ -55,6 +60,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
 
       - name: Build (and push on main)
@@ -81,3 +87,23 @@ jobs:
           test -f ci-config/manhuascraper.db
           docker logs ms
           docker rm -f ms
+
+  release:
+    needs: docker
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manhuascraper"
+          v="${GITHUB_REF_NAME#v}"
+          {
+            echo "Docker image: \`$image:$v\` (also \`:latest\`)."
+            echo
+            echo "**Update on TrueNAS:** Apps > manhuascraper > Edit, set the image tag to \`$v\`, Save."
+          } > notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "ManhuaScraper $v" --notes-file notes.md --generate-notes --verify-tag
