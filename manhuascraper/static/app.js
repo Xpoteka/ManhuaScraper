@@ -291,7 +291,7 @@ async function libraryPage() {
 
   const render = () => {
     const [, f] = filters[ui.filter];
-    let list = series.filter(f).filter(s => !text || s.title.toLowerCase().includes(text) || (s.alt_titles || []).some(a => a.toLowerCase().includes(text)));
+    let list = series.filter(f).filter(s => !text || s.title.toLowerCase().includes(text) || (s.library_title || "").toLowerCase().includes(text) || (s.alt_titles || []).some(a => a.toLowerCase().includes(text)));
     list.sort(sorts[ui.sort][1]);
     const grid = $("#grid");
     if (!series.length) {
@@ -579,7 +579,8 @@ async function seriesPage(id) {
         <div class="main">
           <div class="top">
             <h1><button class="monitor-btn ${s.monitored ? "on" : ""}" id="mon" aria-pressed="${s.monitored}" title="${s.monitored ? "Monitored: new chapters download automatically. Click to stop." : "Not monitored. Click to monitor."}">${icon("bookmark")}</button><span>${esc(s.title)}</span></h1>
-            ${s.alt_titles?.length ? `<div class="alt">${esc(s.alt_titles.slice(0, 3).join(" · "))}</div>` : ""}
+            ${s.library_title && s.library_title !== s.title ? `<div class="alt">In your library as <b>${esc(s.library_title)}</b></div>` : ""}
+            ${s.alt_titles?.length ? `<div class="alt">${esc(s.alt_titles.filter(t => t !== s.library_title).slice(0, 3).join(" · "))}</div>` : ""}
             <div class="chips"><span class="pill ${s.status}">${esc(s.status)}</span>
               ${s.type ? `<span class="pill source plain">${esc(s.type)}</span>` : ""}
               <button class="pill ${icls} pill-btn" id="pickIndex" title="Metadata from ${esc(indexer.name)}. Click to change.">${esc(ilabel)}</button>
@@ -1353,7 +1354,7 @@ async function updateSearch() {
   if (stillOn("#/") && libFilterHook) libFilterHook(q);
   if (!q) return closeSearch();
   const lib = await getLibrary();
-  const hits = lib.filter(s => s.title.toLowerCase().includes(q) || (s.alt_titles || []).some(a => a.toLowerCase().includes(q))).slice(0, 8);
+  const hits = lib.filter(s => s.title.toLowerCase().includes(q) || (s.library_title || "").toLowerCase().includes(q) || (s.alt_titles || []).some(a => a.toLowerCase().includes(q))).slice(0, 8);
   searchIdx = 0;
   searchBox.innerHTML = hits.length
     ? hits.map((s, i) => `<a href="#/series/${s.id}" role="option" class="${i === 0 ? "active" : ""}">${cover(s.cover, s.title)}<span style="min-width:0"><span class="ellipsis" style="display:block;font-weight:600">${esc(s.title)}</span><span class="muted small">${esc(sitesLabel(s))} · ${s.downloaded_count}/${s.chapter_count} chapters</span></span></a>`).join("")

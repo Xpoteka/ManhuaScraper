@@ -275,3 +275,16 @@ def test_duplicate_series_conflict_and_merge(library, second_site):
     assert sorted(p.name for p in b_folder.glob("*.cbz")) == ["Tower Return - Ch. 0002.cbz", "Tower Return - Ch. 0003.cbz"]
     with pytest.raises(ValueError):
         library.merge_series(a, a)
+
+
+def test_exact_name_with_tag_breaks_a_tie(library, demo_indexer):
+    demo_indexer.state.results = [
+        IndexerSummary("demoidx", "20", "Overgeared", type="Manhwa"),
+        IndexerSummary("demoidx", "21", "Overgeared (Team Argo)", type="Manhwa"),
+        IndexerSummary("demoidx", "22", "Overgeared (Novel)", type="Novel"),
+    ]
+    best, score, confident = library.match_indexer("Overgeared (Team Argo)", [])
+    assert (best.indexer_id, confident) == ("21", True)
+    demo_indexer.state.results = demo_indexer.state.results[:1] + [IndexerSummary("demoidx", "23", "Overgeared", type="Manhwa")]
+    best, score, confident = library.match_indexer("Overgeared (Team Argo)", [])
+    assert not confident  # two entries both called just "Overgeared": ask

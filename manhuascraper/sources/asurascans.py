@@ -120,7 +120,11 @@ class AsuraScans(Source):
         ]
 
     def get_series(self, series_id: str) -> SeriesDetails:
-        info = (self._api(f"/series/{series_id}") or {}).get("series")
+        body = self._api(f"/series/{series_id}") or {}
+        # The API (behind a CDN cache) answers either {"series": ...} or {"data": {"series": ...}}.
+        if isinstance(body.get("data"), dict):
+            body = body["data"]
+        info = body.get("series")
         if not info:
             raise SourceError(f"Series not found on Asura Scans: {series_id}")
         chapters = self._api(f"/series/{series_id}/chapters").get("data") or []

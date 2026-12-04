@@ -13,8 +13,8 @@ AUTO_LINK = 0.9
 _SUFFIXES = re.compile(r"\s*[\(\[](?:manhua|manhwa|manga|webtoon|official|remake|colou?red)[\)\]]\s*$", re.I)
 
 
-# "[All Chapters]", "(2021)" and the like at the end of a title.
-_TAGS = re.compile(r"\s*(?:\[[^\]]*\]|\((?:19|20)\d\d\))\s*$")
+# "[All Chapters]", "(2021)", "(Team Argo)" and the like at the end of a title.
+_TAGS = re.compile(r"\s*(?:\[[^\]]*\]|\([^)]*\))\s*$")
 
 
 def normalize(title: str) -> str:
@@ -45,6 +45,14 @@ def best_score(names: Iterable[str], candidates: Iterable[str]) -> float:
     return max((similarity(n, c) for n in names for c in candidates if c), default=0.0)
 
 
+def raw_score(names: Iterable[str], candidates: Iterable[str]) -> float:
+    """Like best_score, but only case and spacing are ignored: breaks ties between near-identical names."""
+    def squash(t: str) -> str:
+        return " ".join(unicodedata.normalize("NFKC", t).casefold().split())
+    return max((SequenceMatcher(None, squash(n), squash(c)).ratio() for n in names if n for c in candidates if c),
+               default=0.0)
+
+
 def search_terms(title: str, alt_titles: Iterable[str], limit: int = 3) -> list[str]:
     """The title plus a few alternative titles worth searching a site for.
 
@@ -52,6 +60,9 @@ def search_terms(title: str, alt_titles: Iterable[str], limit: int = 3) -> list[
     come first.
     """
     terms = [title]
+    bare = _TAGS.sub("", _SUFFIXES.sub("", title or "")).strip()
+    if bare and bare != title:
+        terms.append(bare)  # "Overgeared (Team Argo)" -> also "Overgeared"
     for alt in alt_titles:
         if len(terms) > limit:
             break

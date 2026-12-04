@@ -45,7 +45,7 @@ from .db import (
 )
 from .downloader import Downloader, chapter_filename, safe_name
 from .indexers.base import Indexer, IndexerSeries, IndexerSummary
-from .matching import AUTO_LINK, best_score, search_terms
+from .matching import AUTO_LINK, best_score, raw_score, search_terms
 from .sources.base import ChapterInfo, SeriesDetails, SeriesSummary, Source, SourceError
 
 log = logging.getLogger(__name__)
@@ -357,6 +357,11 @@ class Library:
         if score >= AUTO_LINK and tied:
             # Several entries with the same name: one comic beats a light novel etc.
             comics = [r for r in [best, *tied] if (r.type or "") in ("Manhua", "Manhwa", "Manga")]
+            if len(comics) > 1:
+                # Then the one whose name matches exactly, tags like "(Team Argo)" included.
+                exact = {r.indexer_id: raw_score(names, [r.title, *r.alt_titles]) for r in comics}
+                top = max(exact.values())
+                comics = [r for r in comics if exact[r.indexer_id] == top] if top >= 0.999 else comics
             if len(comics) == 1:
                 best, confident = comics[0], True
         return best, score, confident
