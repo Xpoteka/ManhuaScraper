@@ -1,32 +1,70 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#16181d">
+  <meta name="color-scheme" content="dark light">
   <title>ManhuaScraper</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
+  <script>
+    // Apply the saved theme before the first paint so the page never flashes.
+    try {
+      const t = (JSON.parse(localStorage.getItem("ms.ui") || "{}").theme) || "dark";
+      const dark = t === "auto" ? matchMedia("(prefers-color-scheme: dark)").matches : t === "dark";
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    } catch (e) {}
+  </script>
 </head>
 <body>
-  <header class="topbar">
-    <button class="menu-toggle" id="menuToggle" aria-label="Menu">☰</button>
-    <a href="#/" class="logo"><img src="/favicon.svg" alt=""> ManhuaScraper</a>
-    <form class="top-search" id="topSearch">
-      <input type="search" id="topSearchInput" placeholder="Search your library…" autocomplete="off">
-    </form>
-    <div class="top-status" id="topStatus"></div>
+  <header class="header" id="header">
+    <button class="icon-btn menu-toggle" id="menuToggle" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"></button>
+    <a href="#/" class="logo" aria-label="ManhuaScraper home"><img src="/favicon.svg" alt=""><span>ManhuaScraper</span></a>
+    <div class="search" id="search" role="search">
+      <span class="search-ico" aria-hidden="true"></span>
+      <input type="search" id="searchInput" placeholder="Search library" autocomplete="off" aria-label="Search your library" aria-autocomplete="list" aria-controls="searchResults">
+      <kbd class="search-kbd" aria-hidden="true">/</kbd>
+      <div class="search-results" id="searchResults" role="listbox" hidden></div>
+    </div>
+    <a class="activity-chip" id="activityChip" href="#/activity/queue" hidden></a>
+    <button class="icon-btn" id="themeToggle" aria-label="Toggle light and dark theme" title="Toggle theme"></button>
   </header>
 
-  <nav class="sidebar" id="sidebar">
-    <a href="#/" data-nav="series"><span class="ico">▤</span> Series</a>
-    <a href="#/add" data-nav="add" class="sub"><span class="ico">＋</span> Add New</a>
-    <a href="#/activity" data-nav="activity"><span class="ico">⇣</span> Activity <span class="badge" id="queueBadge" hidden></span></a>
-    <a href="#/history" data-nav="history" class="sub"><span class="ico">↺</span> History</a>
-    <a href="#/settings" data-nav="settings"><span class="ico">⚙</span> Settings</a>
+  <nav class="sidebar" id="sidebar" aria-label="Main">
+    <div class="nav-group">
+      <a href="#/" data-nav="series"><i data-icon="library"></i><span>Library</span></a>
+      <a href="#/add" data-nav="add" class="sub"><span>Add New</span></a>
+    </div>
+    <div class="nav-group">
+      <a href="#/activity/queue" data-nav="queue"><i data-icon="download"></i><span>Activity</span><b class="badge" id="queueBadge" hidden></b></a>
+      <a href="#/activity/queue" data-nav="queue" class="sub"><span>Queue</span></a>
+      <a href="#/activity/history" data-nav="history" class="sub"><span>History</span></a>
+    </div>
+    <div class="nav-group">
+      <a href="#/wanted/missing" data-nav="missing"><i data-icon="alert"></i><span>Wanted</span></a>
+      <a href="#/wanted/missing" data-nav="missing" class="sub"><span>Missing</span></a>
+      <a href="#/wanted/failed" data-nav="failed" class="sub"><span>Failed</span><b class="badge danger" id="failedBadge" hidden></b></a>
+    </div>
+    <div class="nav-group">
+      <a href="#/settings" data-nav="settings"><i data-icon="settings"></i><span>Settings</span></a>
+      <a href="#/system" data-nav="system"><i data-icon="system"></i><span>System</span></a>
+    </div>
+    <div class="sidebar-foot" id="sidebarFoot"></div>
+  </nav>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <nav class="tabbar" aria-label="Quick">
+    <a href="#/" data-nav="series"><i data-icon="library"></i><span>Library</span></a>
+    <a href="#/add" data-nav="add"><i data-icon="plus"></i><span>Add</span></a>
+    <a href="#/activity/queue" data-nav="queue history"><i data-icon="download"></i><span>Activity</span><b class="badge" id="queueBadgeTab" hidden></b></a>
+    <a href="#/wanted/missing" data-nav="missing failed"><i data-icon="alert"></i><span>Wanted</span></a>
+    <a href="#/settings" data-nav="settings system"><i data-icon="settings"></i><span>Settings</span></a>
   </nav>
 
-  <main id="view" class="view"></main>
-  <div id="toasts" class="toasts"></div>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
   <script src="/app.js"></script>
 </body>
 </html>

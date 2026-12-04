@@ -226,6 +226,32 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
             "failed": [{**chapter_json(c), "series_id": c.series_id, "series_title": t} for c, t in failed],
         }
 
+    @app.get("/api/wanted")
+    def wanted(
+        kind: str = Query("missing", pattern="^(missing|failed)$"),
+        page: int = Query(1, ge=1),
+        page_size: int = Query(50, ge=1, le=500),
+        monitored_only: bool = True,
+    ):
+        """Chapters that are not downloaded yet (missing) or failed, newest first, across the library."""
+        state = DownloadState.MISSING if kind == "missing" else DownloadState.FAILED
+        cond = [Chapter.state == state, Chapter.locked.is_(False)]
+        if monitored_only:
+            cond.append(Series.monitored.is_(True))
+        with lib.Session() as session:
+            total = session.scalar(select(func.count()).select_from(Chapter).join(Series).where(*cond))
+            rows = session.execute(
+                select(Chapter, Series.title).join(Series).where(*cond)
+                .order_by(Chapter.published_at.desc().nullslast(), Series.title, Chapter.number.desc())
+                .offset((page - 1) * page_size).limit(page_size)
+            ).all()
+        return {
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "items": [{**chapter_json(c), "series_id": c.series_id, "series_title": t} for c, t in rows],
+        }
+
     @app.get("/api/history")
     def history(limit: int = Query(100, le=1000), series_id: int | None = None):
         with lib.Session() as session:
