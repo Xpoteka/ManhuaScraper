@@ -202,6 +202,12 @@ h2.section:first-child { margin-top: 0; }
 }
 .menu-pop button:hover { background: var(--surface-2); }
 .menu-pop button .check { width: 16px; color: var(--accent); }
+.menu-pop button.on { color: var(--accent); font-weight: 600; }
+.menu-pop button .dir { margin-left: auto; font-weight: 400; }
+.menu-pop button .check svg.i { width: 16px; height: 16px; }
+table.list th.sortable button { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+table.list th.sortable button:hover, table.list th.sorted { color: var(--text); }
+table.list th.sortable svg.i { width: 13px; height: 13px; color: var(--accent); }
 .menu-pop hr { border: 0; border-top: 1px solid var(--border); margin: 6px 0; }
 
 /* buttons + form controls */

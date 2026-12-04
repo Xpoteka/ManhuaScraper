@@ -33,6 +33,8 @@ const ICONS = {
   table: '<path d="M3 5h18M3 10h18M3 15h18M3 20h18"/>',
   filter: '<path d="M4 5h16l-6 8v6l-4 2v-8z"/>',
   sort: '<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -133,7 +135,7 @@ function confirmDialog({ title, text, ok = "OK", danger = false, extra = "" }) {
 
 /** Persisted UI preferences (browser only). */
 const ui = Object.assign(
-  { theme: "dark", libView: "posters", posterSize: "m", sort: "title", filter: "all", showDetail: true, chFilter: "all" },
+  { theme: "dark", libView: "posters", posterSize: "m", sort: "title", sortDir: "asc", filter: "all", showDetail: true, chFilter: "all" },
   JSON.parse(localStorage.getItem("ms.ui") || "{}"),
 );
 const saveUi = () => localStorage.setItem("ms.ui", JSON.stringify(ui));
@@ -246,16 +248,11 @@ async function libraryPage() {
     review: ["Needs a metadata match", s => s.index_state !== "linked"],
     nosite: ["Not on any site", s => !(s.sources || []).length],
   };
-  const sorts = {
-    title: ["Title", (a, b) => a.title.localeCompare(b.title)],
-    updated: ["Latest chapter", (a, b) => (b.latest_chapter_at || "").localeCompare(a.latest_chapter_at || "")],
-    added: ["Date added", (a, b) => (b.added_at || "").localeCompare(a.added_at || "")],
-    missing: ["Most missing", (a, b) => seriesStats(b).missing - seriesStats(a).missing],
-    progress: ["Progress", (a, b) => seriesStats(b).pct - seriesStats(a).pct],
-    chapters: ["Chapter count", (a, b) => b.chapter_count - a.chapter_count],
-  };
+  // [label, value to sort by, direction used when the option is first picked]
+  const sorts = LIBRARY_SORTS;
   if (!filters[ui.filter]) ui.filter = "all";
   if (!sorts[ui.sort]) ui.sort = "title";
+  if (ui.sortDir !== "asc" && ui.sortDir !== "desc") ui.sortDir = sorts[ui.sort][2];
   let text = $("#searchInput").value.trim().toLowerCase();
 
   const menu = (id, ico, label, items, current) => `
@@ -263,6 +260,13 @@ async function libraryPage() {
       <div class="menu-pop"><div class="label">${label}</div>${items}</div></details>`;
   const menuItems = (obj, current, attr) => Object.entries(obj).map(([k, [label]]) =>
     `<button data-${attr}="${k}"><span class="check">${k === current ? icon("check") : ""}</span>${esc(label)}</button>`).join("");
+  // Sonarr-style: the active sort option carries an arrow; picking it again flips the direction.
+  const sortItems = () => Object.entries(sorts).map(([k, [label]]) => {
+    const on = k === ui.sort;
+    return `<button data-sort="${k}" class="${on ? "on" : ""}" aria-pressed="${on}" title="${on ? "Pick again to reverse" : ""}">
+      <span class="check">${on ? icon(ui.sortDir === "asc" ? "up" : "down") : ""}</span>${esc(label)}
+      ${on ? `<span class="dir muted small">${ui.sortDir === "asc" ? "ascending" : "descending"}</span>` : ""}</button>`;
+  }).join("");
 
   view.innerHTML = `
     <div class="toolbar">
@@ -275,7 +279,7 @@ async function libraryPage() {
       </div>
       <div class="sep"></div>
       <button class="tbtn" id="viewCycle" style="display:none">${icon("grid")}View</button>
-      ${menu("sortMenu", "sort", "Sort", menuItems(sorts, ui.sort, "sort"), ui.sort)}
+      ${menu("sortMenu", "sort", "Sort", sortItems(), ui.sort)}
       ${menu("filterMenu", "filter", "Filter", menuItems(filters, ui.filter, "filter"), ui.filter)}
       <details class="menu" id="optMenu"><summary class="tbtn">${icon("settings")}Options</summary>
         <div class="menu-pop">
@@ -292,7 +296,7 @@ async function libraryPage() {
   const render = () => {
     const [, f] = filters[ui.filter];
     let list = series.filter(f).filter(s => !text || s.title.toLowerCase().includes(text) || (s.library_title || "").toLowerCase().includes(text) || (s.alt_titles || []).some(a => a.toLowerCase().includes(text)));
-    list.sort(sorts[ui.sort][1]);
+    list = sortSeries(list, ui.sort, ui.sortDir);
     const grid = $("#grid");
     if (!series.length) {
       grid.innerHTML = emptyState("library", "Your library is empty", "Add a series to index its chapters and start downloading them as CBZ files.", `<a class="btn primary" href="#/add">${icon("plus")} Add New Series</a>`);
@@ -329,7 +333,7 @@ async function libraryPage() {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.view) { ui.libView = b.dataset.view; saveUi(); $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); render(); }
-    else if (b.dataset.sort) { ui.sort = b.dataset.sort; saveUi(); libraryPage(); }
+    else if (b.dataset.sort) { pickSort(b.dataset.sort); libraryPage(); }
     else if (b.dataset.filter) { ui.filter = b.dataset.filter; saveUi(); libraryPage(); }
     else if (b.dataset.size) { ui.posterSize = b.dataset.size; ui.libView = "posters"; saveUi(); libraryPage(); }
     else if (b.hasAttribute("data-detail")) { ui.showDetail = !ui.showDetail; saveUi(); libraryPage(); }
@@ -384,9 +388,43 @@ function overviewRow(s) {
     </a>`;
 }
 
+const LIBRARY_SORTS = {
+  title: ["Title", s => (s.title || "").toLowerCase(), "asc"],
+  updated: ["Latest chapter", s => s.latest_chapter_at || null, "desc"],
+  added: ["Date added", s => s.added_at || null, "desc"],
+  status: ["Status", s => s.status, "asc"],
+  missing: ["Missing chapters", s => seriesStats(s).missing, "desc"],
+  progress: ["Progress", s => seriesStats(s).pct, "desc"],
+  chapters: ["Chapter count", s => s.chapter_count, "desc"],
+};
+
+/** Sort series by one of LIBRARY_SORTS. Empty values always go last; ties fall back to the title. */
+function sortSeries(list, key, dir) {
+  const val = LIBRARY_SORTS[key][1];
+  const sign = dir === "desc" ? -1 : 1;
+  const cmp = (x, y) => (typeof x === "string" ? x.localeCompare(y) : x - y);
+  return list.map(s => [val(s), s]).sort(([va, a], [vb, b]) => {
+    if (va == null || vb == null) { if (va != null) return -1; if (vb != null) return 1; }
+    else { const c = cmp(va, vb); if (c) return sign * c; }
+    return a.title.localeCompare(b.title);
+  }).map(([, s]) => s);
+}
+
+/** Pick a sort: a new option starts in its natural direction, the current one flips. */
+function pickSort(key) {
+  if (ui.sort === key) ui.sortDir = ui.sortDir === "asc" ? "desc" : "asc";
+  else { ui.sort = key; ui.sortDir = LIBRARY_SORTS[key][2]; }
+  saveUi();
+}
+
 function libraryTable(list) {
+  const th = (label, key, cls = "") => {
+    const on = ui.sort === key;
+    return `<th class="${cls} sortable ${on ? "sorted" : ""}" aria-sort="${on ? (ui.sortDir === "asc" ? "ascending" : "descending") : "none"}">
+      <button data-sort="${key}">${label}${on ? icon(ui.sortDir === "asc" ? "up" : "down") : ""}</button></th>`;
+  };
   return `<div class="table-wrap scroll"><table class="list">
-    <thead><tr><th>Series</th><th class="hide-sm">Sites</th><th>Status</th><th style="min-width:130px">Chapters</th><th class="hide-sm">Latest</th><th class="hide-sm">Added</th></tr></thead>
+    <thead><tr>${th("Series", "title")}<th class="hide-sm">Sites</th>${th("Status", "status")}${th("Chapters", "progress")}${th("Latest", "updated", "hide-sm")}${th("Added", "added", "hide-sm")}</tr></thead>
     <tbody>${list.map(s => {
       const st = seriesStats(s);
       return `<tr>

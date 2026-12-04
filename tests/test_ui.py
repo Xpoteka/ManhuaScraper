@@ -206,6 +206,14 @@ def live_server(ui_lib):
     thread.join(5)
 
 
+def shot(page, viewport, name):
+    """Save a screenshot when MANHUASCRAPER_SHOTS names a folder (handy for reviewing UI changes)."""
+    folder = os.environ.get("MANHUASCRAPER_SHOTS")
+    if folder:
+        page.wait_for_timeout(350)
+        page.screenshot(path=str(Path(folder) / f"{'mobile' if viewport['width'] < 700 else 'desktop'}-{name}.png"))
+
+
 @pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
 def test_browser_smoke(live_server, viewport):
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -246,11 +254,37 @@ def test_browser_smoke(live_server, viewport):
         page.click("[data-filter=all]")
         page.wait_for_selector(".poster")
 
+        # Sorting, Sonarr-style: picking the active option again reverses it, and an arrow shows the direction.
+        titles = lambda: page.locator(".poster .t").all_inner_texts()
+        page.evaluate("() => { localStorage.setItem('ms.ui', JSON.stringify({sort: 'title', sortDir: 'asc'})) }")
+        page.reload()
+        page.wait_for_selector(".poster")
+        first = titles()
+        assert first == sorted(first, key=str.lower)
+        page.click("#sortMenu summary")
+        assert page.locator("[data-sort=title] svg").count() == 1  # arrow on the active option
+        page.click("[data-sort=title]")
+        page.wait_for_function("() => JSON.parse(localStorage.getItem('ms.ui')).sortDir === 'desc'")
+        page.wait_for_function("t => document.querySelector('.poster .t')?.textContent === t", arg=first[-1])
+        assert titles() == first[::-1]
+        page.click("#sortMenu summary")
+        shot(page, viewport, "sort-menu")
+        page.click("[data-sort=added]")  # a new option starts in its own direction (newest first)
+        assert page.evaluate("JSON.parse(localStorage.getItem('ms.ui')).sortDir") == "desc"
+
         # Switch to table view and back, the choice persists.
         page.goto(live_server + "/#/settings")
         page.click("[data-libv=table]")
         page.goto(live_server + "/#/")
         page.wait_for_selector("table.list")
+        # Table headers sort too: click a header to sort by it, click again to reverse.
+        page.click("th.sortable [data-sort=title]")
+        page.wait_for_selector("th.sorted[aria-sort=ascending] [data-sort=title]")
+        rows = page.locator("table.list tbody .poster-cell span").all_inner_texts()
+        page.click("th.sortable [data-sort=title]")
+        page.wait_for_selector("th.sorted[aria-sort=descending] [data-sort=title]")
+        assert page.locator("table.list tbody .poster-cell span").all_inner_texts() == rows[::-1]
+        shot(page, viewport, "table-sorted")
         page.goto(live_server + "/#/settings")
         page.click("[data-libv=posters]")
 
