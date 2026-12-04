@@ -1,0 +1,61 @@
+# Metadata and sites
+
+Since 0.4.0 ManhuaScraper works like Sonarr with TVDB:
+
+- **The indexer** ([MangaUpdates](https://www.mangaupdates.com)) says *what* a series is: title, alternative titles, authors and artists, cover, description, genres, type (manhua, manhwa, manga), year, status and how many chapters exist.
+- **The sites** (MangaHub, Asura Scans, and any [plugin](writing-a-source.md)) only provide the chapter files.
+
+A series in the library is one MangaUpdates entry. ManhuaScraper finds it on every enabled site, merges their chapter lists into one list, and downloads each chapter from the site you prefer, falling back to the next site when the first one doesn't have it, has it locked, or fails.
+
+## Why MangaUpdates
+
+It has the widest coverage of manhua and manhwa of the free databases, lists many alternative titles per series (Chinese and Korean names, romanizations, the English names sites use), which makes finding the series on the sites reliable, and it tracks the latest chapter number. AniList, Kitsu and MangaDex were considered: AniList has nicer covers but fewer manhua and no chapter count for ongoing series; MangaDex lacks most of the chapters these sites carry.
+
+MangaUpdates does not list chapters one by one. The chapter list is the union of what the sites have; the series page shows MangaUpdates' latest chapter number next to it, so a gap stands out.
+
+The indexer is a plugin too (`manhuascraper.indexers`, see `manhuascraper/indexers/base.py`); `MANHUASCRAPER_INDEXER` picks it.
+
+## How a series is matched
+
+**On MangaUpdates.** When you add a series from the Add page you pick the MangaUpdates entry yourself. A series added from a site link, or one that came from 0.3, is searched by its title and alternative titles. It is linked automatically when one entry clearly matches (the same name, ignoring case, punctuation, accents and tags like `(Manhwa)` or `[All Chapters]`; novels never win). Otherwise the series shows **Needs a match** and the library filter **Needs a metadata match** lists it: click the badge on the series page and pick the right entry, or paste its MangaUpdates link.
+
+**On the sites.** Each enabled site is searched with the title and a few alternative titles. A result whose title matches well enough (90% or more) is linked. If nothing matches, the site shows **Not found** in the **Sites** box on the series page; ManhuaScraper searches again once a day (Settings, *Refresh metadata every*).
+
+## Fixing a wrong match
+
+Everything you set by hand is kept: refreshes never overwrite it.
+
+| Problem | Fix |
+| --- | --- |
+| Wrong title, cover, description | Click the match badge (*Matched*) on the series page and pick another MangaUpdates entry. |
+| A site has the wrong series | **Sites** box, **Change**: search that site or paste the series link. |
+| A site should not be used for this series | **Sites** box, **✕**. **Change**, then *Search automatically again*, undoes it. |
+| One chapter is wrong on a site (wrong number, wrong pages) | Open the chapter (click its title or **⋯**). Under that site pick the right chapter from the list or paste the chapter link, then *Use*. It is downloaded again from there. Or **Mark wrong** to never use that site's copy. |
+| Prefer one site for a series | **Sites** box, *Preferred*. |
+| Prefer one site for one chapter | Chapter dialog, **Try first**. |
+| Two library entries are the same series | Pick the MangaUpdates entry on the second one: ManhuaScraper says it is already in the library and offers to **merge**. Sites, chapters and downloaded files move into the first one; nothing is deleted. |
+
+## Download order
+
+For each chapter the sites are tried in this order, skipping sites that have it locked or marked wrong:
+
+1. the site the chapter is pinned to (*Try first*, or the site you picked a chapter on),
+2. the series' preferred site,
+3. the order in **Settings > Sites** (default MangaHub, then Asura Scans),
+4. any other enabled site.
+
+If every site fails, the chapter is retried later like before, and the error lists what each site said.
+
+## Upgrading from 0.3
+
+The first start of 0.4 upgrades the database in place, after saving a copy as `manhuascraper.db.pre-0.4.bak` in the data folder:
+
+- every series keeps its id, folder, monitoring and files; the site it was added from becomes its first site link (marked as set by hand),
+- every chapter keeps its id, state, file and history; queued chapters stay queued,
+- a chapter a site listed twice becomes one chapter.
+
+The first check after start-up (one minute in) then links each series to MangaUpdates and looks for it on the other sites. With a big library this takes a while; **System** shows the progress. Series that can't be matched confidently are listed under the library filter **Needs a metadata match**; they keep working with the details from their site until you pick one.
+
+File names and the `Series` field in `ComicInfo.xml` keep the name a series had when it was added, even if MangaUpdates calls it something else, so Komga and Kavita don't split it into two series. The MangaUpdates title goes in `LocalizedSeries`.
+
+To go back to 0.3, stop the app, put the `.pre-0.4.bak` file back as `manhuascraper.db` and run the old image. Downloads made with 0.4 are kept on disk but 0.3 won't know them.

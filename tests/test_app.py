@@ -16,7 +16,7 @@ from manhuascraper.web import create_app
 
 
 def test_add_download_and_monitor(library, demo_site):
-    library.add_series("demo", "tower", MonitorMode.ALL)
+    library.add_series(source="demo", series_id="tower", monitor=MonitorMode.ALL)
     drain(library)
     folder = library.settings.library_dir / "The Tower Return"
     cbz = folder / chapter_filename("The Tower: Return?", 1)
@@ -24,7 +24,7 @@ def test_add_download_and_monitor(library, demo_site):
         assert zf.namelist() == ["001.png", "002.png", "003.png", "ComicInfo.xml"]
         xml = zf.read("ComicInfo.xml").decode()
         assert "<Series>The Tower: Return?</Series>" in xml and "<Number>1</Number>" in xml
-        assert "<Summary>A &lt;story&gt; &amp; more</Summary>" in xml
+        assert "<Summary>From the index</Summary>" in xml  # metadata from the indexer
     assert not (folder / chapter_filename("The Tower: Return?", 99)).exists()  # locked
 
     # A new chapter appears on the site: the monitor queues and downloads it.
@@ -80,6 +80,6 @@ def test_unscramble_restores_tiles():
 
 def test_new_series_never_reuses_an_existing_folder(library):
     (library.settings.library_dir / "The Tower Return").mkdir(parents=True)
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     with library.Session() as s:
         assert s.get(Series, sid).folder == "The Tower Return (2)"

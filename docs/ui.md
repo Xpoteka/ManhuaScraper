@@ -21,9 +21,9 @@ Every series you added, in one of three views (buttons on the right of the toolb
 | --- | --- |
 | Posters | Cover grid. Size (small, medium, large) and whether titles show are under **Options**. |
 | Overview | Cover, status, author, description and progress in a list. |
-| Table | One compact row per series, with source, status, progress, latest chapter and date added. |
+| Table | One compact row per series, with its sites, status, progress, latest chapter and date added. |
 
-**Sort** orders by title, latest chapter, date added, most missing, progress or chapter count. **Filter** narrows to monitored, unmonitored, ongoing, completed, series with missing chapters, or series with failed downloads. Your choices are remembered in this browser.
+**Sort** orders by title, latest chapter, date added, most missing, progress or chapter count. **Filter** narrows to monitored, unmonitored, ongoing, completed, series with missing chapters, series with failed downloads, series that need a MangaUpdates match (also flagged *Match?* on the poster), or series not found on any site. Your choices are remembered in this browser.
 
 The bar under each cover shows downloaded / downloadable chapters (locked chapters don't count). Its colour, also explained in the legend at the bottom of the page:
 
@@ -40,7 +40,7 @@ A grey corner on a poster means the series is not monitored. **Update All** chec
 
 ## Series page
 
-The header shows the cover, status, source, authors, latest chapter, when it was last checked, the library folder and the description. The bookmark button next to the title (or **Monitor / Unmonitor** in the toolbar) turns monitoring on or off: a monitored series downloads new chapters by itself.
+The header shows the cover, status, type, authors and artists, the chapter count (and MangaUpdates' latest chapter number), the sites it is on, when it was last checked, the library folder and the description. The badge after the type (*Matched*, *Needs a match*, ...) opens the MangaUpdates entry picker; see [Metadata and sites](metadata-and-sites.md#fixing-a-wrong-match). The bookmark button next to the title (or **Monitor / Unmonitor** in the toolbar) turns monitoring on or off: a monitored series downloads new chapters by itself.
 
 Toolbar:
 
@@ -48,18 +48,25 @@ Toolbar:
 | --- | --- |
 | Refresh | Re-index this series now and queue new chapters if it is monitored |
 | Download Missing | Queue every chapter that isn't downloaded yet |
-| Open Site | The series page on the source site |
+| MangaUpdates | The series page on MangaUpdates |
 | Delete | Remove the series; optionally also delete the CBZ files ManhuaScraper downloaded |
 
-Chapters are listed newest first. Long series are split into blocks of 100 chapters (like seasons in Sonarr). Click a block to open or close it; each block has its own progress bar and a button that downloads what is missing in that block. The filter above the list (All, Missing, Downloaded, Queued, Failed, Locked) shows how many chapters are in each state.
+Under the header, the **Sites** box lists every enabled site: which series on that site is linked, how many chapters it has, and whether it was found automatically or set by hand. **Change** searches the site (or takes a pasted link) to pick another series, **✕** stops using the site for this series, and *Preferred* picks the site tried first for this series.
 
-Each chapter row has a download button (or *download again* for downloaded ones, or remove-from-queue for queued ones). Tick several chapters, or the box in a block's header to tick all of them, and a bar appears at the bottom to download or un-queue the selection.
+Chapters are listed newest first. Long series are split into blocks of 100 chapters (like seasons in Sonarr). Click a block to open or close it; each block has its own progress bar and a button that downloads what is missing in that block. The filter above the list (All, Missing, Downloaded, Queued, Failed, Locked, Ignored, Not on a site) shows how many chapters are in each state. The *Sites* column shows which sites have each chapter; the green one is where it was downloaded from, struck through means locked there, ✎ means set by hand.
 
-Locked chapters (premium or early access on the site) can't be downloaded until the site unlocks them. They are picked up automatically on a later check.
+Each chapter row has a download button (or *download again* for downloaded ones, or remove-from-queue for queued ones) and **⋯** (or click the title) for the chapter's options:
+
+- **Download / Download again**, **Delete file** (optionally also ignore it), **Ignore / Stop ignoring**,
+- per site: the chapter it uses there (with a link), a list of that site's chapters around this number to pick the right one, a box to paste a chapter link, **Try first**, and **Mark wrong** to never use that site's copy. Picking another chapter downloads it again from that site.
+
+Tick several chapters, or the box in a block's header to tick all of them, and a bar appears at the bottom to download, un-queue, ignore or delete the files of the selection.
+
+Locked chapters (premium or early access on every site that has them) can't be downloaded until a site unlocks them. They are picked up automatically on a later check.
 
 ## Add New
 
-Pick a site, type a title and press **Search**, or paste the link of a series page from any supported site. Click **Add** on a result and choose what to monitor:
+Type a title and press **Search**: results come from MangaUpdates with their type, year and chapter count. You can also paste a MangaUpdates link, or the link of a series page on a supported site. Click **Add** on a result and choose what to monitor:
 
 | Option | Does |
 | --- | --- |
@@ -67,7 +74,7 @@ Pick a site, type a title and press **Search**, or paste the link of a series pa
 | Future chapters | Only download chapters released from now on |
 | None | Index the series, download nothing (you can still download chapters by hand) |
 
-Adding indexes the series and all its chapters, which can take a few seconds on long series.
+Adding finds the series on every enabled site and merges their chapter lists, which can take a few seconds.
 
 ## Activity
 
@@ -83,9 +90,9 @@ Download single chapters, a selection, or everything in the list at once.
 
 ## Settings and System
 
-**Settings** has the check interval, retry behaviour, and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
+**Settings** has the check interval, the **Sites** download order (move a site up or down, switch a site off), the metadata refresh interval, retry behaviour, and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
 
-**System** shows the version, folders, what is downloading, the scheduled check with **Run now**, the installed sources with how many series use each, and a link to the interactive API docs at `/docs`.
+**System** shows the version, folders, how many series are matched on MangaUpdates (and a link to the ones that need a match), the progress of a running check, what is downloading, the scheduled check with **Run now**, the installed sources with how many series use each, and a link to the interactive API docs at `/docs`.
 
 ## For developers
 

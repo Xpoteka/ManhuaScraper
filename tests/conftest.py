@@ -14,8 +14,9 @@ from dataclasses import dataclass, field
 import pytest
 from PIL import Image
 
-from manhuascraper import sources
+from manhuascraper import indexers, sources
 from manhuascraper.config import Settings
+from manhuascraper.indexers.base import Indexer, IndexerSeries, IndexerSummary
 from manhuascraper.service import Library
 from manhuascraper.sources.base import (
     ChapterInfo,
@@ -88,7 +89,7 @@ class DemoSite(Source):
         super().__init__(http or ImageHttp())
 
     def search(self, query, page=1):
-        return [SeriesSummary(self.key, "tower", "The Tower", f"{self.base_url}/c.png", f"{self.base_url}/series/tower")]
+        return [SeriesSummary(self.key, "tower", DemoSite.state.title, f"{self.base_url}/c.png", f"{self.base_url}/series/tower")]
 
     def get_series(self, series_id):
         st = DemoSite.state
@@ -115,6 +116,95 @@ class DemoSite(Source):
         return url[len(prefix):].strip("/") or None
 
 
+class DemoSite2(DemoSite):
+    """A second site with its own chapter list, to test merging and fallback."""
+
+    key = "demo2"
+    name = "Demo Two"
+    base_url = "https://two.example"
+    state2 = SiteState(title="Tower Return", chapters=[2.0, 3.0, 4.0], locked=set())
+
+    def search(self, query, page=1):
+        st = DemoSite2.state2
+        return [SeriesSummary(self.key, "tower-two", st.title, f"{self.base_url}/c.png", f"{self.base_url}/series/tower-two")]
+
+    def get_series(self, series_id):
+        saved = DemoSite.state
+        DemoSite.state = DemoSite2.state2
+        try:
+            d = super().get_series(series_id)
+        finally:
+            DemoSite.state = saved
+        return d
+
+
+@dataclass
+class IndexState:
+    title: str = "The Tower: Return?"
+    alt_titles: list[str] = field(default_factory=lambda: ["Tower Return"])
+    latest_chapter: float | None = 100.0
+    results: list[IndexerSummary] | None = None  # None: one hit built from the fields above
+    broken: bool = False
+    searches: list[str] = field(default_factory=list)
+
+
+class DemoIndexer(Indexer):
+    key = "demoidx"
+    name = "Demo Index"
+    base_url = "https://index.example"
+    rate_limit = 0
+    state = IndexState()
+
+    def __init__(self, http=None):
+        super().__init__(http or ImageHttp())
+
+    def _summary(self):
+        st = DemoIndexer.state
+        return IndexerSummary(self.key, "1", st.title, f"{self.base_url}/cover.png", f"{self.base_url}/series/1",
+                              "2020", "Manhwa", st.latest_chapter, list(st.alt_titles))
+
+    def search(self, query):
+        st = DemoIndexer.state
+        st.searches.append(query)
+        if st.broken:
+            raise SourceError("index is down")
+        return list(st.results) if st.results is not None else [self._summary()]
+
+    def get_series(self, indexer_id):
+        st = DemoIndexer.state
+        if st.broken:
+            raise SourceError("index is down")
+        hit = next((r for r in (st.results or [self._summary()]) if r.indexer_id == indexer_id), None)
+        if hit is None:
+            raise SourceError(f"no series {indexer_id}")
+        return IndexerSeries(self.key, hit.indexer_id, hit.title, hit.url, hit.cover_url, "From the index",
+                             ["Writer"], ["Painter"], ["Action", "Fantasy"], hit.alt_titles, SeriesStatus.ONGOING,
+                             hit.type, hit.year, hit.latest_chapter)
+
+    def id_from_url(self, url):
+        prefix = f"{self.base_url}/series/"
+        return url[len(prefix):] if url.startswith(prefix) else None
+
+
+@pytest.fixture
+def demo_indexer():
+    indexers.available()
+    DemoIndexer.state = IndexState()
+    indexers._registry["demoidx"] = DemoIndexer
+    yield DemoIndexer
+    indexers._registry.pop("demoidx", None)
+
+
+@pytest.fixture
+def second_site(library):
+    """Registers and enables DemoSite2 (key ``demo2``), tried after ``demo``."""
+    DemoSite2.state2 = SiteState(title="Tower Return", chapters=[2.0, 3.0, 4.0], locked=set())
+    sources._registry["demo2"] = DemoSite2
+    library.app_settings.source_order = ["demo", "demo2"]
+    yield DemoSite2
+    sources._registry.pop("demo2", None)
+
+
 @pytest.fixture
 def demo_site():
     """Registers DemoSite under the key ``demo`` and resets its state."""
@@ -125,11 +215,19 @@ def demo_site():
     sources._registry.pop("demo", None)
 
 
+def offline_library(tmp_path, only: list[str]) -> Library:
+    """A Library that uses the demo indexer and never the real sites."""
+    (tmp_path / "config").mkdir(exist_ok=True)
+    lib = Library(Settings(data_dir=tmp_path / "config", library_dir=tmp_path / "library"), indexer_key="demoidx")
+    lib.app_settings.disabled_sources = [k for k in sources.available() if k not in only and not k.startswith("demo")]
+    lib.app_settings.source_order = list(only)
+    return lib
+
+
 @pytest.fixture
-def library(tmp_path, demo_site):
+def library(tmp_path, demo_site, demo_indexer):
     """A Library in a temp folder, without background threads."""
-    (tmp_path / "config").mkdir()
-    lib = Library(Settings(data_dir=tmp_path / "config", library_dir=tmp_path / "library"))
+    lib = offline_library(tmp_path, ["demo"])
     yield lib
     lib.stop()
 

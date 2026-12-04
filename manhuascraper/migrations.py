@@ -1,0 +1,152 @@
+"""Database upgrades between versions.
+
+``PRAGMA user_version`` holds the schema version (see ``db.SCHEMA_VERSION``).
+A database from 0.3.x or older has version 0: one site per series, chapters
+keyed by that site's chapter id.
+
+Version 1 (0.4.0) splits that into:
+
+* ``series``: what the metadata indexer says about a series,
+* ``series_sources``: where the series lives on each download site,
+* ``chapters``: one row per chapter number,
+* ``chapter_releases``: what to fetch to download a chapter from each site.
+
+The upgrade keeps every series id, chapter id, folder, file path and
+download state, so history, the queue and files on disk stay as they are.
+A copy of the old database is saved next to it first.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+# Best row first, when a site listed the same chapter number twice.
+_STATE_RANK = {"DOWNLOADED": 6, "DOWNLOADING": 5, "QUEUED": 4, "FAILED": 3, "MISSING": 2, "SKIPPED": 1}
+
+
+def schema_version(con: sqlite3.Connection) -> int:
+    return con.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _columns(con: sqlite3.Connection, table: str) -> list[str]:
+    return [r[1] for r in con.execute(f"PRAGMA table_info({table})")]
+
+
+def migrate(db_path: str | Path) -> bool:
+    """Upgrade the database in place if needed. Returns True if it changed."""
+    path = Path(db_path)
+    if not path.exists():
+        return False
+    con = sqlite3.connect(path)
+    try:
+        if schema_version(con) >= 1 or "source" not in _columns(con, "series"):
+            return False
+        backup = path.with_name(path.name + ".pre-0.4.bak")
+        if not backup.exists():
+            dst = sqlite3.connect(backup)
+            try:
+                con.backup(dst)
+            finally:
+                dst.close()
+            log.info("Saved a copy of the old database as %s", backup)
+        _v0_to_v1(con)
+        log.info("Database upgraded to schema 1 (metadata indexer + several sites per series)")
+        return True
+    finally:
+        con.close()
+
+
+def _create_new_tables(con: sqlite3.Connection) -> None:
+    from sqlalchemy.dialects import sqlite
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from .db import Base
+
+    dialect = sqlite.dialect()
+    for name in ("series", "series_sources", "chapters", "chapter_releases"):
+        table = Base.metadata.tables[name]
+        con.execute(str(CreateTable(table).compile(dialect=dialect)))
+        for index in table.indexes:
+            con.execute(str(CreateIndex(index).compile(dialect=dialect)))
+
+
+def _v0_to_v1(con: sqlite3.Connection) -> None:
+    con.isolation_level = None  # manage the transaction ourselves
+    con.execute("PRAGMA foreign_keys=OFF")
+    # Keep "REFERENCES series" in the events table pointing at the *new* table.
+    con.execute("PRAGMA legacy_alter_table=ON")
+    con.execute("BEGIN")
+    try:
+        con.execute("ALTER TABLE series RENAME TO _v0_series")
+        con.execute("ALTER TABLE chapters RENAME TO _v0_chapters")
+        for (name,) in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name IN ('_v0_series','_v0_chapters') "
+            "AND name NOT LIKE 'sqlite_autoindex%'"
+        ).fetchall():
+            con.execute(f'DROP INDEX "{name}"')
+        _create_new_tables(con)
+
+        con.execute(
+            """INSERT INTO series (id, indexer, indexer_id, index_state, title, library_title, url, cover_url,
+                   description, authors, artists, genres, alt_titles, status, monitored, folder, added_at,
+                   last_checked_at)
+               SELECT id, NULL, NULL, 'PENDING', title, title, NULL, cover_url, description, authors, artists,
+                   genres, alt_titles, status, monitored, folder, added_at, last_checked_at
+               FROM _v0_series"""
+        )
+        # The site each series was added from becomes its first, hand-picked link.
+        con.execute(
+            """INSERT INTO series_sources (series_id, source, source_series_id, title, url, cover_url, manual,
+                   last_searched_at, last_checked_at)
+               SELECT id, source, source_id, title, url, cover_url, 1, last_checked_at, last_checked_at
+               FROM _v0_series"""
+        )
+
+        rows = con.execute(
+            """SELECT c.id, c.series_id, c.source_chapter_id, c.number, c.title, c.url, c.published_at, c.locked,
+                      c.discovered_at, c.state, c.queued_at, c.file_path, c.page_count, c.error,
+                      s.source, s.source_id
+               FROM _v0_chapters c JOIN _v0_series s ON s.id = c.series_id
+               ORDER BY c.id"""
+        ).fetchall()
+        keep: dict[tuple[int, float], tuple] = {}
+        for r in rows:
+            key = (r[1], r[3])
+            best = keep.get(key)
+            if best is None or _STATE_RANK.get(r[9], 0) > _STATE_RANK.get(best[9], 0):
+                keep[key] = r
+        kept_ids = {r[0] for r in keep.values()}
+        dropped = [r[0] for r in rows if r[0] not in kept_ids]
+
+        con.executemany(
+            """INSERT INTO chapters (id, series_id, number, title, published_at, locked, ignored, discovered_at,
+                   state, queued_at, file_path, page_count, error, downloaded_from)
+               VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)""",
+            [
+                (r[0], r[1], r[3], r[4], r[6], r[7], r[8], "QUEUED" if r[9] == "DOWNLOADING" else r[9], r[10],
+                 r[11], r[12], r[13], r[14] if r[9] == "DOWNLOADED" else None)
+                for r in keep.values()
+            ],
+        )
+        con.executemany(
+            """INSERT INTO chapter_releases (chapter_id, source, source_series_id, source_chapter_id, number, title,
+                   url, published_at, locked, manual, blocked, discovered_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)""",
+            [(r[0], r[14], r[15], r[2], r[3], r[4], r[5], r[6], r[7], r[8]) for r in keep.values()],
+        )
+        if dropped:
+            con.executemany("UPDATE events SET chapter_id = NULL WHERE chapter_id = ?", [(i,) for i in dropped])
+        con.execute("DROP TABLE _v0_chapters")
+        con.execute("DROP TABLE _v0_series")
+        con.execute("PRAGMA user_version=1")
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.execute("PRAGMA legacy_alter_table=OFF")
+        con.execute("PRAGMA foreign_keys=ON")

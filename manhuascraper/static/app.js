@@ -22,6 +22,9 @@ const ICONS = {
   refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 3.5v5h-5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -50,7 +53,13 @@ async function api(path, opts = {}) {
   const res = await fetch("/api" + path, init);
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error((data && (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))) || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const d = data && data.detail;
+    const err = new Error((typeof d === "string" ? d : d && d.message) || (d ? JSON.stringify(d) : `HTTP ${res.status}`));
+    err.status = res.status;
+    err.detail = d;
+    throw err;
+  }
   return data;
 }
 
@@ -142,6 +151,12 @@ async function getSources() {
   return sourcesCache;
 }
 const sourceName = key => (sourcesCache || []).find(s => s.key === key)?.name || key;
+const sitesLabel = s => (s.sources || []).map(sourceName).join(", ") || "No site";
+let indexerCache = null;
+async function getIndexer() {
+  if (!indexerCache) indexerCache = await api("/indexer");
+  return indexerCache;
+}
 
 let libraryCache = { at: 0, list: [] };
 async function getLibrary(force = false) {
@@ -228,6 +243,8 @@ async function libraryPage() {
     completed: ["Completed", s => s.status === "completed"],
     missing: ["Missing chapters", s => s.monitored && seriesStats(s).missing > 0],
     failed: ["Has failures", s => s.failed_count > 0],
+    review: ["Needs a metadata match", s => s.index_state !== "linked"],
+    nosite: ["Not on any site", s => !(s.sources || []).length],
   };
   const sorts = {
     title: ["Title", (a, b) => a.title.localeCompare(b.title)],
@@ -340,12 +357,13 @@ function posterCard(s) {
   return `
     <a class="poster" href="#/series/${s.id}" title="${esc(s.title)}">
       <div class="art">${cover(s.cover, s.title)}
-        ${s.status !== "ongoing" ? `<div class="corner"><span class="pill ${s.status}">${esc(s.status)}</span></div>` : ""}
+        ${s.index_state === "review" ? `<div class="corner"><span class="pill warning" title="Pick the right metadata entry">Match?</span></div>`
+          : s.status !== "ongoing" ? `<div class="corner"><span class="pill ${s.status}">${esc(s.status)}</span></div>` : ""}
         ${!s.monitored ? `<span class="unmon" title="Not monitored"></span>` : ""}</div>
       ${progressBar(st.have, st.avail, st.cls)}
       <div class="meta">
         <div class="t">${esc(s.title)}</div>
-        <div class="s"><span>${s.latest_chapter_at ? ago(s.latest_chapter_at) : plural(s.chapter_count, "chapter")}</span><span>${esc(sourceName(s.source))}</span></div>
+        <div class="s"><span>${s.latest_chapter_at ? ago(s.latest_chapter_at) : plural(s.chapter_count, "chapter")}</span><span>${esc(sitesLabel(s))}</span></div>
       </div>
     </a>`;
 }
@@ -357,7 +375,7 @@ function overviewRow(s) {
       <div class="art">${cover(s.cover, s.title)}</div>
       <div class="body">
         <h3>${s.monitored ? icon("bookmark") : ""}<span class="ellipsis">${esc(s.title)}</span></h3>
-        <div class="facts"><span class="pill ${s.status}">${esc(s.status)}</span><span>${esc(sourceName(s.source))}</span>
+        <div class="facts"><span class="pill ${s.status}">${esc(s.status)}</span>${s.type ? `<span>${esc(s.type)}</span>` : ""}<span>${esc(sitesLabel(s))}</span>
           ${s.authors?.length ? `<span>${esc(s.authors.join(", "))}</span>` : ""}
           ${s.latest_chapter_at ? `<span>Latest chapter ${ago(s.latest_chapter_at)}</span>` : ""}</div>
         ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ""}
@@ -368,12 +386,12 @@ function overviewRow(s) {
 
 function libraryTable(list) {
   return `<div class="table-wrap scroll"><table class="list">
-    <thead><tr><th>Series</th><th class="hide-sm">Source</th><th>Status</th><th style="min-width:130px">Chapters</th><th class="hide-sm">Latest</th><th class="hide-sm">Added</th></tr></thead>
+    <thead><tr><th>Series</th><th class="hide-sm">Sites</th><th>Status</th><th style="min-width:130px">Chapters</th><th class="hide-sm">Latest</th><th class="hide-sm">Added</th></tr></thead>
     <tbody>${list.map(s => {
       const st = seriesStats(s);
       return `<tr>
         <td><a class="poster-cell" href="#/series/${s.id}">${cover(s.cover, s.title)}<span>${esc(s.title)}${!s.monitored ? ` <span class="faint small">(unmonitored)</span>` : ""}</span></a></td>
-        <td class="hide-sm muted">${esc(sourceName(s.source))}</td>
+        <td class="hide-sm muted">${esc(sitesLabel(s))}</td>
         <td><span class="pill ${s.status}">${esc(s.status)}</span></td>
         <td>${progressBar(st.have, st.avail, st.cls)}</td>
         <td class="hide-sm muted nowrap">${s.latest_chapter_at ? ago(s.latest_chapter_at) : ""}</td>
@@ -383,46 +401,49 @@ function libraryTable(list) {
 
 // ================================================================== add new
 
-const addState = { source: null, q: "", results: null };
+const addState = { q: "", results: null };
 
 async function addPage() {
-  const sources = await getSources();
-  if (!sources.some(s => s.key === addState.source)) addState.source = sources[0]?.key;
+  const [sources, indexer] = await Promise.all([getSources(), getIndexer()]);
   view.innerHTML = `
     <div class="page">
       <div class="add-hero">
         <h1>Add New Series</h1>
-        <p>Search a site by title, or paste a link to a series page from any supported site.</p>
+        <p>Search ${esc(indexer.name)} by title (or paste its link). ManhuaScraper takes the details from there and finds the chapters on
+          ${esc(sources.filter(x => x.enabled).map(x => x.name).join(", "))}. You can also paste a link to a series on one of those sites.</p>
         <form class="add-form" id="addForm">
           <input class="input big" type="search" id="addQuery" placeholder="e.g. Martial Peak, or https://…" autocomplete="off" enterkeyhint="search">
           <button class="btn primary">${icon("search")} Search</button>
         </form>
-        <div class="source-pick" role="radiogroup" aria-label="Site">
-          ${sources.map(s => `<button type="button" role="radio" aria-checked="${s.key === addState.source}" data-src="${esc(s.key)}" class="${s.key === addState.source ? "on" : ""}">${esc(s.name)}</button>`).join("")}
-        </div>
       </div>
       <div id="addResults" class="results"></div>
     </div>`;
   $("#addQuery").value = addState.q;
   if (!matchMedia("(max-width: 720px)").matches) $("#addQuery").focus();
-  $$("[data-src]").forEach(b => b.onclick = () => {
-    addState.source = b.dataset.src;
-    $$("[data-src]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
-    if (addState.q && !/^https?:/.test(addState.q)) runSearch();
-  });
   $("#addForm").onsubmit = e => { e.preventDefault(); addState.q = $("#addQuery").value.trim(); if (addState.q) runSearch(); };
   if (addState.results) renderResults();
 }
 
+const isSiteLink = q => /^https?:/.test(q) && !/mangaupdates\.com/i.test(q) && !(indexerCache && q.startsWith(indexerCache.url));
+
+const skeletonResults = () => [1, 2, 3].map(() => `<div class="result"><div class="art skeleton"></div><div><div class="skeleton" style="height:16px;width:60%;border-radius:4px"></div><div class="skeleton" style="height:12px;width:40%;margin-top:8px;border-radius:4px"></div></div></div>`).join("");
+
 async function runSearch() {
   const box = $("#addResults");
-  const where = /^https?:/.test(addState.q) ? "the link" : sourceName(addState.source);
-  box.innerHTML = [1, 2, 3].map(() => `<div class="result"><div class="art skeleton"></div><div><div class="skeleton" style="height:16px;width:60%;border-radius:4px"></div><div class="skeleton" style="height:12px;width:40%;margin-top:8px;border-radius:4px"></div></div></div>`).join("");
+  const indexer = await getIndexer();
+  const site = isSiteLink(addState.q);
+  box.innerHTML = skeletonResults();
   box.setAttribute("aria-busy", "true");
   try {
-    addState.results = await api(`/search?source=${encodeURIComponent(addState.source)}&q=${encodeURIComponent(addState.q)}`);
+    if (site) {
+      const sources = await getSources();
+      const rows = await api(`/search?source=${encodeURIComponent(sources[0].key)}&q=${encodeURIComponent(addState.q)}`);
+      addState.results = rows.map(r => ({ ...r, site: true }));
+    } else {
+      addState.results = await api(`/indexer/search?q=${encodeURIComponent(addState.q)}`);
+    }
   } catch (e) {
-    box.innerHTML = emptyState("alert", `Searching ${where} failed`, esc(e.message));
+    box.innerHTML = emptyState("alert", `Searching ${site ? "the link" : indexer.name} failed`, esc(e.message));
     return;
   } finally { box.removeAttribute("aria-busy"); }
   if ($("#addResults")) renderResults();
@@ -430,13 +451,21 @@ async function runSearch() {
 
 function renderResults() {
   const box = $("#addResults");
-  if (!addState.results.length) { box.innerHTML = emptyState("search", "No results", "Check the spelling, try another site, or paste the series link."); return; }
+  if (!addState.results.length) { box.innerHTML = emptyState("search", "No results", "Check the spelling, try another title, or paste a link to the series."); return; }
   box.innerHTML = addState.results.map((r, i) => `
     <div class="result">
       <div class="art">${cover(r.cover_url || "", r.title)}</div>
       <div class="info" style="min-width:0">
         <div class="t">${esc(r.title)}</div>
-        <div class="muted u"><span class="pill source plain">${esc(sourceName(r.source))}</span> ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url.replace(/^https?:\/\//, ""))}</a>` : esc(r.series_id)}</div>
+        <div class="muted small result-facts">
+          ${r.site ? `<span class="pill source plain">${esc(sourceName(r.source))}</span>` : ""}
+          ${r.type ? `<span class="pill plain ${/novel/i.test(r.type) ? "warning" : "source"}">${esc(r.type)}</span>` : ""}
+          ${r.year ? `<span>${esc(r.year)}</span>` : ""}
+          ${r.latest_chapter ? `<span>${num(r.latest_chapter)} chapters</span>` : ""}
+          ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 60))}</a>` : ""}
+        </div>
+        ${r.alt_titles?.length ? `<div class="faint small ellipsis">${esc(r.alt_titles.slice(0, 4).join(" · "))}</div>` : ""}
+        ${r.description ? `<div class="muted small clamp-2">${esc(r.description)}</div>` : ""}
       </div>
       <div class="actions">
         ${r.library_id ? `<a class="btn" href="#/series/${r.library_id}">${icon("check")} In library</a>` : `<button class="btn primary" data-add="${i}">${icon("plus")} Add</button>`}
@@ -455,7 +484,9 @@ function addDialog(r) {
     title: "Add series",
     body: `
       <div class="add-preview"><div class="art">${cover(r.cover_url || "", r.title)}</div>
-        <div><div style="font-weight:650;font-size:16px">${esc(r.title)}</div><div class="muted small" style="margin-top:4px">${esc(sourceName(r.source))}</div></div></div>
+        <div><div style="font-weight:650;font-size:16px">${esc(r.title)}</div>
+          <div class="muted small" style="margin-top:4px">${r.site ? esc(sourceName(r.source)) : [r.type, r.year, r.latest_chapter ? `${num(r.latest_chapter)} chapters` : ""].filter(Boolean).map(esc).join(" · ")}</div>
+          <div class="muted small" style="margin-top:8px">${r.site ? "The details come from the metadata index once a match is found." : "ManhuaScraper looks for it on every site and merges their chapter lists."}</div></div></div>
       <div class="field"><span>Monitor</span><div class="radio-cards">
         ${opts.map(([v, t, d], i) => `<label><input type="radio" name="mon" value="${v}" ${i === 0 ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
       </div></div>`,
@@ -464,9 +495,11 @@ function addDialog(r) {
       $("#mAdd", bg).onclick = async e => {
         const btn = e.currentTarget;
         btn.disabled = true;
-        btn.innerHTML = `<span class="spinner"></span> Indexing chapters…`;
+        btn.innerHTML = `<span class="spinner"></span> Finding chapters on every site…`;
+        const monitor = $("input[name=mon]:checked", bg).value;
         try {
-          const { id } = await api("/series", { method: "POST", body: { source: r.source, series_id: r.series_id, monitor: $("input[name=mon]:checked", bg).value } });
+          const body = r.site ? { source: r.source, series_id: r.series_id, monitor } : { indexer_id: r.indexer_id, monitor };
+          const { id } = await api("/series", { method: "POST", body });
           close();
           r.library_id = id;
           libraryCache.at = 0;
@@ -506,22 +539,39 @@ const chFilters = {
   downloaded: ["Downloaded", c => c.state === "downloaded"],
   queued: ["Queued", c => c.state === "queued" || c.state === "downloading"],
   failed: ["Failed", c => c.state === "failed"],
-  locked: ["Locked", c => c.locked],
+  locked: ["Locked", c => c.locked && !c.ignored],
+  ignored: ["Ignored", c => c.ignored],
+  nosite: ["Not on a site", c => !c.releases.length],
 };
 
+const INDEX_STATE = {
+  linked: ["ok", "Matched"],
+  pending: ["queued", "Matching…"],
+  review: ["warning", "Needs a match"],
+  none: ["skipped", "No metadata match"],
+};
+
+function linkStatus(lk) {
+  if (lk.error) return `<span class="pill error" title="${esc(lk.error)}">Error</span>`;
+  if (!lk.series_id) return lk.manual ? `<span class="pill skipped">Unlinked</span>` : `<span class="pill missing">Not found</span>`;
+  return lk.manual ? `<span class="pill ok">Set by hand</span>` : `<span class="pill ok" title="Title match ${Math.round((lk.score || 0) * 100)}%">Found</span>`;
+}
+
 async function seriesPage(id) {
-  await getSources();
+  const [sources, indexer] = await Promise.all([getSources(), getIndexer()]);
   const hash = `#/series/${id}`;
   let s = await api(`/series/${id}`);
   const selected = new Set();
   if (!chFilters[ui.chFilter]) ui.chFilter = "all";
 
   const header = () => {
-    const downloadable = s.chapters.filter(c => !c.locked);
+    const downloadable = s.chapters.filter(c => !c.locked && !c.ignored);
     const have = downloadable.filter(c => c.state === "downloaded").length;
-    const st = seriesStats({ ...s, chapter_count: s.chapters.length, locked_count: s.chapters.length - downloadable.length, downloaded_count: have,
+    const st = seriesStats({ ...s, chapter_count: downloadable.length, locked_count: 0, downloaded_count: have,
       queued_count: s.chapters.filter(c => c.state === "queued" || c.state === "downloading").length, failed_count: s.chapters.filter(c => c.state === "failed").length });
     const latest = s.chapters.find(c => c.published_at);
+    const locked = s.chapters.filter(c => c.locked).length;
+    const [icls, ilabel] = INDEX_STATE[s.index_state] || ["", s.index_state];
     return `
       <div class="backdrop" style="background-image:url('${esc(s.cover)}')"></div>
       <div class="inner">
@@ -530,15 +580,20 @@ async function seriesPage(id) {
           <div class="top">
             <h1><button class="monitor-btn ${s.monitored ? "on" : ""}" id="mon" aria-pressed="${s.monitored}" title="${s.monitored ? "Monitored: new chapters download automatically. Click to stop." : "Not monitored. Click to monitor."}">${icon("bookmark")}</button><span>${esc(s.title)}</span></h1>
             ${s.alt_titles?.length ? `<div class="alt">${esc(s.alt_titles.slice(0, 3).join(" · "))}</div>` : ""}
-            <div class="chips"><span class="pill ${s.status}">${esc(s.status)}</span><span class="pill source plain">${esc(sourceName(s.source))}</span>
+            <div class="chips"><span class="pill ${s.status}">${esc(s.status)}</span>
+              ${s.type ? `<span class="pill source plain">${esc(s.type)}</span>` : ""}
+              <button class="pill ${icls} pill-btn" id="pickIndex" title="Metadata from ${esc(indexer.name)}. Click to change.">${esc(ilabel)}</button>
               ${s.monitored ? `<span class="pill ok plain">Monitored</span>` : `<span class="pill plain">Unmonitored</span>`}</div>
             ${progressBar(have, downloadable.length, st.cls)}
           </div>
+          ${s.index_state === "review" ? `<div class="notice warning">${icon("alert")}<span>ManhuaScraper could not tell which ${esc(indexer.name)} entry this is. <button class="link-btn" id="pickIndex2">Pick the right one</button></span></div>` : ""}
           <div class="facts">
             ${s.authors.length ? `<div><b>Author</b><span>${esc(s.authors.join(", "))}</span></div>` : ""}
             ${s.artists.length ? `<div><b>Artist</b><span>${esc(s.artists.join(", "))}</span></div>` : ""}
-            <div><b>Chapters</b><span>${s.chapters.length}${s.chapters.length - downloadable.length ? ` (${s.chapters.length - downloadable.length} locked)` : ""}</span></div>
+            <div><b>Chapters</b><span>${s.chapters.length}${locked ? ` (${locked} locked)` : ""}${s.latest_chapter ? ` <span class="muted">· ${esc(indexer.name)}: ${num(s.latest_chapter)}</span>` : ""}</span></div>
+            ${s.year ? `<div><b>Year</b><span>${esc(s.year)}</span></div>` : ""}
             ${latest ? `<div><b>Latest</b><span>Ch. ${num(latest.number)} · ${ago(latest.published_at)}</span></div>` : ""}
+            <div><b>Sites</b><span>${esc(sitesLabel(s))}</span></div>
             <div><b>Last checked</b><span>${ago(s.last_checked_at)}</span></div>
             <div><b>Folder</b><span>${esc(s.folder || "")}</span></div>
           </div>
@@ -548,6 +603,31 @@ async function seriesPage(id) {
       </div>`;
   };
 
+  const sitesCard = () => {
+    const byKey = Object.fromEntries((s.links || []).map(l => [l.source, l]));
+    const enabled = sources.filter(x => x.enabled);
+    return `<div class="card sites-card"><div class="card-head"><h3>Sites</h3>
+        <span class="muted small hide-sm">Chapters download from the first site that has them</span><div class="spacer"></div>
+        <label class="small muted" for="prefSrc">Preferred</label>
+        <select class="input small" id="prefSrc"><option value="">Default order</option>
+          ${enabled.map(x => `<option value="${esc(x.key)}" ${s.preferred_source === x.key ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
+      </div>
+      <div class="table-wrap" style="border:0;border-radius:0"><table class="list">
+        <tbody>${enabled.map(x => {
+          const lk = byKey[x.key] || { source: x.key };
+          const n = s.chapters.filter(c => c.releases.some(r => r.source === x.key)).length;
+          return `<tr>
+            <td class="nowrap"><b>${esc(x.name)}</b></td>
+            <td style="min-width:0">${lk.series_id ? `<a href="${esc(lk.url || "#")}" target="_blank" rel="noopener">${esc(lk.title || lk.series_id)}</a> <span class="muted small">· ${plural(n, "chapter")}</span>` : `<span class="muted">${lk.manual ? "Not used for this series" : lk.last_searched_at ? "Not found by title" : "Not searched yet"}</span>`}
+              ${lk.error ? `<div class="err-text">${esc(lk.error.slice(0, 200))}</div>` : ""}</td>
+            <td class="nowrap">${linkStatus(lk)}</td>
+            <td class="act nowrap">
+              <button class="btn small" data-link="${esc(x.key)}">${lk.series_id ? "Change" : "Find"}</button>
+              ${lk.series_id ? `<button class="btn small icon ghost" data-unlink="${esc(x.key)}" title="Don't use this site for this series" aria-label="Unlink">${icon("x")}</button>` : ""}
+            </td></tr>`;
+        }).join("")}</tbody></table></div></div>`;
+  };
+
   view.innerHTML = `
     <div class="toolbar">
       <button class="tbtn" id="refresh">${icon("refresh")}Refresh</button>
@@ -555,11 +635,12 @@ async function seriesPage(id) {
       <div class="sep"></div>
       <button class="tbtn" id="monToggle">${icon("bookmark")}<span id="monLabel"></span></button>
       <div class="spacer"></div>
-      ${s.url ? `<a class="tbtn" href="${esc(s.url)}" target="_blank" rel="noopener">${icon("external")}Open Site</a>` : ""}
+      ${s.url ? `<a class="tbtn" href="${esc(s.url)}" target="_blank" rel="noopener">${icon("external")}${esc(indexer.name)}</a>` : ""}
       <button class="tbtn" id="del">${icon("trash")}Delete</button>
     </div>
     <section class="hero" id="hero"></section>
     <div class="page">
+      <div id="sites"></div>
       <div class="chapter-tools">
         <div class="seg" id="chFilter" role="group" aria-label="Show chapters"></div>
         <div class="spacer"></div>
@@ -578,6 +659,15 @@ async function seriesPage(id) {
       $("#descMore").onclick = e => { d.classList.toggle("clamp"); e.target.textContent = d.classList.contains("clamp") ? "Show more" : "Show less"; };
     }
     $("#mon").onclick = toggleMonitor;
+    $("#pickIndex").onclick = () => indexerDialog(s, reload);
+    if ($("#pickIndex2")) $("#pickIndex2").onclick = () => indexerDialog(s, reload);
+    $("#sites").innerHTML = sitesCard();
+    $("#prefSrc").onchange = async e => {
+      try {
+        s = await api(`/series/${id}`, { method: "PATCH", body: { preferred_source: e.target.value } });
+        toast(e.target.value ? `${sourceName(e.target.value)} is tried first for this series` : "Using the default site order", "success");
+      } catch (err) { toast(err.message, "error"); }
+    };
   };
 
   const renderChapters = () => {
@@ -591,7 +681,7 @@ async function seriesPage(id) {
     const html = groups.map(g => {
       const items = g.items.filter(f);
       if (!items.length && ui.chFilter !== "all") return "";
-      const avail = g.items.filter(c => !c.locked);
+      const avail = g.items.filter(c => !c.locked && !c.ignored);
       const have = avail.filter(c => c.state === "downloaded").length;
       const cls = avail.some(c => c.state === "queued" || c.state === "downloading") ? "active" : avail.some(c => c.state === "failed") ? "failed"
         : have >= avail.length ? "complete" : s.monitored ? "missing" : "unmonitored";
@@ -606,31 +696,35 @@ async function seriesPage(id) {
           ${missingIds.length ? `<button class="btn small icon" data-dlgroup="${missingIds.join(",")}" title="Download ${missingIds.length} missing in this group" aria-label="Download missing in this group">${icon("download")}</button>` : ""}
         </div>
         <div class="group-body">${items.length ? `<table class="list">
-          <thead><tr><th class="chk"><input type="checkbox" data-selgroup="${g.key}" aria-label="Select all in group"></th><th class="num">#</th><th>Title</th><th class="hide-sm">Released</th><th>Status</th><th class="act"></th></tr></thead>
+          <thead><tr><th class="chk"><input type="checkbox" data-selgroup="${g.key}" aria-label="Select all in group"></th><th class="num">#</th><th>Title</th><th class="hide-sm">Sites</th><th class="hide-sm">Released</th><th>Status</th><th class="act"></th></tr></thead>
           <tbody>${items.map(chapterRow).join("")}</tbody></table>` : `<p class="muted" style="padding:14px">No chapters here.</p>`}</div>
       </section>`;
     }).join("");
-    $("#groups").innerHTML = html || (s.chapters.length ? emptyState("filter", `No ${chFilters[ui.chFilter][0].toLowerCase()} chapters`) : emptyState("book", "No chapters found", "Use Refresh to index the series again."));
+    $("#groups").innerHTML = html || (s.chapters.length ? emptyState("filter", `No ${chFilters[ui.chFilter][0].toLowerCase()} chapters`) : emptyState("book", "No chapters found", "None of the sites has this series yet. Use Refresh, or link a site above."));
     renderSelection();
   };
 
+  const siteBadges = c => c.releases.map(r => `<a class="site-badge ${c.downloaded_from === r.source ? "from" : ""} ${r.locked ? "locked" : ""}" href="${esc(r.url || "#")}" target="_blank" rel="noopener"
+      title="${esc(sourceName(r.source))}${r.locked ? " (locked)" : ""}${r.manual ? " (set by hand)" : ""}${c.downloaded_from === r.source ? " · downloaded from here" : ""}">${esc(sourceName(r.source))}${r.manual ? " ✎" : ""}</a>`).join("");
+
   const chapterRow = c => {
-    const label = c.locked && (c.state === "skipped" || c.state === "missing") ? "locked" : c.state;
+    const label = c.ignored ? "ignored" : c.locked && (c.state === "skipped" || c.state === "missing") ? "locked" : c.state;
     const action = c.state === "queued" ? `<button class="btn small icon ghost" data-q="0" data-id="${c.id}" title="Remove from queue" aria-label="Remove from queue">${icon("x")}</button>`
       : c.state === "downloading" ? `<span class="spinner"></span>`
-      : c.locked ? `<span class="faint" title="Locked on the site">${icon("lock")}</span>`
+      : c.locked || c.ignored ? `<span class="faint" title="${c.ignored ? "Ignored" : "Locked on every site"}">${icon(c.ignored ? "x" : "lock")}</span>`
       : `<button class="btn small icon ghost" data-q="1" data-id="${c.id}" title="${c.state === "downloaded" ? "Download again" : "Download"}" aria-label="Download">${icon(c.state === "downloaded" ? "refresh" : "download")}</button>`;
     const title = c.title || `Chapter ${num(c.number)}`;
     return `<tr class="${selected.has(c.id) ? "selected" : ""}">
-      <td class="chk"><input type="checkbox" value="${c.id}" ${c.locked ? "disabled" : ""} ${selected.has(c.id) ? "checked" : ""} aria-label="Select chapter ${num(c.number)}"></td>
+      <td class="chk"><input type="checkbox" value="${c.id}" ${selected.has(c.id) ? "checked" : ""} aria-label="Select chapter ${num(c.number)}"></td>
       <td class="num">${num(c.number)}</td>
-      <td><div class="ch-title">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(title)}</a>` : esc(title)}</div>
+      <td><div class="ch-title"><button class="link-btn plain" data-ch="${c.id}">${esc(title)}</button></div>
         ${c.error && c.state !== "downloaded" ? `<div class="err-text" title="${esc(c.error)}">${esc(c.error.slice(0, 160))}</div>` : ""}
         ${c.file_path ? `<div class="ch-sub hide-sm">${esc(c.file_path.split("/").pop())}${c.page_count ? ` · ${c.page_count} pages` : ""}</div>` : ""}
-        <div class="ch-sub show-sm">${fmtDate(c.published_at)}</div></td>
+        <div class="ch-sub show-sm">${siteBadges(c) || `<span class="faint">No site</span>`} ${fmtDate(c.published_at)}</div></td>
+      <td class="hide-sm"><div class="site-badges">${siteBadges(c) || `<span class="faint small">none</span>`}</div></td>
       <td class="hide-sm muted nowrap">${fmtDate(c.published_at)}</td>
       <td><span class="pill ${label}">${label}</span></td>
-      <td class="act">${action}</td>
+      <td class="act nowrap">${action}<button class="btn small icon ghost" data-ch="${c.id}" title="Chapter options" aria-label="Chapter options">${icon("more")}</button></td>
     </tr>`;
   };
 
@@ -640,9 +734,18 @@ async function seriesPage(id) {
     bar.innerHTML = `<b>${selected.size}</b> selected
       <button class="btn small primary" id="selDl">${icon("download")} Download</button>
       <button class="btn small" id="selUnq">Unqueue</button>
+      <button class="btn small" id="selIgn">Ignore</button>
+      <button class="btn small" id="selDel">${icon("trash")} Delete files</button>
       <button class="btn small icon ghost" id="selClear" aria-label="Clear selection">${icon("x")}</button>`;
     $("#selDl").onclick = () => queue([...selected], true);
     $("#selUnq").onclick = () => queue([...selected], false);
+    $("#selIgn").onclick = () => chapterAction("/chapters/ignore", { ids: [...selected], ignored: true }, r => `Ignored ${plural(r.changed, "chapter")}`);
+    $("#selDel").onclick = async () => {
+      const ok = await confirmDialog({ title: `Delete ${plural(selected.size, "file")}?`, ok: "Delete", danger: true,
+        text: "The downloaded CBZ files of the selected chapters are deleted. The chapters stay in the list as missing.",
+        extra: `<label class="check-row"><input type="checkbox" id="ign"><span>Also ignore them, so they are not downloaded again</span></label>` });
+      if (ok) chapterAction("/chapters/delete-files", { ids: [...selected], ignore: !!ok.ign }, r => `Deleted ${plural(r.deleted, "file")}`);
+    };
     $("#selClear").onclick = () => { selected.clear(); renderChapters(); };
   };
 
@@ -652,14 +755,16 @@ async function seriesPage(id) {
     renderHeader();
     renderChapters();
   };
-  const queue = async (ids, on) => {
+  const chapterAction = async (path, body, msg) => {
     try {
-      const r = await api("/chapters/queue", { method: "POST", body: { ids, queue: on } });
-      toast(on ? `Queued ${plural(r.changed, "chapter")}` : `Removed ${plural(r.changed, "chapter")} from the queue`, "success");
+      const r = await api(path, { method: "POST", body });
+      toast(msg(r), "success");
       selected.clear();
       await reload();
     } catch (e) { toast(e.message, "error"); }
   };
+  const queue = (ids, on) => chapterAction("/chapters/queue", { ids, queue: on },
+    r => on ? `Queued ${plural(r.changed, "chapter")}` : `Removed ${plural(r.changed, "chapter")} from the queue`);
   async function toggleMonitor() {
     s = await api(`/series/${id}`, { method: "PATCH", body: { monitored: !s.monitored } });
     libraryCache.at = 0;
@@ -668,6 +773,17 @@ async function seriesPage(id) {
     renderChapters();
   }
 
+  $("#sites").addEventListener("click", async e => {
+    const l = e.target.closest("[data-link]");
+    if (l) return linkDialog(s, l.dataset.link, reload);
+    const u = e.target.closest("[data-unlink]");
+    if (u) {
+      const ok = await confirmDialog({ title: `Stop using ${sourceName(u.dataset.unlink)} for this series?`, ok: "Unlink",
+        text: "Its chapters are no longer downloaded from there. Files you already have stay." });
+      if (!ok) return;
+      try { s = await api(`/series/${id}/sources/${u.dataset.unlink}`, { method: "DELETE" }); renderHeader(); renderChapters(); } catch (err) { toast(err.message, "error"); }
+    }
+  });
   // One delegated handler for the whole chapter area.
   $("#groups").addEventListener("click", e => {
     const t = e.target;
@@ -675,6 +791,9 @@ async function seriesPage(id) {
     if (dl) { e.stopPropagation(); return queue(dl.dataset.dlgroup.split(",").map(Number), true); }
     const q = t.closest("[data-q]");
     if (q) return queue([+q.dataset.id], q.dataset.q === "1");
+    const chb = t.closest("[data-ch]");
+    if (chb) return chapterDialog(s, s.chapters.find(c => c.id === +chb.dataset.ch), reload);
+    if (t.closest("a")) return;
     const head = t.closest(".group-head");
     if (head) {
       const g = head.parentElement;
@@ -734,14 +853,195 @@ async function seriesPage(id) {
   renderHeader();
   renderChapters();
 
-  // Live-update while chapters of this series are queued or downloading.
+  // Live-update while chapters of this series are queued or downloading, or the match is pending.
   every(3000, async () => {
-    if (!stillOn(hash) || !s.chapters.some(c => c.state === "queued" || c.state === "downloading")) return;
+    if (!stillOn(hash) || !(s.index_state === "pending" || s.chapters.some(c => c.state === "queued" || c.state === "downloading"))) return;
     const fresh = await api(`/series/${id}`).catch(() => null);
-    if (!fresh || !stillOn(hash)) return;
-    const changed = fresh.chapters.length !== s.chapters.length || fresh.chapters.some((c, i) => c.state !== s.chapters[i].state);
+    if (!fresh || !stillOn(hash) || $(".modal-bg")) return;
+    const changed = fresh.index_state !== s.index_state || fresh.chapters.length !== s.chapters.length || fresh.chapters.some((c, i) => c.state !== s.chapters[i].state);
     s = fresh;
     if (changed) { renderHeader(); renderChapters(); }
+  });
+}
+
+/** Pick the metadata entry of a series (or merge it into the series that already has it). */
+async function indexerDialog(s, done) {
+  const indexer = await getIndexer();
+  modal({
+    title: `${indexer.name} entry`,
+    body: `
+      <p class="muted small" style="margin-top:0">Title, authors, cover, description and status come from this entry. Search by title or paste its ${esc(indexer.name)} link.</p>
+      <form class="add-form compact" id="ixForm"><input class="input" id="ixQ" type="search" value="${esc(s.library_title || s.title)}"><button class="btn primary">${icon("search")}</button></form>
+      <div id="ixRes" class="results compact"></div>`,
+    foot: `${s.index_state === "linked" ? `<button class="btn ghost" id="ixNone">Don't use ${esc(indexer.name)}</button>` : ""}<div class="spacer"></div><button class="btn ghost" data-close>Close</button>`,
+    onMount: (bg, close) => {
+      const search = async () => {
+        const box = $("#ixRes", bg);
+        box.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+        try {
+          const rows = await api(`/indexer/search?q=${encodeURIComponent($("#ixQ", bg).value.trim())}`);
+          box.innerHTML = rows.length ? rows.map((r, i) => `<div class="result">
+              <div class="art">${cover(r.cover_url || "", r.title)}</div>
+              <div style="min-width:0"><div class="t">${esc(r.title)}</div>
+                <div class="muted small">${[r.type, r.year, r.latest_chapter ? `${num(r.latest_chapter)} ch` : ""].filter(Boolean).map(esc).join(" · ")}
+                  ${r.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener">open</a>` : ""}</div></div>
+              <div class="actions">${r.indexer_id === s.indexer_id ? `<span class="pill ok">Current</span>` : `<button class="btn small primary" data-pick="${i}">Use</button>`}</div></div>`).join("")
+            : emptyState("search", "No results");
+          $$("[data-pick]", box).forEach(b => b.onclick = () => pick(rows[+b.dataset.pick]));
+        } catch (e) { box.innerHTML = emptyState("alert", "Search failed", esc(e.message)); }
+      };
+      const pick = async r => {
+        try {
+          await api(`/series/${s.id}/indexer`, { method: "PUT", body: { indexer_id: r.indexer_id } });
+          close();
+          libraryCache.at = 0;
+          toast(`Linked to ${r.title}`, "success");
+          done();
+        } catch (e) {
+          if (e.status !== 409) return toast(e.message, "error");
+          const ok = await confirmDialog({ title: "Already in your library", ok: "Merge", text:
+            `${esc(e.detail.title)} is already in the library with this entry. Merge this series into it? Its sites, chapters and downloaded files move over; nothing is deleted.` });
+          if (!ok) return;
+          await api(`/series/${s.id}/merge`, { method: "POST", body: { into: e.detail.series_id } });
+          close();
+          libraryCache.at = 0;
+          toast("Merged", "success");
+          location.hash = `#/series/${e.detail.series_id}`;
+        }
+      };
+      $("#ixForm", bg).onsubmit = e => { e.preventDefault(); search(); };
+      if ($("#ixNone", bg)) $("#ixNone", bg).onclick = async () => { await api(`/series/${s.id}/indexer`, { method: "DELETE" }); close(); done(); };
+      search();
+    },
+  });
+}
+
+/** Point a series at the right entry on one site. */
+function linkDialog(s, key, done) {
+  const lk = (s.links || []).find(l => l.source === key) || {};
+  modal({
+    title: `${sourceName(key)} for ${s.title}`,
+    body: `
+      ${lk.series_id ? `<p class="small" style="margin-top:0">Now: <a href="${esc(lk.url || "#")}" target="_blank" rel="noopener">${esc(lk.title || lk.series_id)}</a></p>` : ""}
+      <div class="field"><span>Paste the series link</span>
+        <form class="add-form compact" id="lnUrlForm"><input class="input" id="lnUrl" type="url" placeholder="https://…"><button class="btn primary">Use link</button></form></div>
+      <div class="field"><span>Or search ${esc(sourceName(key))}</span>
+        <form class="add-form compact" id="lnForm"><input class="input" id="lnQ" type="search" value="${esc(s.title)}"><button class="btn">${icon("search")}</button></form></div>
+      <div id="lnRes" class="results compact"></div>`,
+    foot: `<button class="btn ghost" id="lnAgain">Search automatically again</button><div class="spacer"></div><button class="btn ghost" data-close>Close</button>`,
+    onMount: (bg, close) => {
+      const use = async body => {
+        try {
+          const r = await api(`/series/${s.id}/sources/${key}`, { method: "PUT", body });
+          close();
+          toast(`${sourceName(key)} linked${r.new_chapters ? `, ${plural(r.new_chapters, "new chapter")}` : ""}`, "success");
+          done();
+        } catch (e) { toast(e.message, "error"); }
+      };
+      $("#lnUrlForm", bg).onsubmit = e => { e.preventDefault(); const u = $("#lnUrl", bg).value.trim(); if (u) use({ url: u }); };
+      $("#lnForm", bg).onsubmit = async e => {
+        e.preventDefault();
+        const box = $("#lnRes", bg);
+        box.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+        try {
+          const rows = await api(`/search?source=${encodeURIComponent(key)}&q=${encodeURIComponent($("#lnQ", bg).value.trim())}`);
+          box.innerHTML = rows.length ? rows.map((r, i) => `<div class="result">
+              <div class="art">${cover(r.cover_url || "", r.title)}</div>
+              <div style="min-width:0"><div class="t">${esc(r.title)}</div><div class="muted small ellipsis">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url.replace(/^https?:\/\//, ""))}</a>` : esc(r.series_id)}</div></div>
+              <div class="actions">${r.series_id === lk.series_id ? `<span class="pill ok">Current</span>` : `<button class="btn small primary" data-use="${i}">Use</button>`}</div></div>`).join("")
+            : emptyState("search", "No results");
+          $$("[data-use]", box).forEach(b => b.onclick = () => use({ series_id: rows[+b.dataset.use].series_id }));
+        } catch (err) { box.innerHTML = emptyState("alert", "Search failed", esc(err.message)); }
+      };
+      $("#lnAgain", bg).onclick = async () => {
+        try { await api(`/series/${s.id}/sources/${key}/research`, { method: "POST" }); close(); toast("Searched again", "success"); done(); }
+        catch (e) { toast(e.message, "error"); }
+      };
+      $("#lnForm", bg).requestSubmit();
+    },
+  });
+}
+
+/** Everything about one chapter: download, delete, ignore, and which site's copy to use. */
+function chapterDialog(s, c, done) {
+  const title = c.title && c.title !== `Chapter ${num(c.number)}` ? ` · ${c.title}` : "";
+  modal({
+    title: `Chapter ${num(c.number)}${title}`,
+    body: `
+      <div class="ch-dialog-state">
+        <span class="pill ${c.ignored ? "ignored" : c.state}">${c.ignored ? "ignored" : c.state}</span>
+        ${c.downloaded_from ? `<span class="muted small">from ${esc(sourceName(c.downloaded_from))}</span>` : ""}
+        ${c.file_path ? `<span class="muted small ellipsis" title="${esc(c.file_path)}">${esc(c.file_path.split("/").pop())}${c.page_count ? ` · ${c.page_count} pages` : ""}</span>` : ""}
+      </div>
+      ${c.error && c.state !== "downloaded" ? `<div class="err-text" style="margin:8px 0">${esc(c.error)}</div>` : ""}
+      <div class="ch-actions">
+        ${c.state === "queued" ? `<button class="btn small" data-act="unqueue">${icon("x")} Remove from queue</button>`
+          : `<button class="btn small primary" data-act="download" ${c.locked ? "disabled" : ""}>${icon(c.state === "downloaded" ? "refresh" : "download")} ${c.state === "downloaded" ? "Download again" : "Download"}</button>`}
+        ${c.file_path ? `<button class="btn small" data-act="delete">${icon("trash")} Delete file</button>` : ""}
+        ${c.ignored ? `<button class="btn small" data-act="unignore">Stop ignoring</button>` : `<button class="btn small" data-act="ignore">Ignore</button>`}
+      </div>
+      <h4 class="dlg-h">Sites</h4>
+      <p class="muted small" style="margin-top:0">Wrong chapter or wrong pages? Pick the right chapter on a site, paste its link, or mark that site's copy as wrong.</p>
+      <div id="chSites"><div class="loading"><span class="spinner"></span></div></div>`,
+    foot: `<div class="spacer"></div><button class="btn ghost" data-close>Close</button>`,
+    onMount: async (bg, close) => {
+      const after = async (p, msg) => {
+        try { await p; toast(msg, "success"); close(); done(); } catch (e) { toast(e.message, "error"); }
+      };
+      $(".ch-actions", bg).onclick = async e => {
+        const b = e.target.closest("[data-act]");
+        if (!b) return;
+        const act = b.dataset.act;
+        if (act === "download") after(api("/chapters/queue", { method: "POST", body: { ids: [c.id], queue: true } }), "Queued");
+        if (act === "unqueue") after(api("/chapters/queue", { method: "POST", body: { ids: [c.id], queue: false } }), "Removed from the queue");
+        if (act === "ignore") after(api("/chapters/ignore", { method: "POST", body: { ids: [c.id], ignored: true } }), "Ignored");
+        if (act === "unignore") after(api("/chapters/ignore", { method: "POST", body: { ids: [c.id], ignored: false } }), "No longer ignored");
+        if (act === "delete") {
+          const ok = await confirmDialog({ title: "Delete the file?", ok: "Delete", danger: true, text: esc(c.file_path || ""),
+            extra: `<label class="check-row"><input type="checkbox" id="ign"><span>Also ignore this chapter</span></label>` });
+          if (ok) after(api("/chapters/delete-files", { method: "POST", body: { ids: [c.id], ignore: !!ok.ign } }), "File deleted");
+        }
+      };
+      let opts;
+      try { opts = await api(`/chapters/${c.id}/options`); } catch (e) { $("#chSites", bg).innerHTML = `<div class="err-text">${esc(e.message)}</div>`; return; }
+      const blocked = new Set(c.blocked || []);
+      $("#chSites", bg).innerHTML = opts.sources.map(o => {
+        const r = o.release;
+        const wrong = blocked.has(o.source);
+        return `<div class="site-opt ${wrong ? "wrong" : ""}" data-src="${esc(o.source)}">
+          <div class="site-opt-head"><b>${esc(o.name)}</b>
+            ${opts.pinned_source === o.source ? `<span class="pill source plain">Tried first</span>` : ""}
+            ${c.downloaded_from === o.source ? `<span class="pill ok plain">Downloaded from here</span>` : ""}
+            ${wrong ? `<span class="pill error plain">Marked wrong</span>` : ""}
+            <div class="spacer"></div>
+            ${r && !wrong && opts.pinned_source !== o.source ? `<button class="btn small ghost" data-pin>Try first</button>` : ""}
+            ${r ? `<button class="btn small ghost" data-block="${wrong ? 0 : 1}">${wrong ? "Not wrong" : "Mark wrong"}</button>` : ""}
+          </div>
+          ${!o.linked ? `<div class="muted small">This series is not linked on ${esc(o.name)}. Link it in the Sites box on the series page.</div>`
+            : `<div class="small">${r ? `Uses <a href="${esc(r.url || "#")}" target="_blank" rel="noopener">chapter ${num(r.number)}${r.title ? ` · ${esc(r.title)}` : ""}</a>${r.locked ? ` <span class="pill locked plain">locked</span>` : ""}${r.manual ? ` <span class="muted">(set by hand)</span>` : ""}`
+                : `<span class="muted">${esc(o.series_title || "")} has no chapter ${num(opts.number)}.</span>`}</div>
+              ${o.error ? `<div class="err-text">${esc(o.error)}</div>` : ""}
+              <div class="site-opt-pick">
+                ${o.candidates.length ? `<select class="input small" data-cand>${o.candidates.map(x => `<option value="${esc(x.chapter_id)}" ${r && r.chapter_id === x.chapter_id ? "selected" : ""}>Chapter ${num(x.number)}${x.title ? ` · ${esc(x.title.slice(0, 40))}` : ""}${x.locked ? " (locked)" : ""}</option>`).join("")}</select>
+                  <button class="btn small" data-usecand>Use</button>` : ""}
+                <input class="input small" data-url type="url" placeholder="or paste a chapter link"><button class="btn small" data-useurl>Use link</button>
+              </div>`}
+        </div>`;
+      }).join("") || `<p class="muted">No sites enabled.</p>`;
+      $("#chSites", bg).onclick = e => {
+        const box = e.target.closest(".site-opt");
+        if (!box) return;
+        const src = box.dataset.src;
+        if (e.target.closest("[data-pin]")) after(api(`/chapters/${c.id}/pin`, { method: "PUT", body: { source: src } }), `${sourceName(src)} is tried first for this chapter`);
+        const bl = e.target.closest("[data-block]");
+        if (bl) after(api(`/chapters/${c.id}/releases/${src}/block`, { method: "POST", body: { blocked: bl.dataset.block === "1" } }), bl.dataset.block === "1" ? "Marked wrong" : "Unmarked");
+        if (e.target.closest("[data-usecand]")) after(api(`/chapters/${c.id}/releases/${src}`, { method: "PUT", body: { chapter_id: $("[data-cand]", box).value, redownload: true } }), "Saved, downloading again");
+        if (e.target.closest("[data-useurl]")) {
+          const url = $("[data-url]", box).value.trim();
+          if (url) after(api(`/chapters/${c.id}/releases/${src}`, { method: "PUT", body: { url, redownload: true } }), "Saved, downloading again");
+        }
+      };
+    },
   });
 }
 
@@ -773,7 +1073,7 @@ async function queuePage() {
           <div class="art">${curSeries ? cover(coverOf(curSeries.series_id), cur.series_title) : ""}</div>
           <div style="min-width:0">
             <div style="font-weight:650">${curSeries ? `<a href="#/series/${curSeries.series_id}">${esc(cur.series_title)}</a>` : esc(cur.series_title)}</div>
-            <div class="muted">${esc(cur.chapter_name)}</div>
+            <div class="muted">${esc(cur.chapter_name)}${cur.source ? ` · from ${esc(cur.source)}` : ""}</div>
             <div class="progress active"><span style="width:${pct}%"></span></div>
             <div class="muted small">${cur.done} of ${cur.total || "?"} pages · ${pct}%</div>
           </div></div>`
@@ -893,7 +1193,9 @@ async function wantedPage(kind, page = 1) {
 // ================================================================== settings
 
 async function settingsPage() {
-  const [s, st] = await Promise.all([api("/settings"), api("/status")]);
+  sourcesCache = null;
+  const [s, st, sources, indexer] = await Promise.all([api("/settings"), api("/status"), getSources(), getIndexer()]);
+  const order = sources.map(x => x.key);  // enabled first, in priority order
   const row = (name, ctl, help = "") => `<div class="setting"><div class="name">${name}</div><div class="ctl">${ctl}</div>${help ? `<div class="help">${help}</div>` : ""}</div>`;
   view.innerHTML = `
     <div class="toolbar"><button class="tbtn" id="save" disabled>${icon("save")}Save Changes</button><div class="spacer"></div>
@@ -903,6 +1205,14 @@ async function settingsPage() {
       <div class="card"><div class="card-head"><h3>Monitoring</h3></div><div class="card-body">
         ${row("Check for new chapters every", `<input class="input" type="number" name="check_interval_minutes" min="5" value="${s.check_interval_minutes}" style="width:110px"> <span class="muted">minutes</span>`,
           `Monitored series are checked on this schedule. Last check ${st.last_check ? ago(st.last_check) : "not yet"}, next ${st.next_check ? ago(st.next_check) : "soon"}.`)}
+      </div></div>
+      <div class="card"><div class="card-head"><h3>Sites</h3><span class="muted small">Chapters download from the first site that has them</span></div>
+        <div class="card-body"><ol class="site-order" id="siteOrder"></ol>
+        <div class="help" style="padding-bottom:12px">A series or a single chapter can prefer another site; set that on the series page.</div></div></div>
+      <div class="card"><div class="card-head"><h3>Metadata</h3></div><div class="card-body">
+        ${row("Metadata from", `<a href="${esc(indexer.url)}" target="_blank" rel="noopener">${esc(indexer.name)}</a>`, "Title, authors, cover, description and status of every series.")}
+        ${row("Refresh metadata every", `<input class="input" type="number" name="metadata_refresh_hours" min="1" value="${s.metadata_refresh_hours}" style="width:110px"> <span class="muted">hours</span>`,
+          "Also how often to look again for a series on sites where it was not found.")}
       </div></div>
       <div class="card"><div class="card-head"><h3>Downloads</h3></div><div class="card-body">
         ${row("Retry failed downloads", `<label class="switch"><input type="checkbox" name="retry_failed" ${s.retry_failed ? "checked" : ""}><span></span></label>`, "Put a chapter back in the queue when a page fails to download.")}
@@ -920,11 +1230,37 @@ async function settingsPage() {
       </div></div>
     </div>`;
   const form = $("#form");
+  const disabled = new Set(s.disabled_sources || []);
+  const drawOrder = () => {
+    $("#siteOrder").innerHTML = order.map((k, i) => `<li class="${disabled.has(k) ? "off" : ""}">
+      <span class="rank">${i + 1}</span><b>${esc(sourceName(k))}</b><div class="spacer"></div>
+      <button type="button" class="btn small icon ghost" data-mv="${i}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="Move up">${icon("up")}</button>
+      <button type="button" class="btn small icon ghost" data-mv="${i}" data-dir="1" ${i === order.length - 1 ? "disabled" : ""} aria-label="Move down">${icon("down")}</button>
+      <label class="switch" title="Use this site"><input type="checkbox" data-en="${esc(k)}" ${disabled.has(k) ? "" : "checked"}><span></span></label></li>`).join("");
+  };
+  drawOrder();
+  $("#siteOrder").onclick = e => {
+    const b = e.target.closest("[data-mv]");
+    if (!b) return;
+    const i = +b.dataset.mv, j = i + +b.dataset.dir;
+    [order[i], order[j]] = [order[j], order[i]];
+    drawOrder();
+    $("#save").disabled = false;
+  };
+  $("#siteOrder").onchange = e => {
+    const k = e.target.dataset.en;
+    if (!k) return;
+    e.target.checked ? disabled.delete(k) : disabled.add(k);
+    drawOrder();
+    $("#save").disabled = false;
+  };
   form.oninput = () => { $("#save").disabled = false; };
   $("#save").onclick = async () => {
     try {
       await api("/settings", { method: "PUT", body: {
-        check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value } });
+        check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
+        metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled] } });
+      sourcesCache = null;
       toast("Settings saved", "success");
       $("#save").disabled = true;
     } catch (e) { toast(e.message, "error"); }
@@ -944,7 +1280,7 @@ async function settingsPage() {
 async function systemPage() {
   const hash = location.hash;
   const draw = async () => {
-    const [st, s, sources, lib] = await Promise.all([api("/status"), api("/settings"), getSources(), getLibrary()]);
+    const [st, s, sources, lib, indexer] = await Promise.all([api("/status"), api("/settings"), getSources(), getLibrary(), getIndexer()]);
     if (location.hash !== hash) return;
     const d = st.downloading;
     $("#sys").innerHTML = `
@@ -953,6 +1289,9 @@ async function systemPage() {
         <dt>Library</dt><dd><code>${esc(s.library_dir)}</code></dd>
         <dt>App data</dt><dd><code>${esc(s.data_dir)}</code></dd>
         <dt>Series</dt><dd>${lib.length} (${lib.filter(x => x.monitored).length} monitored)</dd>
+        <dt>Metadata</dt><dd><a href="${esc(indexer.url)}" target="_blank" rel="noopener">${esc(indexer.name)}</a> ·
+          ${lib.filter(x => x.index_state === "linked").length} matched${st.pending_match ? `, ${st.pending_match} waiting` : ""}${st.needs_review ? `, <a href="#/" id="reviewLink">${st.needs_review} need a match</a>` : ""}</dd>
+        ${st.checking ? `<dt>Checking</dt><dd>Series ${st.checking.done + 1} of ${st.checking.total}</dd>` : ""}
         <dt>Downloading</dt><dd>${d ? `${esc(d.series_title)} · ${esc(d.chapter_name)} (${d.done}/${d.total || "?"})` : `<span class="muted">Idle</span>`}</dd>
       </dl></div></div>
       <div class="card"><div class="card-head"><h3>Scheduled tasks</h3></div>
@@ -964,12 +1303,13 @@ async function systemPage() {
       <div class="card"><div class="card-head"><h3>Sources</h3><span class="muted small">${sources.length} installed</span></div>
         <div class="table-wrap" style="border:0;border-radius:0"><table class="list">
           <thead><tr><th>Site</th><th class="hide-sm">Key</th><th class="hide-sm">Language</th><th>Series</th></tr></thead>
-          <tbody>${sources.map(x => `<tr><td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a></td><td class="hide-sm muted"><code>${esc(x.key)}</code></td>
-            <td class="hide-sm muted">${esc(x.lang || "")}</td><td>${lib.filter(l => l.source === x.key).length}</td></tr>`).join("")}</tbody></table></div></div>
+          <tbody>${sources.map(x => `<tr><td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>${x.enabled ? "" : ` <span class="pill skipped plain">off</span>`}</td><td class="hide-sm muted"><code>${esc(x.key)}</code></td>
+            <td class="hide-sm muted">${esc(x.lang || "")}</td><td>${lib.filter(l => (l.sources || []).includes(x.key)).length}</td></tr>`).join("")}</tbody></table></div></div>
       <div class="card"><div class="card-head"><h3>More</h3></div><div class="card-body"><dl class="kv">
         <dt>API</dt><dd><a href="/docs" target="_blank" rel="noopener">Interactive API docs</a></dd>
         <dt>Project</dt><dd><a href="https://github.com/Xpoteka/ManhuaScraper" target="_blank" rel="noopener">github.com/Xpoteka/ManhuaScraper</a></dd>
       </dl></div></div>`;
+    if ($("#reviewLink")) $("#reviewLink").onclick = () => { ui.filter = "review"; saveUi(); };
     $("#runNow").onclick = async () => { await api("/system/check-now", { method: "POST" }); toast("Checking all monitored series for new chapters"); setTimeout(draw, 1500); };
   };
   view.innerHTML = `
@@ -1016,7 +1356,7 @@ async function updateSearch() {
   const hits = lib.filter(s => s.title.toLowerCase().includes(q) || (s.alt_titles || []).some(a => a.toLowerCase().includes(q))).slice(0, 8);
   searchIdx = 0;
   searchBox.innerHTML = hits.length
-    ? hits.map((s, i) => `<a href="#/series/${s.id}" role="option" class="${i === 0 ? "active" : ""}">${cover(s.cover, s.title)}<span style="min-width:0"><span class="ellipsis" style="display:block;font-weight:600">${esc(s.title)}</span><span class="muted small">${esc(sourceName(s.source))} · ${s.downloaded_count}/${s.chapter_count} chapters</span></span></a>`).join("")
+    ? hits.map((s, i) => `<a href="#/series/${s.id}" role="option" class="${i === 0 ? "active" : ""}">${cover(s.cover, s.title)}<span style="min-width:0"><span class="ellipsis" style="display:block;font-weight:600">${esc(s.title)}</span><span class="muted small">${esc(sitesLabel(s))} · ${s.downloaded_count}/${s.chapter_count} chapters</span></span></a>`).join("")
     : `<div class="empty-row">Not in your library. <a href="#/add" id="searchAdd">Search the sites for “${esc(searchInput.value.trim())}”</a></div>`;
   searchBox.hidden = false;
   searchInput.setAttribute("aria-expanded", "true");

@@ -19,7 +19,7 @@ from manhuascraper.downloader import (
     image_ext,
     safe_name,
 )
-from manhuascraper.sources.base import PageInfo, Source, SourceError, TileLayout
+from manhuascraper.sources.base import ChapterInfo, PageInfo, Source, SourceError, TileLayout
 
 
 # ------------------------------------------------------------------ names
@@ -96,19 +96,18 @@ def test_image_ext_rejects_error_pages(data):
 
 
 def make_rows(**chapter):
-    series = Series(id=1, source="demo", source_id="s", title="Tom & Jerry <3", url="https://demo.example/s",
+    series = Series(id=1, title="Tom & Jerry <3", url="https://demo.example/s",
                     description="Cat & mouse", authors=["A1", "A2"], artists=["B"], genres=["Action", "Comedy"],
                     folder=None)
-    ch = Chapter(id=1, series_id=1, source_chapter_id="1.5", number=1.5, title=None, url=None, published_at=None)
+    ch = Chapter(id=1, series_id=1, number=1.5, title=None, published_at=None)
     for k, v in chapter.items():
         setattr(ch, k, v)
     return series, ch
 
 
 def test_comic_info_is_valid_escaped_xml():
-    series, ch = make_rows(published_at=datetime(2025, 3, 7, tzinfo=timezone.utc),
-                           url="https://demo.example/s/1.5")
-    root = ElementTree.fromstring(comic_info_xml(series, ch, 12))
+    series, ch = make_rows(published_at=datetime(2025, 3, 7, tzinfo=timezone.utc))
+    root = ElementTree.fromstring(comic_info_xml(series, ch, 12, "https://demo.example/s/1.5"))
     get = lambda tag: root.findtext(tag)  # noqa: E731
     assert get("Series") == "Tom & Jerry <3"
     assert get("Title") == "Chapter 1.5"
@@ -121,6 +120,15 @@ def test_comic_info_is_valid_escaped_xml():
     assert get("Web") == "https://demo.example/s/1.5"
     assert get("PageCount") == "12"
     assert get("LanguageISO") == "en"
+    assert root.find("LocalizedSeries") is None
+
+
+def test_comic_info_keeps_the_library_title_when_the_indexer_renames():
+    series, ch = make_rows()
+    series.library_title = "Old Name"
+    root = ElementTree.fromstring(comic_info_xml(series, ch, 1))
+    assert root.findtext("Series") == "Old Name"
+    assert root.findtext("LocalizedSeries") == "Tom & Jerry <3"
 
 
 def test_comic_info_leaves_out_empty_fields():
@@ -160,10 +168,14 @@ class PagesSite(Source):
 
 
 def rows(tmp_path, number=1.0, cover_url="https://pages.example/cover.png"):
-    series = Series(id=1, source="pages", source_id="s", title="My Series", cover_url=cover_url,
+    series = Series(id=1, title="My Series", cover_url=cover_url,
                     authors=[], artists=[], genres=[], folder="My Series")
-    ch = Chapter(id=1, series_id=1, source_chapter_id=f"{number:g}", number=number, title=None, locked=False)
+    ch = Chapter(id=1, series_id=1, number=number, title=None, locked=False)
     return Downloader(tmp_path), series, ch
+
+
+def info(ch):
+    return ChapterInfo("pages", "s", f"{ch.number:g}", ch.number, url=f"https://pages.example/s/{ch.number:g}")
 
 
 def test_download_writes_pages_in_reading_order(tmp_path):
@@ -175,7 +187,7 @@ def test_download_writes_pages_in_reading_order(tmp_path):
     dl, series, ch = rows(tmp_path)
     progress = []
 
-    path, count = dl.download_chapter(src, series, ch, lambda d, t: progress.append((d, t)))
+    path, count = dl.download_chapter(src, series, ch, info(ch), lambda d, t: progress.append((d, t)))
 
     assert path == tmp_path / "My Series" / "My Series - Ch. 0001.cbz"
     assert count == 3
@@ -184,14 +196,13 @@ def test_download_writes_pages_in_reading_order(tmp_path):
         assert zf.namelist() == ["001.png", "002.png", "003.png", "ComicInfo.xml"]
         got = [Image.open(io.BytesIO(zf.read(n))).convert("RGB").getpixel((1, 1)) for n in zf.namelist()[:3]]
     assert got == [colors[0], colors[1], colors[2]]
-    assert (tmp_path / "My Series" / "cover.png").exists()
     assert not list((tmp_path / "My Series").glob("*.part"))
 
 
 def test_download_pads_page_numbers_for_long_chapters(tmp_path):
     src = PagesSite([PageInfo(i, f"https://pages.example/{i}.png") for i in range(1000)])
     dl, series, ch = rows(tmp_path, cover_url=None)
-    path, count = dl.download_chapter(src, series, ch)
+    path, count = dl.download_chapter(src, series, ch, info(ch))
     with zipfile.ZipFile(path) as zf:
         names = zf.namelist()
     assert count == 1000 and names[0] == "0001.png" and names[999] == "1000.png"
@@ -200,7 +211,7 @@ def test_download_pads_page_numbers_for_long_chapters(tmp_path):
 def test_download_sends_page_headers(tmp_path):
     src = PagesSite([PageInfo(0, "https://pages.example/0.png", {"Referer": "https://pages.example/"})])
     dl, series, ch = rows(tmp_path, cover_url=None)
-    dl.download_chapter(src, series, ch)
+    dl.download_chapter(src, series, ch, info(ch))
     url, headers = src.http.requests[-1]
     assert headers["Referer"] == "https://pages.example/"
     assert "image/" in headers["Accept"]
@@ -209,7 +220,7 @@ def test_download_sends_page_headers(tmp_path):
 def test_download_without_pages_fails(tmp_path):
     dl, series, ch = rows(tmp_path)
     with pytest.raises(SourceError, match="no pages"):
-        dl.download_chapter(PagesSite([]), series, ch)
+        dl.download_chapter(PagesSite([]), series, ch, info(ch))
 
 
 def test_failed_page_leaves_no_partial_cbz(tmp_path):
@@ -217,7 +228,7 @@ def test_failed_page_leaves_no_partial_cbz(tmp_path):
     src.http.html_urls.add("https://pages.example/2.png")  # e.g. a Cloudflare page instead of an image
     dl, series, ch = rows(tmp_path, cover_url=None)
     with pytest.raises(SourceError):
-        dl.download_chapter(src, series, ch)
+        dl.download_chapter(src, series, ch, info(ch))
     folder = tmp_path / "My Series"
     assert not list(folder.glob("*.cbz")) and not list(folder.glob("*.part"))
 
@@ -225,9 +236,9 @@ def test_failed_page_leaves_no_partial_cbz(tmp_path):
 def test_redownload_replaces_the_old_file(tmp_path):
     src = PagesSite([PageInfo(0, "https://pages.example/0.png")])
     dl, series, ch = rows(tmp_path, cover_url=None)
-    first, _ = dl.download_chapter(src, series, ch)
+    first, _ = dl.download_chapter(src, series, ch, info(ch))
     src.pages = [PageInfo(i, f"https://pages.example/{i}.png") for i in range(4)]
-    second, count = dl.download_chapter(src, series, ch)
+    second, count = dl.download_chapter(src, series, ch, info(ch))
     assert first == second and count == 4
     with zipfile.ZipFile(second) as zf:
         assert len(zf.namelist()) == 5
@@ -236,17 +247,16 @@ def test_redownload_replaces_the_old_file(tmp_path):
 def test_scrambled_pages_are_rebuilt(tmp_path):
     src = PagesSite([PageInfo(0, "https://pages.example/0.png", tiles=TileLayout(2, 2, [0, 1, 2, 3]))])
     dl, series, ch = rows(tmp_path, cover_url=None)
-    path, _ = dl.download_chapter(src, series, ch)
+    path, _ = dl.download_chapter(src, series, ch, info(ch))
     with zipfile.ZipFile(path) as zf:
         assert zf.namelist()[0] == "001.webp"
 
 
-def test_cover_failure_does_not_fail_the_chapter(tmp_path):
-    src = PagesSite([PageInfo(0, "https://pages.example/0.png")])
+def test_save_cover_failure_returns_none(tmp_path):
+    src = PagesSite([])
     src.http.fail_urls.add("https://pages.example/cover.png")
-    dl, series, ch = rows(tmp_path)
-    path, _ = dl.download_chapter(src, series, ch)
-    assert path.exists()
+    dl, series, _ = rows(tmp_path)
+    assert dl.save_cover(src, series) is None
     assert not list((tmp_path / "My Series").glob("cover.*"))
 
 

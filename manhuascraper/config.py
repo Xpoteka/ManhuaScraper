@@ -11,6 +11,7 @@ from pathlib import Path
 class Settings:
     data_dir: Path
     library_dir: Path
+    indexer: str = "mangaupdates"  # metadata indexer, see manhuascraper.indexers
 
     @property
     def db_path(self) -> Path:
@@ -21,4 +22,5 @@ class Settings:
         data = Path(os.environ.get("MANHUASCRAPER_DATA", "./data")).expanduser()
         library = Path(os.environ.get("MANHUASCRAPER_LIBRARY", str(data / "library"))).expanduser()
         data.mkdir(parents=True, exist_ok=True)
-        return cls(data_dir=data, library_dir=library)
+        return cls(data_dir=data, library_dir=library,
+                   indexer=os.environ.get("MANHUASCRAPER_INDEXER", "mangaupdates"))

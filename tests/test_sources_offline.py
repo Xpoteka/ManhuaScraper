@@ -7,7 +7,6 @@ import os
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from manhuascraper import sources
-from manhuascraper.db import DownloadState, make_sessionmaker, upsert_series
 from manhuascraper.sources.asurascans import AsuraScans, strip_suffix
 from manhuascraper.sources.base import SeriesStatus
 from manhuascraper.sources.mangahub import MangaHub, decrypt_pages, parse_page_list
@@ -59,33 +58,12 @@ def test_mangahub_parse_series():
     assert src.series_id_from_url("https://mangahub.io/chapter/martial-peak/chapter-3") == "martial-peak"
 
 
-def test_upsert_series(tmp_path):
-    Session = make_sessionmaker(str(tmp_path / "t.db"))
-    src = MangaHub()
-    data = {"title": "T", "status": "ongoing", "chapters": [{"number": 1, "title": "", "date": ""}]}
-    with Session.begin() as s:
-        series, new = upsert_series(s, src.parse_series("t", data))
-        assert len(new) == 1
-    data["chapters"].append({"number": 2, "title": "", "date": ""})
-    with Session.begin() as s:
-        series, new = upsert_series(s, src.parse_series("t", data))
-        assert [c.number for c in new] == [2.0]
-        assert len(series.chapters) == 2
-        assert series.chapters[0].state is DownloadState.MISSING
-
-
-def test_upsert_series_ignores_repeated_chapters(tmp_path):
-    # MangaHub sometimes lists a chapter twice (seen on Tonikaku Cawaii).
-    Session = make_sessionmaker(str(tmp_path / "t.db"))
-    src = MangaHub()
-    ch = {"number": 1, "title": "", "date": ""}
-    data = {"title": "T", "status": "ongoing", "chapters": [ch, dict(ch), {"number": 2, "title": "", "date": ""}]}
-    with Session.begin() as s:
-        series, new = upsert_series(s, src.parse_series("t", data))
-        assert [c.number for c in new] == [1.0, 2.0]
-    with Session() as s:
-        series, new = upsert_series(s, src.parse_series("t", data))
-        assert new == [] and len(series.chapters) == 2
+def test_chapter_from_url():
+    assert MangaHub().chapter_from_url("https://mangahub.io/chapter/martial-peak/chapter-12.5") == ("martial-peak", 12.5)
+    assert AsuraScans().chapter_from_url("https://asurascans.com/comics/solo-leveling-ce13e3a9/chapter/30/") == (
+        "solo-leveling", 30.0)
+    assert MangaHub().chapter_from_url("https://mangahub.io/manga/martial-peak") is None
+    assert MangaHub().chapter_from_url("https://example.com/chapter/x/chapter-1") is None
 
 
 def test_asura_keeps_real_eight_letter_words():

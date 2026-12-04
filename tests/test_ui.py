@@ -18,13 +18,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from conftest import offline_library
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from manhuascraper import sources
 from manhuascraper.config import Settings
 from manhuascraper.db import Chapter, DownloadState
-from manhuascraper.service import Library, MonitorMode
+from manhuascraper.service import MonitorMode
 from manhuascraper.sources.base import ChapterInfo, PageInfo, SeriesDetails, SeriesStatus, SeriesSummary, Source
 from manhuascraper.web import STATIC, create_app
 
@@ -65,10 +66,10 @@ class UiSite(Source):
 
 
 @pytest.fixture
-def ui_lib(tmp_path):
+def ui_lib(tmp_path, demo_indexer):
     sources.available()
     sources._registry["uifake"] = UiSite
-    library = Library(Settings(data_dir=tmp_path, library_dir=tmp_path / "library"))
+    library = offline_library(tmp_path, ["uifake"])
     yield library
     library.stop()
     sources._registry.pop("uifake", None)
@@ -139,7 +140,7 @@ def _states(lib, mapping):
 
 
 def test_wanted_missing_and_failed(client, ui_lib):
-    ui_lib.add_series("uifake", "one", MonitorMode.FUTURE)
+    ui_lib.add_series(source="uifake", series_id="one", monitor=MonitorMode.FUTURE)
     _states(ui_lib, {1.0: DownloadState.DOWNLOADED, 2.0: DownloadState.FAILED})
 
     missing = client.get("/api/wanted").json()
@@ -153,7 +154,7 @@ def test_wanted_missing_and_failed(client, ui_lib):
 
 
 def test_wanted_paging(client, ui_lib):
-    ui_lib.add_series("uifake", "one", MonitorMode.FUTURE)
+    ui_lib.add_series(source="uifake", series_id="one", monitor=MonitorMode.FUTURE)
     p1 = client.get("/api/wanted", params={"page_size": 2}).json()
     p3 = client.get("/api/wanted", params={"page_size": 2, "page": 3}).json()
     assert p1["total"] == 5 and len(p1["items"]) == 2 and len(p3["items"]) == 1
@@ -161,7 +162,7 @@ def test_wanted_paging(client, ui_lib):
 
 
 def test_wanted_skips_unmonitored_series_unless_asked(client, ui_lib):
-    ui_lib.add_series("uifake", "one", MonitorMode.NONE)
+    ui_lib.add_series(source="uifake", series_id="one", monitor=MonitorMode.NONE)
     assert client.get("/api/wanted").json()["total"] == 0
     assert client.get("/api/wanted", params={"monitored_only": False}).json()["total"] == 5
 
@@ -188,8 +189,8 @@ def _chromium(p):
 def live_server(ui_lib):
     import uvicorn
 
-    ui_lib.add_series("uifake", "one", MonitorMode.FUTURE)
-    ui_lib.add_series("uifake", "two", MonitorMode.ALL)
+    ui_lib.add_series(source="uifake", series_id="one", monitor=MonitorMode.FUTURE)
+    ui_lib.add_series(source="uifake", series_id="two", monitor=MonitorMode.ALL)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]

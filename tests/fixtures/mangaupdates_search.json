@@ -1,0 +1,229 @@
+{
+ "total_hits": 10000,
+ "page": 1,
+ "per_page": 25,
+ "results": [
+  {
+   "record": {
+    "series_id": 15180124327,
+    "title": "Solo Leveling",
+    "url": "https://www.mangaupdates.com/series/6z1uqw7/solo-leveling",
+    "description": "From Yen Press:  \nKnown as the Weakest Hunter of All Mankind, E-rank hunter Jinwoo Sung’s contribution to raids amounts to trying not to get killed. Unfortunately, between his mother’s hospital bills,",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i515366.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i515366.jpg"
+     },
+     "height": 400,
+     "width": 278
+    },
+    "type": "Manhwa",
+    "year": "2018",
+    "bayesian_rating": 8.47,
+    "rating_votes": 2328,
+    "last_updated": {
+     "timestamp": 1792773658,
+     "as_rfc3339": "2026-10-23T09:40:58-07:00",
+     "as_string": "October 23rd, 2026 9:40am PDT"
+    }
+   },
+   "hit_title": "Na Honjaman Level Up",
+   "metadata": {
+    "user_list": {
+     "list_type": null,
+     "list_icon": null,
+     "status": {
+      "volume": null,
+      "chapter": null
+     }
+    },
+    "user_genre_highlights": []
+   }
+  },
+  {
+   "record": {
+    "series_id": 43772478107,
+    "title": "Level up",
+    "url": "https://www.mangaupdates.com/series/k3x049n/level-up",
+    "description": "This is a game traveling story of a man and his perfect best friend. Will this be a relationship of subjugation or will they turn into complete adversaries? When your best friend becomes your opponent",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i277015.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i277015.jpg"
+     },
+     "height": 212,
+     "width": 160
+    },
+    "type": "Manhua",
+    "year": "2013",
+    "bayesian_rating": 6.32,
+    "rating_votes": 5,
+    "last_updated": {
+     "timestamp": 1720796654,
+     "as_rfc3339": "2024-07-12T08:04:14-07:00",
+     "as_string": "July 12th, 2024 8:04am PDT"
+    }
+   },
+   "hit_title": "Level up",
+   "metadata": {
+    "user_list": {
+     "list_type": null,
+     "list_icon": null,
+     "status": {
+      "volume": null,
+      "chapter": null
+     }
+    },
+    "user_genre_highlights": []
+   }
+  },
+  {
+   "record": {
+    "series_id": 47955563021,
+    "title": "Solo Leveling: Ragnarok",
+    "url": "https://www.mangaupdates.com/series/m13i58t/solo-leveling-ragnarok",
+    "description": "From Tapas:  \nAfter witnessing the death of one of their own, the Absolute Ones, creators of the many universes outside of our own,  frantically seek to fill the power void left by their fallen brothe",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i541451.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i541451.jpg"
+     },
+     "height": 400,
+     "width": 281
+    },
+    "type": "Manhwa",
+    "year": "2024",
+    "bayesian_rating": 7.39,
+    "rating_votes": 157,
+    "last_updated": {
+     "timestamp": 1795985499,
+     "as_rfc3339": "2026-11-29T12:51:39-08:00",
+     "as_string": "November 29th, 2026 12:51pm PST"
+    }
+   },
+   "hit_title": "Na Honjaman Level Up: Ragnarok",
+   "metadata": {
+    "user_list": {
+     "list_type": null,
+     "list_icon": null,
+     "status": {
+      "volume": null,
+      "chapter": null
+     }
+    },
+    "user_genre_highlights": []
+   }
+  },
+  {
+   "record": {
+    "series_id": 44256898642,
+    "title": "Kiwamete Kenzen na Bishoujo Level Up",
+    "url": "https://www.mangaupdates.com/series/kbxexjm/kiwamete-kenzen-na-bishoujo-level-up",
+    "description": "In a world where women have \"Levels\" and men hold \"EXP,\" high schooler Tatsuya possesses such a massive amount of experience that a mere touch sends girls into a fainting fit of ecstasy. He tried to a",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i523501.png",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i523501.png"
+     },
+     "height": 400,
+     "width": 282
+    },
+    "type": "Manga",
+    "year": "2026",
+    "bayesian_rating": 6.08,
+    "rating_votes": 12,
+    "last_updated": {
+     "timestamp": 1790696099,
+     "as_rfc3339": "2026-09-29T08:34:59-07:00",
+     "as_string": "September 29th, 2026 8:34am PDT"
+    }
+   },
+   "hit_title": "Kiwamete Kenzen na Bishoujo Level Up",
+   "metadata": {
+    "user_list": {
+     "list_type": null,
+     "list_icon": null,
+     "status": {
+      "volume": null,
+      "chapter": null
+     }
+    },
+    "user_genre_highlights": []
+   }
+  },
+  {
+   "record": {
+    "series_id": 59684099272,
+    "title": "Only I Level Up My Stats (Novel)",
+    "url": "https://www.mangaupdates.com/series/rf2ddqg/only-i-level-up-my-stats-novel",
+    "description": "Jang Yeonsu knows what it means to be an ant in a world of grasshoppers. Once a timid, bullied student, he lived a life defined by fear and regret. But when a mysterious system grants him a second cha",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i537771.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i537771.jpg"
+     },
+     "height": 400,
+     "width": 262
+    },
+    "type": "Novel",
+    "year": "2021",
+    "bayesian_rating": 0,
+    "rating_votes": 0,
+    "last_updated": {
+     "timestamp": 1789221252,
+     "as_rfc3339": "2026-09-12T06:54:12-07:00",
+     "as_string": "September 12th, 2026 6:54am PDT"
+    }
+   },
+   "hit_title": "Na Honjaman Seutaet Eop (Soseol)",
+   "metadata": {
+    "user_list": {
+     "list_type": null,
+     "list_icon": null,
+     "status": {
+      "volume": null,
+      "chapter": null
+     }
+    },
+    "user_genre_highlights": []
+   }
+  },
+  {
+   "record": {
+    "series_id": 72923988319,
+    "title": "Level Up (Novel)",
+    "url": "https://www.mangaupdates.com/series/xi125i7/level-up-novel",
+    "description": "Having lost both eyes, he has lived his life fighting against others in a dungeon until he died. What kind of secret did he take to his death? And how is it that he opened his eyes to find that not on",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i243755.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i243755.jpg"
+     },
+     "height": 230,
+     "width": 160
+    },
+    "type": "Novel",
+    "year": "2015",
+    "bayesian_rating": null,
+    "rating_votes": 0,
+    "last_updated": {
+     "timestamp": 1479122957,
+     "as_rfc3339": "2016-11-14T03:29:17-08:00",
+     "as_string": "November 14th, 2016 3:29am PST"
+    }
+   },
+   "hit_title": "Level Up (Novel)",
+   "metadata": {
+    "user_list": {
+     "list_type": null,
+     "list_icon": null,
+     "status": {
+      "volume": null,
+      "chapter": null
+     }
+    },
+    "user_genre_highlights": []
+   }
+  }
+ ]
+}

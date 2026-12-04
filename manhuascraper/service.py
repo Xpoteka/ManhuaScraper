@@ -1,18 +1,27 @@
 """The running app: library operations, the download queue and the monitor.
 
+A series comes from the metadata **indexer** (MangaUpdates by default): title,
+authors, cover, description, status. The download **sites** only provide
+chapter files. Each series links to one entry per site, found automatically
+by title or set by hand, and every chapter remembers where each site has it
+(a *release*). A chapter is downloaded from the first site in the preferred
+order that has it, falling back to the next one.
+
 One ``Library`` instance is shared by the web API and two background
 threads:
 
 * the **download worker** takes queued chapters one at a time and turns them
   into CBZ files;
-* the **monitor** re-checks every monitored series on an interval and queues
-  new chapters (like Sonarr's RSS sync).
+* the **monitor** re-checks every monitored series on an interval: metadata
+  from the indexer, chapter lists from every linked site, and queues new
+  chapters (like Sonarr's RSS sync).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import shutil
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -21,11 +30,23 @@ from pathlib import Path
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
-from . import sources
+from . import indexers, sources
 from .config import Settings
-from .db import Chapter, DownloadState, Event, Series, make_sessionmaker, upsert_series, utcnow
-from .downloader import Downloader, safe_name
-from .sources.base import SeriesSummary, Source
+from .db import (
+    Chapter,
+    ChapterRelease,
+    DownloadState,
+    Event,
+    IndexState,
+    Series,
+    SeriesSource,
+    make_sessionmaker,
+    utcnow,
+)
+from .downloader import Downloader, chapter_filename, safe_name
+from .indexers.base import Indexer, IndexerSeries, IndexerSummary
+from .matching import AUTO_LINK, best_score, search_terms
+from .sources.base import ChapterInfo, SeriesDetails, SeriesSummary, Source, SourceError
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +57,15 @@ class MonitorMode:
     NONE = "none"  # index only, download nothing automatically
 
 
+class Conflict(Exception):
+    """The indexer entry is already used by another series in the library."""
+
+    def __init__(self, series_id: int, title: str) -> None:
+        super().__init__(f"Already in the library as {title}")
+        self.series_id = series_id
+        self.title = title
+
+
 @dataclass
 class AppSettings:
     """User-editable settings, stored as JSON in the data folder."""
@@ -43,6 +73,13 @@ class AppSettings:
     check_interval_minutes: int = 60
     retry_failed: bool = True
     max_retries: int = 3
+    #: Preferred download sites, best first. Sites not listed come after, A to Z.
+    source_order: list[str] = field(default_factory=lambda: ["mangahub", "asurascans"])
+    #: How often to re-read metadata from the indexer, and to look again for
+    #: a series on sites where it was not found.
+    metadata_refresh_hours: int = 24
+    #: Sites never used for searching or downloading.
+    disabled_sources: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -63,19 +100,38 @@ class Progress:
     done: int = 0
     total: int = 0
     started_at: datetime = field(default_factory=utcnow)
+    source: str | None = None
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _older_than(dt: datetime | None, hours: float) -> bool:
+    dt = _aware(dt)
+    return dt is None or dt < utcnow() - timedelta(hours=hours)
+
+
+def _is_novel(r: IndexerSummary) -> bool:
+    return "novel" in (r.type or "").lower()
 
 
 class Library:
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(self, settings: Settings | None = None, indexer_key: str | None = None) -> None:
         self.settings = settings or Settings.from_env()
         self.settings.library_dir.mkdir(parents=True, exist_ok=True)
         self.Session = make_sessionmaker(str(self.settings.db_path))
         self.downloader = Downloader(self.settings.library_dir)
         self.app_settings_path = self.settings.data_dir / "settings.json"
         self.app_settings = AppSettings.load(self.app_settings_path)
+        self.indexer_key = indexer_key or self.settings.indexer
 
         self._sources: dict[str, Source] = {}
+        self._indexer: Indexer | None = None
         self._registry_lock = threading.Lock()
+        self._series_locks: dict[int, threading.Lock] = {}
         self._stop = threading.Event()
         self._wake_worker = threading.Event()
         self._wake_monitor = threading.Event()
@@ -83,9 +139,10 @@ class Library:
         self.current: Progress | None = None
         self.last_monitor_run: datetime | None = None
         self.next_monitor_run: datetime | None = None
+        self.monitor_progress: tuple[int, int] | None = None
         self._retries: dict[int, int] = {}
 
-    # ------------------------------------------------------------ sources
+    # ------------------------------------------------------------ sources and indexer
 
     def source(self, key: str) -> Source:
         """One shared instance per source, so its rate limit applies to everything."""
@@ -94,7 +151,28 @@ class Library:
                 self._sources[key] = sources.get(key)
             return self._sources[key]
 
+    @property
+    def indexer(self) -> Indexer:
+        with self._registry_lock:
+            if self._indexer is None:
+                self._indexer = indexers.get(self.indexer_key)
+            return self._indexer
+
+    def enabled_sources(self) -> list[str]:
+        return [k for k in sorted(sources.available()) if k not in self.app_settings.disabled_sources]
+
+    def source_order(self, preferred: str | None = None, pinned: str | None = None) -> list[str]:
+        """Enabled sites in the order to try them."""
+        available = self.enabled_sources()
+        order = [pinned, preferred, *self.app_settings.source_order, *sorted(available)]
+        return [k for k in dict.fromkeys(order) if k and k in available]
+
+    def _series_lock(self, series_id: int) -> threading.Lock:
+        with self._registry_lock:
+            return self._series_locks.setdefault(series_id, threading.Lock())
+
     def search(self, source_key: str, query: str, page: int = 1) -> list[SeriesSummary]:
+        """Search one download site (also accepts a pasted link to any site)."""
         if query.startswith(("http://", "https://")):
             found = sources.find_for_url(query)
             if not found:
@@ -104,8 +182,18 @@ class Library:
             src = self.source(src_tmp.key)
             d = src.get_series(sid)
             return [SeriesSummary(d.source, d.series_id, d.title, d.cover_url, d.url)]
-        src = self.source(source_key)
-        return src.search(query, page)
+        return self.source(source_key).search(query, page)
+
+    def search_indexer(self, query: str) -> list[IndexerSummary]:
+        """Search the indexer. A pasted indexer link returns that one series."""
+        if query.startswith(("http://", "https://")):
+            iid = self.indexer.id_from_url(query)
+            if not iid:
+                return []
+            m = self.indexer.get_series(iid)
+            return [IndexerSummary(m.indexer, m.indexer_id, m.title, m.cover_url, m.url, m.year, m.type,
+                                   m.latest_chapter, m.alt_titles, m.description)]
+        return self.indexer.search(query)
 
     # ------------------------------------------------------------ events
 
@@ -116,29 +204,60 @@ class Library:
                           series_id=series.id if series else None,
                           chapter_id=chapter.id if chapter else None))
 
-    # ------------------------------------------------------------ library
+    # ------------------------------------------------------------ adding
 
-    def add_series(self, source_key: str, series_id: str, monitor: str = MonitorMode.ALL) -> int:
-        src = self.source(source_key)
-        details = src.get_series(series_id)
-        with self.Session.begin() as session:
-            existing = session.scalar(select(Series).where(Series.source == source_key, Series.source_id == series_id))
+    def add_series(self, indexer_id: str | None = None, monitor: str = MonitorMode.ALL,
+                   source: str | None = None, series_id: str | None = None) -> int:
+        """Add a series by its indexer id, or by a site entry (``source`` + ``series_id``).
+
+        Returns the library id. Adding something that is already in the
+        library returns the existing id.
+        """
+        if indexer_id:
+            with self.Session() as session:
+                existing = session.scalar(select(Series.id).where(
+                    Series.indexer == self.indexer_key, Series.indexer_id == str(indexer_id)))
             if existing:
-                return existing.id
-            series, _ = upsert_series(session, details)
-            series.folder = self._unique_folder(session, details.title)
-            series.monitored = monitor != MonitorMode.NONE
-            if monitor == MonitorMode.ALL:
-                for ch in series.chapters:
-                    if ch.state == DownloadState.MISSING:
-                        ch.state = DownloadState.QUEUED
-                        ch.queued_at = utcnow()
-            session.flush()
+                return existing
+            meta = self.indexer.get_series(str(indexer_id))
+            with self.Session.begin() as session:
+                series = Series(title=meta.title, library_title=meta.title, index_state=IndexState.LINKED)
+                self._apply_metadata(series, meta)
+                series.folder = self._unique_folder(session, meta.title)
+                series.monitored = monitor != MonitorMode.NONE
+                session.add(series)
+                session.flush()
+                sid = series.id
+        elif source and series_id:
+            with self.Session() as session:
+                existing = session.scalar(select(SeriesSource.series_id).where(
+                    SeriesSource.source == source, SeriesSource.source_series_id == series_id))
+            if existing:
+                return existing
+            details = self.source(source).get_series(series_id)
+            with self.Session.begin() as session:
+                series = Series(title=details.title, library_title=details.title, index_state=IndexState.PENDING)
+                self._apply_site_metadata(series, details)
+                series.folder = self._unique_folder(session, details.title)
+                series.monitored = monitor != MonitorMode.NONE
+                series.links.append(SeriesSource(
+                    source=source, source_series_id=series_id, title=details.title, url=details.url,
+                    cover_url=details.cover_url, manual=True, last_searched_at=utcnow()))
+                session.add(series)
+                session.flush()
+                sid = series.id
+        else:
+            raise ValueError("Give an indexer id, or a site and its series id")
+
+        self.refresh_series(sid, queue_new=monitor == MonitorMode.ALL, search_sources=True)
+        with self.Session.begin() as session:
+            series = session.get(Series, sid)
+            n = len(series.chapters)
             queued = sum(1 for c in series.chapters if c.state == DownloadState.QUEUED)
-            self._event(session, "added",
-                        f"Added {series.title} from {src.name}: {len(series.chapters)} chapters, {queued} queued",
+            sites = ", ".join(sorted(sources.available()[lk.source].name for lk in series.links
+                                     if lk.source_series_id and lk.source in sources.available())) or "no site yet"
+            self._event(session, "added", f"Added {series.title}: {n} chapters on {sites}, {queued} queued",
                         "success", series)
-            sid = series.id
         self._save_cover_async(sid)
         self._wake_worker.set()
         return sid
@@ -154,57 +273,408 @@ class Library:
             n += 1
         return name
 
-    def _save_cover_async(self, series_id: int) -> None:
+    @staticmethod
+    def _apply_metadata(series: Series, meta: IndexerSeries) -> None:
+        series.indexer, series.indexer_id = meta.indexer, meta.indexer_id
+        series.title = meta.title
+        series.url = meta.url
+        series.cover_url = meta.cover_url or series.cover_url
+        series.description = meta.description
+        series.authors = meta.authors
+        series.artists = meta.artists
+        series.genres = meta.genres
+        series.alt_titles = meta.alt_titles
+        series.status = meta.status
+        series.series_type = meta.type
+        series.year = meta.year
+        series.latest_chapter = meta.latest_chapter
+        series.metadata_at = utcnow()
+
+    @staticmethod
+    def _apply_site_metadata(series: Series, d: SeriesDetails) -> None:
+        """Without an indexer link, a site is the best metadata there is."""
+        series.title = d.title
+        series.cover_url = d.cover_url or series.cover_url
+        series.description = d.description
+        series.authors = d.authors
+        series.artists = d.artists
+        series.genres = d.genres
+        series.alt_titles = d.alt_titles
+        series.status = d.status
+
+    # ------------------------------------------------------------ covers
+
+    def _save_cover_async(self, series_id: int, replace: bool = False) -> None:
         def run() -> None:
             try:
-                with self.Session() as session:
-                    series = session.get(Series, series_id)
-                    if series:
-                        src = self.source(series.source)
-                        self.downloader.save_cover(src, series)
+                self.save_cover(series_id, replace)
             except Exception:
                 log.exception("Cover download failed")
 
         threading.Thread(target=run, daemon=True).start()
 
+    def save_cover(self, series_id: int, replace: bool = True) -> Path | None:
+        with self.Session() as session:
+            series = session.get(Series, series_id)
+            if series is None or (not replace and self.cover_path(series)):
+                return None
+            if series.index_state == IndexState.LINKED:
+                fetcher = self.indexer
+            else:
+                link = next((lk for lk in series.links if lk.source_series_id and lk.source in sources.available()),
+                            None)
+                if link is None:
+                    return None
+                fetcher = self.source(link.source)
+            return self.downloader.save_cover(fetcher, series)
+
     def cover_path(self, series: Series) -> Path | None:
         folder = self.downloader.series_dir(series)
         return next(iter(sorted(folder.glob("cover.*"))), None) if folder.exists() else None
 
-    def refresh_series(self, series_id: int) -> int:
-        """Re-index one series. Queues new chapters if it is monitored. Returns new chapter count."""
+    # ------------------------------------------------------------ matching
+
+    def match_indexer(self, title: str, alt_titles: list[str]) -> tuple[IndexerSummary | None, float, bool]:
+        """Find a series on the indexer. Returns (best, score, confident)."""
+        names = [title, *alt_titles]
+        scored: dict[str, tuple[float, IndexerSummary]] = {}
+        for term in search_terms(title, alt_titles, limit=1):
+            for r in self.indexer.search(term):
+                if _is_novel(r):
+                    continue
+                score = best_score(names, [r.title, *r.alt_titles])
+                if score > scored.get(r.indexer_id, (-1.0, r))[0]:
+                    scored[r.indexer_id] = (score, r)
+            if any(sc >= AUTO_LINK for sc, _ in scored.values()):
+                break
+        if not scored:
+            return None, 0.0, False
+        ranked = sorted(scored.values(), key=lambda x: (x[0], (x[1].type or "") in ("Manhua", "Manhwa")),
+                        reverse=True)
+        score, best = ranked[0]
+        tied = [r for sc, r in ranked[1:] if sc >= score - 1e-6]
+        confident = score >= AUTO_LINK and not tied
+        if score >= AUTO_LINK and tied:
+            # Several entries with the same name: one comic beats a light novel etc.
+            comics = [r for r in [best, *tied] if (r.type or "") in ("Manhua", "Manhwa", "Manga")]
+            if len(comics) == 1:
+                best, confident = comics[0], True
+        return best, score, confident
+
+    def match_source(self, src: Source, title: str, alt_titles: list[str]) -> tuple[SeriesSummary | None, float]:
+        """Best search hit on a site for a series. Returns (summary or None, score)."""
+        names = [title, *alt_titles]
+        best: SeriesSummary | None = None
+        best_sc = 0.0
+        for term in search_terms(title, alt_titles):
+            for r in src.search(term):
+                sc = best_score(names, [r.title])
+                if sc > best_sc:
+                    best, best_sc = r, sc
+            if best_sc >= AUTO_LINK:
+                break
+        return best, best_sc
+
+    def _try_link_indexer(self, series_id: int) -> None:
         with self.Session() as session:
-            series = session.get(Series, series_id)
-            if series is None:
-                raise KeyError(series_id)
-            key, sid = series.source, series.source_id
-        src = self.source(key)
-        details = src.get_series(sid)
+            s = session.get(Series, series_id)
+            names = [lk.title for lk in s.links if lk.title]
+            title, alts = s.title, list(dict.fromkeys([*s.alt_titles, *names]))
+        best, score, confident = self.match_indexer(title, alts)
         with self.Session.begin() as session:
-            unlocked: list[Chapter] = []
-            series, new = upsert_series(session, details, unlocked)
-            if series.monitored:
-                # New chapters, and early-access ones that just became free.
+            s = session.get(Series, series_id)
+            other = None
+            if best is not None:
+                other = session.scalar(select(Series).where(Series.indexer == best.indexer,
+                                                            Series.indexer_id == best.indexer_id,
+                                                            Series.id != series_id))
+            if best is None or not confident or other is not None:
+                s.index_state = IndexState.REVIEW
+                why = ("no match" if best is None else
+                       f"it is the same as {other.title}, which is already in the library" if other else
+                       f"best guess {best.title} ({score:.0%})")
+                self._event(session, "review", f"{s.title}: pick the right {self.indexer.name} entry ({why})",
+                            "warning", s)
+                return
+        self.link_indexer(series_id, best.indexer_id, event_note=f"matched automatically ({score:.0%})")
+
+    def link_indexer(self, series_id: int, indexer_id: str, event_note: str = "") -> None:
+        """Link a series to an indexer entry and take its metadata."""
+        with self.Session() as session:
+            other = session.scalar(select(Series).where(Series.indexer == self.indexer_key,
+                                                        Series.indexer_id == str(indexer_id),
+                                                        Series.id != series_id))
+            if other is not None:
+                raise Conflict(other.id, other.title)
+        meta = self.indexer.get_series(str(indexer_id))
+        with self.Session.begin() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                raise KeyError(series_id)
+            s.library_title = s.library_title or s.title
+            self._apply_metadata(s, meta)
+            s.index_state = IndexState.LINKED
+            self._event(session, "linked", f"Linked {s.library_title} to {self.indexer.name}: {meta.title}"
+                        + (f" ({event_note})" if event_note else ""), "info", s)
+        # A hand-picked entry brings its cover; an automatic match keeps a cover already on disk.
+        self._save_cover_async(series_id, replace=not event_note.startswith("matched automatically"))
+
+    def unlink_indexer(self, series_id: int) -> None:
+        with self.Session.begin() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                raise KeyError(series_id)
+            s.indexer = s.indexer_id = None
+            s.latest_chapter = None
+            s.index_state = IndexState.NONE
+
+    # ------------------------------------------------------------ refreshing
+
+    def refresh_series(self, series_id: int, queue_new: bool | None = None, search_sources: bool = False,
+                       force_metadata: bool = False) -> int:
+        """Re-index one series from the indexer and every site. Returns the new chapter count.
+
+        New chapters are queued when the series is monitored (or when
+        ``queue_new`` says so).
+        """
+        with self._series_lock(series_id):
+            return self._refresh_series(series_id, queue_new, search_sources, force_metadata)
+
+    def _refresh_series(self, series_id: int, queue_new: bool | None, search_sources: bool,
+                        force_metadata: bool) -> int:
+        hours = self.app_settings.metadata_refresh_hours
+        with self.Session() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                raise KeyError(series_id)
+            state, iid, meta_at = s.index_state, s.indexer_id, s.metadata_at
+
+        # 1. Metadata from the indexer.
+        if state == IndexState.PENDING:
+            try:
+                self._try_link_indexer(series_id)
+            except Exception as exc:
+                log.warning("Indexer match failed for series %s: %s", series_id, exc)
+        elif state == IndexState.LINKED and (force_metadata or _older_than(meta_at, hours)):
+            try:
+                meta = self.indexer.get_series(iid)
+                with self.Session.begin() as session:
+                    self._apply_metadata(session.get(Series, series_id), meta)
+            except Exception as exc:
+                log.warning("Metadata refresh failed for series %s: %s", series_id, exc)
+
+        # 2. Find the series on sites it is not linked to yet.
+        with self.Session() as session:
+            s = session.get(Series, series_id)
+            title, alts = s.title, list(s.alt_titles or [])
+            links = {lk.source: (lk.source_series_id, lk.manual, lk.last_searched_at) for lk in s.links}
+        for key in self.enabled_sources():
+            sid_, manual, searched = links.get(key, (None, False, None))
+            if sid_ or manual:
+                continue
+            if not (search_sources or force_metadata or _older_than(searched, hours)):
+                continue
+            try:
+                hit, score = self.match_source(self.source(key), title, alts)
+            except Exception as exc:
+                log.warning("Searching %s for %s failed: %s", key, title, exc)
+                continue
+            with self.Session.begin() as session:
+                link = session.scalar(select(SeriesSource).where(SeriesSource.series_id == series_id,
+                                                                 SeriesSource.source == key))
+                if link is None:
+                    link = SeriesSource(series_id=series_id, source=key)
+                    session.add(link)
+                if link.manual or link.source_series_id:
+                    continue  # changed by hand meanwhile
+                link.last_searched_at = utcnow()
+                link.score = score
+                if hit is not None and score >= AUTO_LINK:
+                    link.source_series_id, link.title = hit.series_id, hit.title
+                    link.url, link.cover_url = hit.url, hit.cover_url
+
+        # 3. Chapter lists from every linked site.
+        with self.Session() as session:
+            s = session.get(Series, series_id)
+            enabled = self.enabled_sources()
+            linked = [(lk.source, lk.source_series_id) for lk in s.links
+                      if lk.source_series_id and lk.source in enabled]
+        fetched: dict[str, SeriesDetails] = {}
+        errors: dict[str, str] = {}
+        for key, ssid in linked:
+            try:
+                fetched[key] = self.source(key).get_series(ssid)
+            except Exception as exc:
+                log.warning("%s: could not read %s: %s", key, ssid, exc)
+                errors[key] = str(exc)[:500]
+
+        # 4. Merge them into one chapter list.
+        with self.Session.begin() as session:
+            s = session.get(Series, series_id)
+            for lk in s.links:
+                if lk.source in fetched:
+                    lk.last_checked_at, lk.error = utcnow(), None
+                    lk.title = fetched[lk.source].title
+                    lk.url = fetched[lk.source].url or lk.url
+                elif lk.source in errors:
+                    lk.error = errors[lk.source]
+            if s.index_state != IndexState.LINKED and fetched:
+                first = next(k for k in self.source_order(s.preferred_source) + list(fetched) if k in fetched)
+                self._apply_site_metadata(s, fetched[first])
+            new, unlocked = self._merge_chapters(session, s, fetched)
+            s.last_checked_at = utcnow()
+            if queue_new if queue_new is not None else s.monitored:
                 for ch in new + unlocked:
                     if ch.state == DownloadState.MISSING:
-                        ch.state = DownloadState.QUEUED
-                        ch.queued_at = utcnow()
-            if new:
+                        ch.state, ch.queued_at = DownloadState.QUEUED, utcnow()
+            if new and queue_new is None:
                 nums = ", ".join(f"{c.number:g}" for c in new[:10]) + ("..." if len(new) > 10 else "")
-                self._event(session, "refreshed", f"{series.title}: {len(new)} new chapter(s) ({nums})", "info", series)
+                self._event(session, "refreshed", f"{s.title}: {len(new)} new chapter(s) ({nums})", "info", s)
             count = len(new)
-            wake = bool(series.monitored and (new or unlocked))
+            wake = any(c.state == DownloadState.QUEUED for c in new + unlocked)
         if wake:
             self._wake_worker.set()
+        if linked and not fetched:
+            raise SourceError("; ".join(f"{k}: {v}" for k, v in errors.items()))
         return count
 
-    def update_series(self, series_id: int, monitored: bool | None = None) -> None:
+    def _merge_chapters(self, session: Session, s: Series, fetched: dict[str, SeriesDetails]
+                        ) -> tuple[list[Chapter], list[Chapter]]:
+        by_number = {c.number: c for c in s.chapters}
+        current = {lk.source: lk.source_series_id for lk in s.links}
+        new: list[Chapter] = []
+        # Releases from a site entry the series is no longer linked to go.
+        for ch in s.chapters:
+            for rel in list(ch.releases):
+                if not rel.manual and not rel.blocked and current.get(rel.source) != rel.source_series_id:
+                    ch.releases.remove(rel)
+        for key, details in fetched.items():
+            seen: set[float] = set()
+            for info in details.chapters:
+                if info.number in seen:
+                    continue  # sites sometimes list a chapter twice
+                seen.add(info.number)
+                ch = by_number.get(info.number)
+                if ch is None:
+                    ch = Chapter(number=info.number, state=DownloadState.MISSING, locked=False, ignored=False)
+                    s.chapters.append(ch)
+                    by_number[info.number] = ch
+                    new.append(ch)
+                rel = next((r for r in ch.releases if r.source == key), None)
+                if rel is None:
+                    rel = ChapterRelease(source=key, manual=False, blocked=False)
+                    ch.releases.append(rel)
+                elif rel.manual or rel.blocked:
+                    continue
+                rel.source_series_id = details.series_id
+                rel.source_chapter_id = info.chapter_id
+                rel.number = info.number
+                rel.title = info.title
+                rel.url = info.url
+                rel.published_at = info.published_at
+                rel.locked = info.locked
+        unlocked: list[Chapter] = []
+        order = self.source_order(s.preferred_source)
+        for ch in s.chapters:
+            if self._update_chapter_from_releases(ch, order):
+                unlocked.append(ch)
+        session.flush()
+        return new, unlocked
+
+    @staticmethod
+    def _update_chapter_from_releases(ch: Chapter, order: list[str]) -> bool:
+        """Title, date and lock state from the releases. Returns True if the chapter just unlocked."""
+        usable = [r for r in ch.releases if not r.blocked]
+        if usable:
+            rank = {k: i for i, k in enumerate(order)}
+            best = sorted(usable, key=lambda r: (r.locked, rank.get(r.source, 99)))[0]
+            ch.title = best.title or ch.title
+            dates = [_aware(r.published_at) for r in usable if r.published_at]
+            ch.published_at = min(dates) if dates else ch.published_at
+        was_locked = ch.locked
+        ch.locked = bool(usable) and all(r.locked for r in usable)
+        if ch.ignored:
+            return False
+        if ch.locked and ch.state == DownloadState.MISSING:
+            ch.state = DownloadState.SKIPPED
+        elif was_locked and not ch.locked and ch.state == DownloadState.SKIPPED:
+            ch.state = DownloadState.MISSING  # early access ended
+            return True
+        return False
+
+    # ------------------------------------------------------------ series settings
+
+    def update_series(self, series_id: int, monitored: bool | None = None,
+                      preferred_source: str | None = None) -> None:
         with self.Session.begin() as session:
             series = session.get(Series, series_id)
             if series is None:
                 raise KeyError(series_id)
             if monitored is not None:
                 series.monitored = monitored
+            if preferred_source is not None:
+                if preferred_source and preferred_source not in sources.available():
+                    raise ValueError(f"Unknown site: {preferred_source}")
+                series.preferred_source = preferred_source or None
+
+    def set_source_link(self, series_id: int, source: str, source_series_id: str | None = None,
+                        url: str | None = None) -> int:
+        """Point a series at another entry on a site (fixes a wrong automatic match).
+
+        Returns the number of new chapters found.
+        """
+        src = self.source(source)
+        if url:
+            source_series_id = src.series_id_from_url(url)
+            if not source_series_id:
+                raise ValueError(f"That is not a {src.name} series link")
+        if not source_series_id:
+            raise ValueError("Give a series id or a link")
+        details = src.get_series(source_series_id)
+        with self.Session.begin() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                raise KeyError(series_id)
+            link = next((lk for lk in s.links if lk.source == source), None)
+            if link is None:
+                link = SeriesSource(source=source)
+                s.links.append(link)
+            link.source_series_id, link.title = details.series_id, details.title
+            link.url, link.cover_url = details.url, details.cover_url
+            link.manual, link.score, link.error = True, None, None
+            link.last_searched_at = utcnow()
+            self._event(session, "linked", f"{s.title}: {src.name} set to {details.title}", "info", s)
+        return self.refresh_series(series_id)
+
+    def unlink_source(self, series_id: int, source: str) -> None:
+        """Never use this site for this series (until linked again)."""
+        with self.Session.begin() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                raise KeyError(series_id)
+            link = next((lk for lk in s.links if lk.source == source), None)
+            if link is None:
+                link = SeriesSource(source=source)
+                s.links.append(link)
+            link.source_series_id = link.title = link.url = link.cover_url = None
+            link.manual = True
+            for ch in s.chapters:
+                for rel in list(ch.releases):
+                    if rel.source == source:
+                        ch.releases.remove(rel)
+            session.flush()
+            order = self.source_order(s.preferred_source)
+            for ch in s.chapters:
+                self._update_chapter_from_releases(ch, order)
+
+    def research_source(self, series_id: int, source: str) -> None:
+        """Forget a site link and let the next refresh search for it again."""
+        with self.Session.begin() as session:
+            link = session.scalar(select(SeriesSource).where(SeriesSource.series_id == series_id,
+                                                             SeriesSource.source == source))
+            if link is not None:
+                session.delete(link)
+        self.refresh_series(series_id, search_sources=True)
 
     def delete_series(self, series_id: int, delete_files: bool = False) -> None:
         with self.Session.begin() as session:
@@ -240,6 +710,80 @@ class Library:
         except OSError:
             log.info("Kept %s: it still holds files ManhuaScraper did not download", folder)
 
+    def _library_file(self, rel: str | None) -> Path | None:
+        """A file in the library we may touch, or None."""
+        if not rel:
+            return None
+        library = self.settings.library_dir.resolve()
+        path = (library / rel).resolve()
+        if path.is_relative_to(library) and path.parent != library and path.is_file():
+            return path
+        return None
+
+    def merge_series(self, source_id: int, target_id: int) -> None:
+        """Fold one series into another: chapters, site links and downloaded files.
+
+        Files move into the target's folder under the target's naming. When
+        both have the same chapter downloaded, the target's file is kept and
+        the other one stays where it is.
+        """
+        if source_id == target_id:
+            raise ValueError("Cannot merge a series into itself")
+        moves: list[tuple[Path, Path]] = []
+        with self.Session.begin() as session:
+            src = session.get(Series, source_id)
+            dst = session.get(Series, target_id)
+            if src is None or dst is None:
+                raise KeyError(source_id if src is None else target_id)
+            dst_folder = self.downloader.series_dir(dst)
+            have = {lk.source for lk in dst.links if lk.source_series_id}
+            for lk in list(src.links):
+                if lk.source_series_id and lk.source not in have:
+                    old = next((x for x in dst.links if x.source == lk.source), None)
+                    if old is not None:
+                        dst.links.remove(old)
+                        session.flush()
+                    src.links.remove(lk)
+                    dst.links.append(lk)
+            by_number = {c.number: c for c in dst.chapters}
+            for ch in list(src.chapters):
+                target = by_number.get(ch.number)
+                file = self._library_file(ch.file_path) if ch.state == DownloadState.DOWNLOADED else None
+                if target is None:
+                    src.chapters.remove(ch)
+                    dst.chapters.append(ch)
+                    target = ch
+                else:
+                    taken = {r.source for r in target.releases}
+                    for rel in list(ch.releases):
+                        if rel.source not in taken:
+                            ch.releases.remove(rel)
+                            target.releases.append(rel)
+                    if target.state != DownloadState.DOWNLOADED and file:
+                        target.state, target.page_count = DownloadState.DOWNLOADED, ch.page_count
+                        target.downloaded_from, target.error = ch.downloaded_from, None
+                    elif file:
+                        file = None  # target already has it
+                if file:
+                    new = dst_folder / chapter_filename(dst.file_title, ch.number)
+                    if not new.exists() or new == file:
+                        moves.append((file, new))
+                        target.file_path = str(new.relative_to(self.settings.library_dir))
+            session.flush()
+            order = self.source_order(dst.preferred_source)
+            for ch in dst.chapters:
+                self._update_chapter_from_releases(ch, order)
+            src_folder = self.downloader.series_dir(src)
+            self._event(session, "merged", f"Merged {src.title} into {dst.title}", "info", dst)
+            session.delete(src)
+        dst_folder.mkdir(parents=True, exist_ok=True)
+        for old, new in moves:
+            if old != new:
+                shutil.move(old, new)
+        self._delete_series_files(src_folder, [])  # cover, and the folder if now empty
+
+    # ------------------------------------------------------------ chapters
+
     def set_chapters_state(self, chapter_ids: list[int], queue: bool) -> int:
         """Queue chapters for download, or un-queue them."""
         with self.Session.begin() as session:
@@ -248,7 +792,7 @@ class Library:
             for ch in chapters:
                 if queue and ch.state in (DownloadState.MISSING, DownloadState.FAILED, DownloadState.SKIPPED,
                                           DownloadState.DOWNLOADED) and not ch.locked:
-                    ch.state, ch.queued_at, ch.error = DownloadState.QUEUED, utcnow(), None
+                    ch.state, ch.queued_at, ch.error, ch.ignored = DownloadState.QUEUED, utcnow(), None, False
                     self._retries.pop(ch.id, None)
                     n += 1
                 elif not queue and ch.state == DownloadState.QUEUED:
@@ -258,12 +802,153 @@ class Library:
             self._wake_worker.set()
         return n
 
+    def set_ignored(self, chapter_ids: list[int], ignored: bool) -> int:
+        """Ignore chapters (never downloaded automatically), or stop ignoring them."""
+        with self.Session.begin() as session:
+            n = 0
+            for ch in session.scalars(select(Chapter).where(Chapter.id.in_(chapter_ids))):
+                if ignored and ch.state in (DownloadState.MISSING, DownloadState.QUEUED, DownloadState.FAILED,
+                                            DownloadState.SKIPPED):
+                    ch.ignored, ch.state = True, DownloadState.SKIPPED
+                    n += 1
+                elif not ignored and ch.ignored:
+                    ch.ignored = False
+                    ch.state = DownloadState.SKIPPED if ch.locked else DownloadState.MISSING
+                    n += 1
+        return n
+
+    def delete_chapter_files(self, chapter_ids: list[int], ignore: bool = False) -> int:
+        """Delete downloaded CBZ files. The chapters become missing (or ignored)."""
+        n = 0
+        with self.Session.begin() as session:
+            for ch in session.scalars(select(Chapter).where(Chapter.id.in_(chapter_ids))):
+                path = self._library_file(ch.file_path)
+                if path:
+                    path.unlink()
+                    n += 1
+                if ch.file_path or ch.state == DownloadState.DOWNLOADED:
+                    ch.file_path = ch.page_count = ch.downloaded_from = None
+                    ch.state = DownloadState.SKIPPED if ch.locked else DownloadState.MISSING
+                if ignore:
+                    ch.ignored, ch.state = True, DownloadState.SKIPPED
+                series = ch.series
+                self._event(session, "deleted", f"{series.title} Chapter {ch.number:g}: deleted the file"
+                            + (" and ignored the chapter" if ignore else ""), "warning", series, ch)
+        return n
+
+    def pin_source(self, chapter_id: int, source: str | None) -> None:
+        with self.Session.begin() as session:
+            ch = session.get(Chapter, chapter_id)
+            if ch is None:
+                raise KeyError(chapter_id)
+            if source and source not in sources.available():
+                raise ValueError(f"Unknown site: {source}")
+            ch.pinned_source = source or None
+
+    def chapter_options(self, chapter_id: int, nearby: int = 12) -> dict:
+        """Everything to fix one chapter: each site's current release and its chapters around that number."""
+        with self.Session() as session:
+            ch = session.get(Chapter, chapter_id)
+            if ch is None:
+                raise KeyError(chapter_id)
+            s = ch.series
+            number = ch.number
+            links = {lk.source: lk for lk in s.links}
+            releases = {r.source: r for r in ch.releases}
+            order = self.source_order(s.preferred_source, ch.pinned_source)
+            out = []
+            for key in order:
+                lk = links.get(key)
+                rel = releases.get(key)
+                entry = {
+                    "source": key,
+                    "name": sources.available()[key].name,
+                    "linked": bool(lk and lk.source_series_id),
+                    "series_title": lk.title if lk else None,
+                    "series_url": lk.url if lk else None,
+                    "release": _release_json(rel) if rel else None,
+                    "candidates": [],
+                    "error": None,
+                }
+                if lk and lk.source_series_id:
+                    try:
+                        chapters = self.source(key).get_chapters(lk.source_series_id)
+                        chapters.sort(key=lambda c: (abs(c.number - number), c.number))
+                        entry["candidates"] = [{"chapter_id": c.chapter_id, "number": c.number, "title": c.title,
+                                                "url": c.url, "locked": c.locked} for c in chapters[:nearby]]
+                        entry["candidates"].sort(key=lambda c: c["number"])
+                    except Exception as exc:
+                        entry["error"] = str(exc)[:300]
+                out.append(entry)
+            return {"chapter_id": chapter_id, "number": number, "pinned_source": ch.pinned_source, "sources": out}
+
+    def set_release(self, chapter_id: int, source: str, source_chapter_id: str | None = None,
+                    url: str | None = None, redownload: bool = True) -> None:
+        """Use a specific chapter of a site for this chapter (picked from the list or a pasted link).
+
+        The choice is kept across refreshes and the site is tried first.
+        """
+        src = self.source(source)
+        with self.Session() as session:
+            ch = session.get(Chapter, chapter_id)
+            if ch is None:
+                raise KeyError(chapter_id)
+            link = next((lk for lk in ch.series.links if lk.source == source), None)
+            series_sid = link.source_series_id if link else None
+        info: ChapterInfo | None = None
+        if url:
+            parsed = src.chapter_from_url(url)
+            if not parsed:
+                raise ValueError(f"That is not a {src.name} chapter link")
+            series_sid, number = parsed
+            info = next((c for c in src.get_chapters(series_sid) if c.number == number), None)
+            if info is None:
+                raise ValueError(f"{src.name} has no chapter {number:g} in {series_sid}")
+            info.url = url
+        elif source_chapter_id and series_sid:
+            info = next((c for c in src.get_chapters(series_sid) if c.chapter_id == source_chapter_id), None)
+        if info is None:
+            raise ValueError("Chapter not found on the site")
+        with self.Session.begin() as session:
+            ch = session.get(Chapter, chapter_id)
+            rel = next((r for r in ch.releases if r.source == source), None)
+            if rel is None:
+                rel = ChapterRelease(source=source)
+                ch.releases.append(rel)
+            rel.source_series_id, rel.source_chapter_id = info.series_id, info.chapter_id
+            rel.number, rel.title, rel.url = info.number, info.title, info.url
+            rel.published_at, rel.locked = info.published_at, info.locked
+            rel.manual, rel.blocked = True, False
+            ch.pinned_source = source
+            self._update_chapter_from_releases(ch, self.source_order(ch.series.preferred_source, source))
+            self._event(session, "fixed", f"{ch.series.title} Chapter {ch.number:g}: using {src.name} "
+                        f"chapter {info.number:g}" + (f" ({info.url})" if info.url else ""), "info", ch.series, ch)
+        if redownload:
+            self.set_chapters_state([chapter_id], True)
+
+    def block_release(self, chapter_id: int, source: str, blocked: bool = True) -> None:
+        """Mark a site's copy of a chapter as wrong (never used), or undo that."""
+        with self.Session.begin() as session:
+            ch = session.get(Chapter, chapter_id)
+            if ch is None:
+                raise KeyError(chapter_id)
+            rel = next((r for r in ch.releases if r.source == source), None)
+            if rel is None:
+                raise KeyError(source)
+            rel.blocked = blocked
+            if not blocked:
+                rel.manual = False  # back to automatic
+            if blocked and ch.pinned_source == source:
+                ch.pinned_source = None
+            self._update_chapter_from_releases(ch, self.source_order(ch.series.preferred_source))
+
     def queue_missing(self, series_id: int) -> int:
         with self.Session() as session:
             ids = session.scalars(select(Chapter.id).where(
                 Chapter.series_id == series_id,
                 Chapter.state.in_([DownloadState.MISSING, DownloadState.FAILED]),
                 Chapter.locked.is_(False),
+                Chapter.ignored.is_(False),
             )).all()
         return self.set_chapters_state(list(ids), True)
 
@@ -279,7 +964,8 @@ class Library:
 
     def _next_queued(self, session: Session) -> Chapter | None:
         return session.scalar(
-            select(Chapter).options(selectinload(Chapter.series))
+            select(Chapter).options(selectinload(Chapter.series).selectinload(Series.links),
+                                    selectinload(Chapter.releases))
             .where(Chapter.state == DownloadState.QUEUED)
             .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number)
             .limit(1)
@@ -293,6 +979,8 @@ class Library:
                 return False
             ch.state = DownloadState.DOWNLOADING
             series = ch.series
+            releases = [r for r in ch.releases if not r.blocked]
+            session.flush()
             session.expunge_all()
 
         name = f"Chapter {ch.number:g}"
@@ -302,37 +990,65 @@ class Library:
             if self.current:
                 self.current.done, self.current.total = done, total
 
+        order = self.source_order(series.preferred_source, ch.pinned_source)
+        rank = {k: i for i, k in enumerate(order)}
+        candidates = sorted((r for r in releases if r.source in rank and not r.locked), key=lambda r: rank[r.source])
+        errors: list[str] = []
+        result = None
         try:
-            src = self.source(series.source)
-            path, pages = self.downloader.download_chapter(src, series, ch, progress)
-        except Exception as exc:
-            log.warning("Download failed: %s %s: %s", series.title, name, exc)
-            tries = self._retries.get(ch.id, 0) + 1
-            self._retries[ch.id] = tries
-            with self.Session.begin() as session:
-                row = session.get(Chapter, ch.id)
-                if row:
-                    retry = self.app_settings.retry_failed and tries < self.app_settings.max_retries
-                    row.state = DownloadState.QUEUED if retry else DownloadState.FAILED
-                    row.queued_at = utcnow() + timedelta(minutes=5 * tries) if retry else row.queued_at
-                    row.error = str(exc)[:1000]
-                    if not retry:
-                        self._event(session, "failed", f"{series.title} {name}: {exc}", "error",
-                                    session.get(Series, series.id), row)
-        else:
-            self._retries.pop(ch.id, None)
-            with self.Session.begin() as session:
-                row = session.get(Chapter, ch.id)
-                if row:
-                    row.state = DownloadState.DOWNLOADED
-                    row.file_path = str(path.relative_to(self.settings.library_dir))
-                    row.page_count = pages
-                    row.error = None
-                    self._event(session, "downloaded", f"{series.title} {name} ({pages} pages)", "success",
-                                session.get(Series, series.id), row)
+            for rel in candidates:
+                src = self.source(rel.source)
+                self.current.source = src.name
+                try:
+                    result = (*self.downloader.download_chapter(src, series, ch, rel.info(), progress), rel.source)
+                    break
+                except Exception as exc:
+                    log.warning("Download failed: %s %s from %s: %s", series.title, name, src.name, exc)
+                    errors.append(f"{src.name}: {exc}")
+            if result is None:
+                if not candidates:
+                    errors.append("all sites have it locked" if releases else "no site has this chapter")
+                self._download_failed(ch, series, name, "; ".join(errors), retry=bool(candidates))
+            else:
+                self._download_done(ch, series, name, *result)
         finally:
             self.current = None
         return True
+
+    def _download_failed(self, ch: Chapter, series: Series, name: str, error: str, retry: bool) -> None:
+        tries = self._retries.get(ch.id, 0) + 1
+        self._retries[ch.id] = tries
+        with self.Session.begin() as session:
+            row = session.get(Chapter, ch.id)
+            if row is None:
+                return
+            retry = retry and self.app_settings.retry_failed and tries < self.app_settings.max_retries
+            row.state = DownloadState.QUEUED if retry else DownloadState.FAILED
+            row.queued_at = utcnow() + timedelta(minutes=5 * tries) if retry else row.queued_at
+            row.error = error[:1000]
+            if not retry:
+                self._event(session, "failed", f"{series.title} {name}: {error}", "error",
+                            session.get(Series, series.id), row)
+
+    def _download_done(self, ch: Chapter, series: Series, name: str, path: Path, pages: int, used: str) -> None:
+        self._retries.pop(ch.id, None)
+        rel_path = str(path.relative_to(self.settings.library_dir))
+        old = self._library_file(ch.file_path) if ch.file_path and ch.file_path != rel_path else None
+        if old:
+            old.unlink()  # re-downloaded under the current naming
+        with self.Session.begin() as session:
+            row = session.get(Chapter, ch.id)
+            if row:
+                row.state = DownloadState.DOWNLOADED
+                row.file_path = rel_path
+                row.page_count = pages
+                row.error = None
+                row.downloaded_from = used
+                site = sources.available()[used].name if used in sources.available() else used
+                self._event(session, "downloaded", f"{series.title} {name} from {site} ({pages} pages)", "success",
+                            session.get(Series, series.id), row)
+        if not self.cover_path(series):
+            self._save_cover_async(series.id)
 
     def _worker_loop(self) -> None:
         while not self._stop.is_set():
@@ -356,11 +1072,13 @@ class Library:
 
     def refresh_all(self) -> int:
         with self.Session() as session:
-            ids = session.scalars(select(Series.id).where(Series.monitored.is_(True))).all()
+            ids = session.scalars(select(Series.id).where(
+                (Series.monitored.is_(True)) | (Series.index_state == IndexState.PENDING)).order_by(Series.id)).all()
         total = 0
-        for sid in ids:
+        for i, sid in enumerate(ids):
             if self._stop.is_set():
                 break
+            self.monitor_progress = (i, len(ids))
             try:
                 total += self.refresh_series(sid)
             except Exception as exc:
@@ -369,6 +1087,7 @@ class Library:
                     s = session.get(Series, sid)
                     self._event(session, "failed", f"Could not check {s.title if s else sid} for new chapters: {exc}",
                                 "warning", s)
+        self.monitor_progress = None
         self.last_monitor_run = datetime.now(timezone.utc)
         return total
 
@@ -413,3 +1132,20 @@ class Library:
             t.join(timeout=10)
         for src in self._sources.values():
             src.close()
+        if self._indexer is not None:
+            self._indexer.close()
+
+
+def _release_json(r: ChapterRelease) -> dict:
+    return {
+        "source": r.source,
+        "series_id": r.source_series_id,
+        "chapter_id": r.source_chapter_id,
+        "number": r.number,
+        "title": r.title,
+        "url": r.url,
+        "published_at": r.published_at,
+        "locked": r.locked,
+        "manual": r.manual,
+        "blocked": r.blocked,
+    }

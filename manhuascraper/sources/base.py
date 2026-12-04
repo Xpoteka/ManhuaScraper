@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import abc
 import enum
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from .http import HttpClient
+
+_CHAPTER_IN_URL = re.compile(r"chapter[-_/ ]?(\d+(?:\.\d+)?)$", re.I)
 
 
 class SeriesStatus(str, enum.Enum):
@@ -143,6 +146,18 @@ class Source(abc.ABC):
     def series_id_from_url(self, url: str) -> str | None:
         """Turn a link to the site into a series id, so users can paste URLs."""
         return None
+
+    def chapter_from_url(self, url: str) -> tuple[str, float] | None:
+        """Turn a link to a chapter page into ``(series_id, chapter number)``.
+
+        The default works for links that end in ``chapter-12``,
+        ``chapter/12`` or ``chapter_12.5``; override it for other layouts.
+        """
+        series_id = self.series_id_from_url(url)
+        m = _CHAPTER_IN_URL.search(url.split("?")[0].split("#")[0].rstrip("/"))
+        if not series_id or not m:
+            return None
+        return series_id, float(m.group(1))
 
     def get_chapters(self, series_id: str) -> list[ChapterInfo]:
         return self.get_series(series_id).chapters
