@@ -21,7 +21,7 @@ Python 3.11 or newer. CI runs 3.12.
 | `manhuascraper/downloader.py` | Pages to CBZ: file names, image checks, tile unscrambling, `ComicInfo.xml`. |
 | `manhuascraper/service.py` | `Library`: adding and deleting series, the download queue and worker thread, retries, and the monitor thread. |
 | `manhuascraper/web.py` | FastAPI app: the [HTTP API](api.md) and the static UI. |
-| `manhuascraper/static/` | The web UI: plain HTML, CSS and JavaScript, no build step. |
+| `manhuascraper/static/` | The web UI: plain HTML, CSS and JavaScript, no build step. See [Web UI](ui.md#for-developers). |
 | `manhuascraper/cli.py` | The `manhuascraper` command (Typer). |
 | `deploy/` | TrueNAS install YAML. |
 
@@ -48,6 +48,7 @@ Nothing touches the network. The pieces:
 | `test_api.py` | Every endpoint, status codes and the JSON the UI uses. |
 | `test_cli.py` | Every CLI command. |
 | `test_app.py` | End-to-end runs: add, download, new chapter, delete. |
+| `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and a Playwright click-through at desktop and phone sizes (skipped without `playwright`). |
 
 To test against the live sites, run the CLI (`manhuascraper info ...`, `manhuascraper download ...`) on a machine that can reach them.
 
