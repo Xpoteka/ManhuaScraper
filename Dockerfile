@@ -1,16 +1,22 @@
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.source="https://github.com/Xpoteka/ManhuaScraper" \
+      org.opencontainers.image.description="Sonarr-like indexer and downloader for manhua"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     MANHUASCRAPER_DATA=/config \
     MANHUASCRAPER_LIBRARY=/library \
-    MANHUASCRAPER_PORT=8787
+    MANHUASCRAPER_PORT=8787 \
+    HOME=/tmp
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY manhuascraper ./manhuascraper
-RUN pip install . && mkdir -p /config /library
+# Runs as any user (TrueNAS apps use 568:568); the folders are writable for all
+# when no volume is mounted.
+RUN pip install . && mkdir -p /config /library && chmod 777 /config /library
 
 VOLUME ["/config", "/library"]
 EXPOSE 8787

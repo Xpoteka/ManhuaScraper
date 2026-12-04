@@ -20,6 +20,16 @@ Features:
 
 Sites are plugins, see [Adding a site](#adding-a-site).
 
+## Run on TrueNAS SCALE
+
+Every push to `main` builds `ghcr.io/xpoteka/manhuascraper:latest` (amd64 and arm64) with GitHub Actions.
+
+1. Create two datasets, for example `tank/apps/manhuascraper` (holds `config`) and `tank/media/manhua` (the library). In each dataset's permissions, make the `apps` user (568) the owner, or give it modify access.
+2. Go to **Apps > Discover Apps > ⋮ > Install via YAML**, name it `manhuascraper` and paste [`deploy/truenas-compose.yaml`](deploy/truenas-compose.yaml), with the two host paths changed to your datasets.
+3. Open `http://<truenas-ip>:8787`.
+
+To update, open the app in **Apps** and choose **Update** / redeploy: it pulls the newest `latest` image. If Komga or Kavita runs on the same box, give it the library dataset read-only.
+
 ## Run with Docker
 
 ```bash

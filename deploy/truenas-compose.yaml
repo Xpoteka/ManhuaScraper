@@ -1,0 +1,16 @@
+# ManhuaScraper on TrueNAS SCALE (24.10 "Electric Eel" or newer)
+# Apps > Discover Apps > ⋮ > Install via YAML, paste this, and change the two
+# host paths below to datasets on your pool.
+services:
+  manhuascraper:
+    image: ghcr.io/xpoteka/manhuascraper:latest
+    container_name: manhuascraper
+    user: "568:568"            # TrueNAS "apps" user; it must own both datasets
+    environment:
+      TZ: Europe/Zurich
+    ports:
+      - "8787:8787"            # web UI: http://<truenas-ip>:8787
+    volumes:
+      - /mnt/tank/apps/manhuascraper/config:/config   # database + settings
+      - /mnt/tank/media/manhua:/library                 # CBZ files (point Komga / Kavita here)
+    restart: unless-stopped
