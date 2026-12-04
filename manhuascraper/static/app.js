@@ -81,11 +81,10 @@ function ago(v) {
 const num = n => (n == null ? "" : Number.isInteger(n) ? String(n) : String(+Number(n).toFixed(2)));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** Cover image with a lettered fallback when the image is missing or fails to load. */
+/** Cover image with a book placeholder when the image is missing or fails to load. */
+const COVER_FALLBACK = `<div class="cover-fallback">${'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5c3-1.5 6-1.5 10 1 4-2.5 7-2.5 10-1v14c-3-1.5-6-1.5-10 1-4-2.5-7-2.5-10-1z"/><path d="M12 6v14"/></svg>'}</div>`;
 function cover(src, title, cls = "cover-img") {
-  const ch = (title || "?").trim().charAt(0).toUpperCase();
-  const letter = /[\p{L}\p{N}]/u.test(ch) ? esc(ch) : "?";
-  return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<div class=&quot;cover-fallback&quot;>${letter}</div>'">`;
+  return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=COVER_FALLBACK">`;
 }
 
 function emptyState(ico, title, text = "", action = "") {
