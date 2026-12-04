@@ -224,10 +224,11 @@ def shot(page, viewport, name):
     folder = os.environ.get("MANHUASCRAPER_SHOTS")
     if folder:
         page.wait_for_timeout(350)
-        page.screenshot(path=str(Path(folder) / f"{'mobile' if viewport['width'] < 700 else 'desktop'}-{name}.png"))
+        page.screenshot(path=str(Path(folder) / f"{viewport['width']}x{viewport['height']}-{name}.png"))
 
 
-@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 820, "height": 1180}, {"width": 1180, "height": 820},
+                                      {"width": 390, "height": 844}], ids=["desktop", "tablet", "tablet-landscape", "mobile"])
 def test_browser_smoke(live_server, viewport):
     sync_api = pytest.importorskip("playwright.sync_api")
     with sync_api.sync_playwright() as p:
@@ -238,6 +239,24 @@ def test_browser_smoke(live_server, viewport):
 
         page.goto(live_server + "/#/")
         page.wait_for_selector(".poster")
+        # Nothing in the header overlaps, at every width (the logo used to collapse into the search box on tablets).
+        overlaps = page.evaluate("""() => {
+            const els = [...document.querySelectorAll('.header > button, .header .logo img, .header .logo span, .header .search, .header .activity-chip')]
+                .filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width);
+            const out = [];
+            for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
+                const a = els[i].getBoundingClientRect(), b = els[j].getBoundingClientRect();
+                if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1)
+                    out.push(`${els[i].className || els[i].id} / ${els[j].className || els[j].id}`);
+            }
+            const toolbar = document.querySelector('.toolbar').getBoundingClientRect();
+            if (toolbar.left < (document.querySelector('.sidebar').getBoundingClientRect().right - 1) && getComputedStyle(document.querySelector('.sidebar')).transform === 'none')
+                out.push('toolbar under sidebar');
+            if (document.documentElement.scrollWidth > innerWidth + 1) out.push('page scrolls sideways');
+            return out;
+        }""")
+        assert not overlaps, overlaps
+        shot(page, viewport, "library")
         assert page.locator(".poster").count() == 2
         mobile = viewport["width"] < 700
         assert page.locator(".tabbar").is_visible() == mobile
@@ -309,6 +328,11 @@ def test_browser_smoke(live_server, viewport):
         # Series page: chapters, filter, select and queue.
         page.goto(live_server + "/#/series/1")
         page.wait_for_selector(".group table.list")
+        # The series header fits the screen (on tablets it used to run off the right edge).
+        cut = page.evaluate("""() => [...document.querySelectorAll('.hero .cover, .hero h1, .hero .facts, .hero .chips, .hero .progress, .toolbar .tbtn')]
+            .filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => e.className || e.tagName)""")
+        assert not cut, f"cut off on the right: {cut}"
+        shot(page, viewport, "series")
         assert page.locator(".group tbody tr").count() == 6
         page.click("[data-chf=missing]")
         assert page.locator(".group tbody tr").count() == 5
