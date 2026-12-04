@@ -2,55 +2,80 @@
 
 The web UI only uses this JSON API, so anything the UI does can be scripted. All paths start with `/api`. Interactive docs generated from the code are at `http://<host>:8787/docs` (Swagger UI) and `/redoc`.
 
-There is no authentication. Times are ISO 8601 in UTC. Errors return `{"detail": "..."}` with status 400 (bad input), 404 (unknown series or source), 422 (malformed body) or 502 (the site failed or answered something unexpected).
+There is no authentication. Times are ISO 8601 in UTC. Errors return `{"detail": "..."}` with status 400 (bad input), 404 (unknown series, chapter or source), 409 (already in the library), 422 (malformed body) or 502 (a site or the indexer failed or answered something unexpected).
 
-## Sources and search
+## Sources, indexer and search
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/sources` | Installed sites: `[{"key", "name", "url", "lang"}]` |
-| `GET` | `/api/search?source=<key>&q=<text>&page=1` | Search a site. An empty `q` lists popular series. A full URL as `q` looks up that series on whichever site it belongs to. Returns `[{"source", "series_id", "title", "cover_url", "url", "library_id"}]`; `library_id` is set when the series is already in the library. |
+| `GET` | `/api/sources` | Installed sites in download order: `[{"key", "name", "url", "lang", "enabled"}]` |
+| `GET` | `/api/indexer` | The metadata indexer: `{"key": "mangaupdates", "name", "url"}` |
+| `GET` | `/api/indexer/search?q=<text>` | Search MangaUpdates (a MangaUpdates link as `q` returns that entry). Returns `[{"indexer", "indexer_id", "title", "cover_url", "url", "year", "type", "latest_chapter", "alt_titles", "description", "library_id"}]`. |
+| `GET` | `/api/search?source=<key>&q=<text>&page=1` | Search one site (used to fix a series' link to that site). An empty `q` lists popular series. A full URL as `q` looks up that series on whichever site it belongs to. Returns `[{"source", "series_id", "title", "cover_url", "url", "library_id"}]`. |
 
 ## Series
 
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/series` | All series, sorted by title, with counts: `chapter_count`, `downloaded_count`, `queued_count`, `failed_count`, `locked_count`, `latest_chapter_at`. |
-| `POST` | `/api/series` | Add a series. Body `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`; `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
-| `GET` | `/api/series/{id}` | Series details and `chapters`, newest first. |
-| `PATCH` | `/api/series/{id}` | Change `{"monitored": true}`. Returns the series. |
+| `POST` | `/api/series` | Add a series. Body `{"indexer_id": "19455438921", "monitor": "all"}`, or from a site `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`. `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
+| `GET` | `/api/series/{id}` | Series details, site `links` and `chapters` (newest first, each with its `releases`). |
+| `PATCH` | `/api/series/{id}` | Change `{"monitored": true}` and/or `{"preferred_source": "asurascans"}` (`""` = default order). Returns the series. |
 | `DELETE` | `/api/series/{id}?delete_files=false` | Remove a series. With `delete_files=true` it also deletes the files it downloaded (see [Removing a series](usage.md#removing-a-series)). Returns 204. |
-| `POST` | `/api/series/{id}/refresh` | Check the site now. Returns `{"new_chapters": 2}`. |
+| `POST` | `/api/series/{id}/refresh` | Re-read metadata and every site now. Returns `{"new_chapters": 2}`. |
+| `PUT` | `/api/series/{id}/indexer` | Link to a MangaUpdates entry: `{"indexer_id": "..."}` or `{"url": "https://www.mangaupdates.com/series/..."}`. `409` with `{"detail": {"message", "series_id", "title"}}` when another series already has it. |
+| `DELETE` | `/api/series/{id}/indexer` | Don't use the indexer for this series (metadata then comes from a site). |
+| `POST` | `/api/series/{id}/merge` | `{"into": 7}`: fold this series into series 7 (site links, chapters, files). |
+| `PUT` | `/api/series/{id}/sources/{source}` | Link the series to an entry on a site: `{"series_id": "..."}` or `{"url": "..."}`. Kept across refreshes. Returns the series plus `new_chapters`. |
+| `DELETE` | `/api/series/{id}/sources/{source}` | Stop using that site for this series. |
+| `POST` | `/api/series/{id}/sources/{source}/research` | Forget the link and search the site again. |
 | `POST` | `/api/series/{id}/download-missing` | Queue every `missing` and `failed` chapter. Returns `{"queued": 5}`. |
-| `GET` | `/api/series/{id}/cover` | The saved cover image, or a redirect to the site's cover until it is saved. |
+| `GET` | `/api/series/{id}/cover` | The saved cover image, or a redirect to the cover URL until it is saved. |
 
 A series looks like this:
 
 ```json
 {
-  "id": 1, "source": "mangahub", "source_id": "martial-peak",
-  "title": "Martial Peak", "url": "https://mangahub.io/manga/martial-peak",
+  "id": 1, "indexer": "mangaupdates", "indexer_id": "19455438921", "index_state": "linked",
+  "title": "Martial Peak", "library_title": "Martial Peak", "url": "https://www.mangaupdates.com/series/...",
   "cover": "/api/series/1/cover", "description": "...",
-  "authors": ["Momo"], "artists": ["Pikapi"], "genres": ["Action"], "alt_titles": ["武炼巅峰"],
-  "status": "ongoing", "monitored": true, "folder": "Martial Peak",
+  "authors": ["Momo (III)"], "artists": ["Pikapi"], "genres": ["Action"], "alt_titles": ["Wu Lian Dian Feng"],
+  "status": "hiatus", "type": "Manhua", "year": "2018", "latest_chapter": 3844,
+  "monitored": true, "preferred_source": null, "folder": "Martial Peak",
+  "sources": ["mangahub", "asurascans"],
+  "links": [{"source": "mangahub", "series_id": "martial-peak", "title": "Martial Peak", "url": "...",
+             "manual": false, "score": 1.0, "last_checked_at": "...", "error": null}],
   "added_at": "2026-12-04T10:00:00", "last_checked_at": "2026-12-04T11:00:00"
 }
 ```
 
-`status` is one of `ongoing`, `completed`, `hiatus`, `cancelled`, `unknown`.
+`status` is one of `ongoing`, `completed`, `hiatus`, `cancelled`, `unknown`. `index_state` is `linked`, `pending` (not matched yet), `review` (no confident match: pick one) or `none` (the user chose no indexer). `library_title` is the name used for files and `ComicInfo.xml`. A link with `series_id: null` means the series was not found on that site (or was unlinked when `manual` is true).
 
 A chapter:
 
 ```json
 {
-  "id": 42, "number": 1.5, "title": "Extra", "url": "https://...",
-  "published_at": "2020-01-01T00:00:00", "locked": false,
+  "id": 42, "number": 1.5, "title": "Extra",
+  "published_at": "2020-01-01T00:00:00", "locked": false, "ignored": false,
   "state": "downloaded", "file_path": "Martial Peak/Martial Peak - Ch. 0001.5.cbz",
-  "page_count": 31, "error": null
+  "page_count": 31, "error": null, "downloaded_from": "mangahub", "pinned_source": null,
+  "releases": [{"source": "mangahub", "url": "https://...", "locked": false, "manual": false, "number": 1.5}],
+  "blocked": []
 }
 ```
 
-`state` is one of `missing`, `queued`, `downloading`, `downloaded`, `failed`, `skipped` (see [Chapter states](usage.md#chapter-states)). `file_path` is relative to the library folder.
+`state` is one of `missing`, `queued`, `downloading`, `downloaded`, `failed`, `skipped` (see [Chapter states](usage.md#chapter-states)). `file_path` is relative to the library folder. `releases` and `blocked` (sites marked wrong) are only in the series details.
+
+## Chapters
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/chapters/{id}/options` | Per enabled site: whether the series is linked there, the release in use, and up to 12 of that site's chapters around this number to pick from. |
+| `PUT` | `/api/chapters/{id}/releases/{source}` | Use a specific chapter of a site: `{"chapter_id": "<the site's chapter id>"}` or `{"url": "<chapter link>"}`, plus `"redownload": true` (default). Kept across refreshes; that site is then tried first for the chapter. |
+| `POST` | `/api/chapters/{id}/releases/{source}/block` | `{"blocked": true}` never uses that site's copy; `false` undoes it. |
+| `PUT` | `/api/chapters/{id}/pin` | `{"source": "asurascans"}` tries that site first for this chapter; `null` clears it. |
+| `POST` | `/api/chapters/ignore` | `{"ids": [1, 2], "ignored": true}`. Returns `{"changed": 2}`. |
+| `POST` | `/api/chapters/delete-files` | `{"ids": [1, 2], "ignore": false}` deletes the CBZ files; the chapters become missing (or ignored). Returns `{"deleted": 2}`. |
 
 ## Queue and history
 
@@ -59,23 +84,24 @@ A chapter:
 | `POST` | `/api/chapters/queue` | `{"ids": [1, 2], "queue": true}` queues chapters (also re-downloads downloaded ones); `"queue": false` un-queues them. Locked chapters are ignored. Returns `{"changed": 2}`. |
 | `GET` | `/api/queue` | `{"current", "total", "items", "failed"}`: the chapter downloading now (`chapter_id`, `series_title`, `chapter_name`, `done`, `total` pages), the number queued, the first 500 queued chapters in order, and the last 100 failed ones. Items carry `series_id` and `series_title`. |
 | `GET` | `/api/wanted?kind=missing&page=1&page_size=50&monitored_only=true` | Chapters not downloaded yet (`kind=missing`) or failed after every retry (`kind=failed`), across the library, newest release first. Locked chapters are left out; `monitored_only=false` includes unmonitored series. `page_size` up to 500. Returns `{"total", "page", "page_size", "items"}`; items are chapters with `series_id` and `series_title`. |
-| `GET` | `/api/history?limit=100&series_id=` | Activity, newest first (`limit` up to 1000): `[{"id", "at", "level", "kind", "series_id", "message"}]`. `kind` is `added`, `refreshed`, `downloaded`, `failed` or `deleted`; `level` is `info`, `success`, `warning` or `error`. |
+| `GET` | `/api/history?limit=100&series_id=` | Activity, newest first (`limit` up to 1000): `[{"id", "at", "level", "kind", "series_id", "message"}]`. `kind` is `added`, `refreshed`, `linked`, `review`, `fixed`, `merged`, `downloaded`, `failed` or `deleted`; `level` is `info`, `success`, `warning` or `error`. |
 
 ## System
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/status` | `{"version", "last_check", "next_check", "downloading"}`. Used by the container health check. |
+| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading"}`. `checking` is `{"done", "total"}` while a check runs. Used by the container health check. |
 | `POST` | `/api/system/check-now` | Check all monitored series now. |
 | `GET` | `/api/settings` | Settings plus `library_dir` and `data_dir`. |
-| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`. See [Configuration](configuration.md). |
+| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1). See [Configuration](configuration.md). |
 
 ## Examples
 
 ```bash
-# Add a series and download everything
+# Find a series on MangaUpdates, add it and download everything
+curl -s 'localhost:8787/api/indexer/search?q=martial%20peak' | jq '.[0] | {indexer_id, title, type}'
 curl -X POST localhost:8787/api/series -H 'content-type: application/json' \
-  -d '{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}'
+  -d '{"indexer_id": "19455438921", "monitor": "all"}'
 
 # What is downloading?
 curl -s localhost:8787/api/queue | jq '.current, .total'

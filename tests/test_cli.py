@@ -20,9 +20,13 @@ def plain(text: str) -> str:
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch, demo_site):
+def env(tmp_path, monkeypatch, demo_site, demo_indexer):
     monkeypatch.setenv("MANHUASCRAPER_DATA", str(tmp_path / "config"))
     monkeypatch.setenv("MANHUASCRAPER_LIBRARY", str(tmp_path / "library"))
+    monkeypatch.setenv("MANHUASCRAPER_INDEXER", "demoidx")
+    (tmp_path / "config").mkdir()
+    # Never search the real sites from the tests.
+    (tmp_path / "config" / "settings.json").write_text('{"disabled_sources": ["mangahub", "asurascans"]}')
     return tmp_path
 
 
@@ -71,8 +75,10 @@ def test_pages(env):
 
 
 def test_add_and_list(env):
-    assert "Added 'The Tower: Return?' from Demo Site: 4 chapters (4 new)" in run("add", "-s", "demo", "tower")
-    assert "(0 new)" in run("add", "-s", "demo", "tower")
+    assert "Added 'The Tower: Return?' (linked): 4 chapters on demo" in run("add", "-s", "demo", "tower")
+    assert "4 chapters" in run("add", "-s", "demo", "tower")  # already there: same series
+    assert "4 chapters" in run("add", "1")  # by indexer id: the same series again
+    assert "The Tower: Return?" in run("lookup", "tower")
     assert "The Tower: Return?" in run("list")
 
 

@@ -163,6 +163,17 @@ def test_asura_missing_series_raises():
         src.get_series("nope")
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_asura_series_answer_with_or_without_data_wrapper(wrapped):
+    # The CDN in front of the API serves either shape for the same URL (seen live on "updater").
+    info = {"slug": "updater", "title": "Updater", "status": "dropped"}
+    body = {"series": info, "recommended_series": []}
+    http = AsuraHttp({"/series/updater": {"data": body} if wrapped else body,
+                      "/series/updater/chapters": {"data": [{"number": 1}, {"number": 2}]}})
+    d = AsuraScans(http=http).get_series("updater")
+    assert d.title == "Updater" and [c.number for c in d.chapters] == [1.0, 2.0]
+
+
 def test_asura_metadata_fallbacks():
     src = AsuraScans(http=AsuraHttp({}))
     d = src.parse_series("x", {

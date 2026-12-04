@@ -8,9 +8,9 @@ from dataclasses import asdict
 import typer
 from sqlalchemy import select
 
-from . import sources
+from . import indexers, sources
 from .config import Settings
-from .db import Series, make_sessionmaker, upsert_series
+from .db import Series, make_sessionmaker
 
 app = typer.Typer(help="ManhuaScraper: index and scrape manhua.", no_args_is_help=True)
 
@@ -82,18 +82,35 @@ def pages(
 
 
 @app.command()
+def lookup(query: str) -> None:
+    """Search the metadata indexer (MangaUpdates)."""
+    idx = indexers.get(Settings.from_env().indexer)
+    for r in idx.search(query):
+        latest = f"{r.latest_chapter:g} ch" if r.latest_chapter else ""
+        typer.echo(f"{r.indexer_id:15} {(r.type or ''):8} {(r.year or ''):5} {latest:8} {r.title}")
+
+
+@app.command()
 def add(
-    series: str = typer.Argument(..., help="Series id or a URL from the site"),
-    source: str | None = typer.Option(None, "--source", "-s"),
+    series: str = typer.Argument(..., help="Indexer id (see `lookup`), a site series id, or a URL"),
+    source: str | None = typer.Option(None, "--source", "-s", help="Add from this site instead of the indexer"),
+    monitor: str = typer.Option("none", help="all, future or none"),
 ) -> None:
-    """Add a series to the library and index all its chapters."""
-    settings = Settings.from_env()
-    Session = make_sessionmaker(str(settings.db_path))
-    src, sid = _resolve(source, series)
-    details = src.get_series(sid)
-    with Session.begin() as session:
-        s, new = upsert_series(session, details)
-        typer.echo(f"Added '{s.title}' from {src.name}: {len(s.chapters)} chapters ({len(new)} new)")
+    """Add a series to the library, find it on every site and index its chapters."""
+    from .service import Library
+
+    lib = Library()
+    if series.startswith(("http://", "https://")) and lib.indexer.id_from_url(series):
+        sid = lib.add_series(lib.indexer.id_from_url(series), monitor)
+    elif source or series.startswith(("http://", "https://")):
+        src, ssid = _resolve(source, series)
+        sid = lib.add_series(None, monitor, src.key, ssid)
+    else:
+        sid = lib.add_series(series, monitor)
+    with lib.Session() as session:
+        s = session.get(Series, sid)
+        sites = ", ".join(lk.source for lk in s.links if lk.source_series_id) or "no site"
+        typer.echo(f"Added '{s.title}' ({s.index_state.value}): {len(s.chapters)} chapters on {sites}")
 
 
 @app.command("list")
@@ -103,7 +120,8 @@ def list_series() -> None:
     Session = make_sessionmaker(str(settings.db_path))
     with Session() as session:
         for s in session.scalars(select(Series).order_by(Series.title)):
-            typer.echo(f"{s.id:4} {s.source:12} {len(s.chapters):5} ch  {s.title}")
+            sites = ",".join(lk.source for lk in s.links if lk.source_series_id)
+            typer.echo(f"{s.id:4} {s.index_state.value:8} {sites:24} {len(s.chapters):5} ch  {s.title}")
 
 
 @app.command()
@@ -136,7 +154,7 @@ def download(
 
     src, sid = _resolve(source, series)
     lib = Library()
-    series_id = lib.add_series(src.key, sid, MonitorMode.NONE)
+    series_id = lib.add_series(None, MonitorMode.NONE, src.key, sid)
     wanted: set[float] = set()
     for part in chapters.split(","):
         if "-" in part:

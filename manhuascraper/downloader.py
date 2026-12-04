@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape
 from PIL import Image
 
 from .db import Chapter, Series
+from .indexers.base import Indexer
 from .sources.base import ChapterInfo, PageInfo, Source, SourceError, TileLayout
 
 log = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ def unscramble(data: bytes, layout: TileLayout) -> bytes:
     return buf.getvalue()
 
 
-def comic_info_xml(series: Series, chapter: Chapter, page_count: int) -> str:
+def comic_info_xml(series: Series, chapter: Chapter, page_count: int, web: str | None = None) -> str:
     def tag(name: str, value: object | None) -> str:
         if value is None or value == "" or value == []:
             return ""
@@ -90,7 +91,8 @@ def comic_info_xml(series: Series, chapter: Chapter, page_count: int) -> str:
         '<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
         'xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n'
         + tag("Title", chapter.title or f"Chapter {number}")
-        + tag("Series", series.title)
+        + tag("Series", series.file_title)
+        + tag("LocalizedSeries", series.title if series.title != series.file_title else None)
         + tag("Number", number)
         + tag("Summary", series.description)
         + tag("Year", pub.year if pub else None)
@@ -99,7 +101,7 @@ def comic_info_xml(series: Series, chapter: Chapter, page_count: int) -> str:
         + tag("Writer", ", ".join(series.authors or []))
         + tag("Penciller", ", ".join(series.artists or []))
         + tag("Genre", ", ".join(series.genres or []))
-        + tag("Web", chapter.url or series.url)
+        + tag("Web", web or series.url)
         + tag("PageCount", page_count)
         + tag("LanguageISO", "en")
         + tag("Format", "Web Comic")
@@ -114,7 +116,7 @@ class Downloader:
     def series_dir(self, series: Series) -> Path:
         return self.library_dir / (series.folder or safe_name(series.title))
 
-    def fetch_image(self, source: Source, page: PageInfo) -> bytes:
+    def fetch_image(self, source: Source | Indexer, page: PageInfo) -> bytes:
         resp = source.http.get(page.url, headers={"Accept": "image/avif,image/webp,image/*,*/*;q=0.8", **page.headers})
         data = resp.content
         image_ext(data)  # raises if we got an HTML error page instead
@@ -122,7 +124,8 @@ class Downloader:
             data = unscramble(data, page.tiles)
         return data
 
-    def save_cover(self, source: Source, series: Series) -> Path | None:
+    def save_cover(self, source: Source | Indexer, series: Series) -> Path | None:
+        """Save the series cover; ``source`` is whatever site or indexer the cover URL belongs to."""
         if not series.cover_url:
             return None
         folder = self.series_dir(series)
@@ -143,25 +146,16 @@ class Downloader:
         source: Source,
         series: Series,
         chapter: Chapter,
+        info: ChapterInfo,
         progress=None,  # callable(done, total)
     ) -> tuple[Path, int]:
-        info = ChapterInfo(
-            source=series.source,
-            series_id=series.source_id,
-            chapter_id=chapter.source_chapter_id,
-            number=chapter.number,
-            title=chapter.title,
-            url=chapter.url,
-            locked=chapter.locked,
-        )
+        """Download ``chapter`` from ``source``, using that site's release ``info``."""
         pages = source.get_pages(info)
         if not pages:
             raise SourceError("Chapter has no pages")
 
         folder = self.series_dir(series)
         folder.mkdir(parents=True, exist_ok=True)
-        if not any(folder.glob("cover.*")):
-            self.save_cover(source, series)
 
         # Pages are fetched one after another: each source is rate limited
         # anyway, and its HTTP session is not safe to share between threads.
@@ -171,7 +165,7 @@ class Downloader:
             if progress:
                 progress(done, len(pages))
 
-        target = folder / chapter_filename(series.title, chapter.number)
+        target = folder / chapter_filename(series.file_title, chapter.number)
         width = max(3, len(str(len(pages))))
         # Write to a temp file first so a crash never leaves a half-written CBZ.
         with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as tmp:
@@ -179,6 +173,6 @@ class Downloader:
                 for n, idx in enumerate(sorted(results), start=1):
                     data = results[idx]
                     zf.writestr(f"{n:0{width}d}.{image_ext(data)}", data)
-                zf.writestr("ComicInfo.xml", comic_info_xml(series, chapter, len(results)))
+                zf.writestr("ComicInfo.xml", comic_info_xml(series, chapter, len(results), info.url))
         shutil.move(tmp.name, target)
         return target, len(results)

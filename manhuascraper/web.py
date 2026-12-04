@@ -10,60 +10,108 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
 
-from . import __version__, sources
-from .db import Chapter, DownloadState, Event, Series
-from .service import Library, MonitorMode
+from . import __version__, indexers, sources
+from .db import Chapter, DownloadState, Event, IndexState, Series, SeriesSource
+from .service import Conflict, Library, MonitorMode
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 
 
-def series_json(s: Series, stats: dict | None = None) -> dict:
+def link_json(lk: SeriesSource) -> dict:
+    return {
+        "source": lk.source,
+        "series_id": lk.source_series_id,
+        "title": lk.title,
+        "url": lk.url,
+        "manual": lk.manual,
+        "score": lk.score,
+        "last_searched_at": lk.last_searched_at,
+        "last_checked_at": lk.last_checked_at,
+        "error": lk.error,
+    }
+
+
+def series_json(s: Series, stats: dict | None = None, links: bool = True) -> dict:
     return {
         "id": s.id,
-        "source": s.source,
-        "source_id": s.source_id,
+        "indexer": s.indexer,
+        "indexer_id": s.indexer_id,
+        "index_state": s.index_state.value,
         "title": s.title,
+        "library_title": s.file_title,
         "url": s.url,
         "cover": f"/api/series/{s.id}/cover",
+        "cover_url": s.cover_url,
         "description": s.description,
         "authors": s.authors or [],
         "artists": s.artists or [],
         "genres": s.genres or [],
         "alt_titles": s.alt_titles or [],
         "status": s.status.value,
+        "type": s.series_type,
+        "year": s.year,
+        "latest_chapter": s.latest_chapter,
         "monitored": s.monitored,
+        "preferred_source": s.preferred_source,
         "folder": s.folder,
         "added_at": s.added_at,
         "last_checked_at": s.last_checked_at,
+        "sources": [lk.source for lk in s.links if lk.source_series_id],
+        **({"links": [link_json(lk) for lk in s.links]} if links else {}),
         **(stats or {}),
     }
 
 
-def chapter_json(c: Chapter) -> dict:
-    return {
+def chapter_json(c: Chapter, releases: bool = False) -> dict:
+    usable = [r for r in c.releases if not r.blocked] if releases else []
+    out = {
         "id": c.id,
         "number": c.number,
         "title": c.title,
-        "url": c.url,
         "published_at": c.published_at,
         "locked": c.locked,
+        "ignored": c.ignored,
         "state": c.state.value,
         "file_path": c.file_path,
         "page_count": c.page_count,
         "error": c.error,
+        "downloaded_from": c.downloaded_from,
+        "pinned_source": c.pinned_source,
     }
+    if releases:
+        out["releases"] = [{"source": r.source, "url": r.url, "locked": r.locked, "manual": r.manual,
+                            "number": r.number} for r in usable]
+        out["blocked"] = [r.source for r in c.releases if r.blocked]
+    return out
 
 
 class AddSeries(BaseModel):
-    source: str
-    series_id: str
+    indexer_id: str | None = None
+    source: str | None = None
+    series_id: str | None = None
     monitor: str = MonitorMode.ALL
 
 
 class PatchSeries(BaseModel):
     monitored: bool | None = None
+    preferred_source: str | None = None  # "" = use the global order
+
+
+class LinkIndexer(BaseModel):
+    indexer_id: str | None = None
+    url: str | None = None
+
+
+class LinkSource(BaseModel):
+    series_id: str | None = None
+    url: str | None = None
+
+
+class MergeBody(BaseModel):
+    into: int
 
 
 class QueueChapters(BaseModel):
@@ -71,10 +119,37 @@ class QueueChapters(BaseModel):
     queue: bool = True
 
 
+class IgnoreChapters(BaseModel):
+    ids: list[int]
+    ignored: bool = True
+
+
+class DeleteFiles(BaseModel):
+    ids: list[int]
+    ignore: bool = False
+
+
+class SetRelease(BaseModel):
+    chapter_id: str | None = None
+    url: str | None = None
+    redownload: bool = True
+
+
+class BlockRelease(BaseModel):
+    blocked: bool = True
+
+
+class PinSource(BaseModel):
+    source: str | None = None
+
+
 class SettingsIn(BaseModel):
     check_interval_minutes: int | None = None
     retry_failed: bool | None = None
     max_retries: int | None = None
+    source_order: list[str] | None = None
+    metadata_refresh_hours: int | None = None
+    disabled_sources: list[str] | None = None
 
 
 def create_app(library: Library | None = None, start_background: bool = True) -> FastAPI:
@@ -97,22 +172,49 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
             raise HTTPException(404, "Series not found")
         return s
 
-    # ---------------------------------------------------------------- sources
+    def _run(fn, *args, **kw):
+        """Call a library method and turn its errors into HTTP answers."""
+        try:
+            return fn(*args, **kw)
+        except Conflict as exc:
+            raise HTTPException(409, {"message": str(exc), "series_id": exc.series_id, "title": exc.title}) from exc
+        except KeyError as exc:
+            raise HTTPException(404, f"Not found: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            log.warning("%s failed: %s", getattr(fn, "__name__", fn), exc)
+            raise HTTPException(502, str(exc)) from exc
+
+    # ---------------------------------------------------------------- sources and indexer
 
     @app.get("/api/sources")
     def list_sources():
-        return [{"key": k, "name": c.name, "url": c.base_url, "lang": c.lang} for k, c in sorted(sources.available().items())]
+        order = lib.source_order()
+        rank = {k: i for i, k in enumerate(order)}
+        return [{"key": k, "name": c.name, "url": c.base_url, "lang": c.lang, "enabled": k in rank}
+                for k, c in sorted(sources.available().items(), key=lambda kv: (rank.get(kv[0], 99), kv[0]))]
+
+    @app.get("/api/indexer")
+    def indexer_info():
+        cls = indexers.available()[lib.indexer_key]
+        return {"key": cls.key, "name": cls.name, "url": cls.base_url}
+
+    @app.get("/api/indexer/search")
+    def indexer_search(q: str):
+        results = _run(lib.search_indexer, q)
+        with lib.Session() as session:
+            have = {i: sid for i, sid in session.execute(
+                select(Series.indexer_id, Series.id).where(Series.indexer == lib.indexer_key))}
+        return [{**r.__dict__, "library_id": have.get(r.indexer_id)} for r in results]
 
     @app.get("/api/search")
     def search(source: str, q: str = "", page: int = 1):
-        try:
-            results = lib.search(source, q, page)
-        except KeyError as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(502, f"{source}: {exc}") from exc
+        """Search one download site (used to fix a series' link to that site)."""
+        results = _run(lib.search, source, q, page)
         with lib.Session() as session:
-            have = {(s, i): sid for s, i, sid in session.execute(select(Series.source, Series.source_id, Series.id))}
+            have = {(s, i): sid for s, i, sid in session.execute(
+                select(SeriesSource.source, SeriesSource.source_series_id, SeriesSource.series_id))}
         return [{**r.__dict__, "library_id": have.get((r.source, r.series_id))} for r in results]
 
     # ---------------------------------------------------------------- series
@@ -128,7 +230,7 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
                 counts.setdefault(sid, {})[state.value] = n
             latest = dict(session.execute(select(Chapter.series_id, func.max(Chapter.published_at)).group_by(Chapter.series_id)).all())
             out = []
-            for s in session.scalars(select(Series).order_by(func.lower(Series.title))):
+            for s in session.scalars(select(Series).options(selectinload(Series.links)).order_by(func.lower(Series.title))):
                 c = counts.get(s.id, {})
                 out.append(series_json(s, {
                     "chapter_count": sum(c.values()),
@@ -137,51 +239,73 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
                     "failed_count": c.get("failed", 0),
                     "locked_count": c.get("skipped", 0),
                     "latest_chapter_at": latest.get(s.id),
-                }))
+                }, links=False))
             return out
 
     @app.post("/api/series", status_code=201)
     def add_series(body: AddSeries):
         if body.monitor not in (MonitorMode.ALL, MonitorMode.FUTURE, MonitorMode.NONE):
             raise HTTPException(400, "monitor must be all, future or none")
-        try:
-            sid = lib.add_series(body.source, body.series_id, body.monitor)
-        except KeyError as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(502, f"Could not add series: {exc}") from exc
+        if not body.indexer_id and not (body.source and body.series_id):
+            raise HTTPException(400, "Give indexer_id, or source and series_id")
+        sid = _run(lib.add_series, body.indexer_id, body.monitor, body.source, body.series_id)
         return {"id": sid}
 
     @app.get("/api/series/{series_id}")
     def get_series(series_id: int):
         with lib.Session() as session:
-            s = _series_or_404(session, series_id)
-            return {**series_json(s), "chapters": [chapter_json(c) for c in reversed(s.chapters)]}
+            s = session.scalar(select(Series).where(Series.id == series_id).options(
+                selectinload(Series.links), selectinload(Series.chapters).selectinload(Chapter.releases)))
+            if s is None:
+                raise HTTPException(404, "Series not found")
+            return {**series_json(s), "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
 
     @app.patch("/api/series/{series_id}")
     def patch_series(series_id: int, body: PatchSeries):
-        try:
-            lib.update_series(series_id, monitored=body.monitored)
-        except KeyError:
-            raise HTTPException(404, "Series not found")
+        _run(lib.update_series, series_id, monitored=body.monitored, preferred_source=body.preferred_source)
         return get_series(series_id)
 
     @app.delete("/api/series/{series_id}", status_code=204)
     def delete_series(series_id: int, delete_files: bool = False):
-        try:
-            lib.delete_series(series_id, delete_files)
-        except KeyError:
-            raise HTTPException(404, "Series not found")
+        _run(lib.delete_series, series_id, delete_files)
 
     @app.post("/api/series/{series_id}/refresh")
     def refresh_series(series_id: int):
-        try:
-            new = lib.refresh_series(series_id)
-        except KeyError:
-            raise HTTPException(404, "Series not found")
-        except Exception as exc:
-            raise HTTPException(502, f"Refresh failed: {exc}") from exc
+        new = _run(lib.refresh_series, series_id, search_sources=True, force_metadata=True)
         return {"new_chapters": new}
+
+    @app.put("/api/series/{series_id}/indexer")
+    def link_indexer(series_id: int, body: LinkIndexer):
+        iid = body.indexer_id or (lib.indexer.id_from_url(body.url) if body.url else None)
+        if not iid:
+            raise HTTPException(400, "Give an indexer id or a link to the series page")
+        _run(lib.link_indexer, series_id, iid, "picked by hand")
+        return get_series(series_id)
+
+    @app.delete("/api/series/{series_id}/indexer")
+    def unlink_indexer(series_id: int):
+        _run(lib.unlink_indexer, series_id)
+        return get_series(series_id)
+
+    @app.post("/api/series/{series_id}/merge")
+    def merge(series_id: int, body: MergeBody):
+        _run(lib.merge_series, series_id, body.into)
+        return {"id": body.into}
+
+    @app.put("/api/series/{series_id}/sources/{source}")
+    def link_source(series_id: int, source: str, body: LinkSource):
+        new = _run(lib.set_source_link, series_id, source, body.series_id, body.url)
+        return {**get_series(series_id), "new_chapters": new}
+
+    @app.delete("/api/series/{series_id}/sources/{source}")
+    def unlink_source(series_id: int, source: str):
+        _run(lib.unlink_source, series_id, source)
+        return get_series(series_id)
+
+    @app.post("/api/series/{series_id}/sources/{source}/research")
+    def research_source(series_id: int, source: str):
+        _run(lib.research_source, series_id, source)
+        return get_series(series_id)
 
     @app.post("/api/series/{series_id}/download-missing")
     def download_missing(series_id: int):
@@ -193,16 +317,45 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
             s = _series_or_404(session, series_id)
             path = lib.cover_path(s)
             if path:
-                return FileResponse(path, headers={"Cache-Control": "max-age=86400"})
+                return FileResponse(path, headers={"Cache-Control": "max-age=3600"})
             if s.cover_url:
                 return RedirectResponse(s.cover_url)
         raise HTTPException(404, "No cover")
 
-    # ---------------------------------------------------------------- chapters / queue
+    # ---------------------------------------------------------------- chapters
 
     @app.post("/api/chapters/queue")
     def queue_chapters(body: QueueChapters):
         return {"changed": lib.set_chapters_state(body.ids, body.queue)}
+
+    @app.post("/api/chapters/ignore")
+    def ignore_chapters(body: IgnoreChapters):
+        return {"changed": lib.set_ignored(body.ids, body.ignored)}
+
+    @app.post("/api/chapters/delete-files")
+    def delete_files(body: DeleteFiles):
+        return {"deleted": lib.delete_chapter_files(body.ids, body.ignore)}
+
+    @app.get("/api/chapters/{chapter_id}/options")
+    def chapter_options(chapter_id: int):
+        return _run(lib.chapter_options, chapter_id)
+
+    @app.put("/api/chapters/{chapter_id}/releases/{source}")
+    def set_release(chapter_id: int, source: str, body: SetRelease):
+        if not body.chapter_id and not body.url:
+            raise HTTPException(400, "Give a chapter id or a chapter link")
+        _run(lib.set_release, chapter_id, source, body.chapter_id, body.url, body.redownload)
+        return {"ok": True}
+
+    @app.post("/api/chapters/{chapter_id}/releases/{source}/block")
+    def block_release(chapter_id: int, source: str, body: BlockRelease):
+        _run(lib.block_release, chapter_id, source, body.blocked)
+        return {"ok": True}
+
+    @app.put("/api/chapters/{chapter_id}/pin")
+    def pin(chapter_id: int, body: PinSource):
+        _run(lib.pin_source, chapter_id, body.source)
+        return {"ok": True}
 
     @app.get("/api/queue")
     def queue():
@@ -235,7 +388,7 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
     ):
         """Chapters that are not downloaded yet (missing) or failed, newest first, across the library."""
         state = DownloadState.MISSING if kind == "missing" else DownloadState.FAILED
-        cond = [Chapter.state == state, Chapter.locked.is_(False)]
+        cond = [Chapter.state == state, Chapter.locked.is_(False), Chapter.ignored.is_(False)]
         if monitored_only:
             cond.append(Series.monitored.is_(True))
         with lib.Session() as session:
@@ -272,6 +425,12 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
     def put_settings(body: SettingsIn):
         if body.check_interval_minutes is not None and body.check_interval_minutes < 5:
             raise HTTPException(400, "Check interval must be at least 5 minutes")
+        if body.metadata_refresh_hours is not None and body.metadata_refresh_hours < 1:
+            raise HTTPException(400, "Metadata refresh must be at least 1 hour")
+        for keys in (body.source_order, body.disabled_sources):
+            unknown = [k for k in keys or [] if k not in sources.available()]
+            if unknown:
+                raise HTTPException(400, f"Unknown site(s): {', '.join(unknown)}")
         lib.save_app_settings(**body.model_dump())
         return get_settings()
 
@@ -282,7 +441,15 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
 
     @app.get("/api/status")
     def status():
+        with lib.Session() as session:
+            review = session.scalar(select(func.count()).select_from(Series).where(
+                Series.index_state.in_([IndexState.REVIEW])))
+            pending = session.scalar(select(func.count()).select_from(Series).where(
+                Series.index_state == IndexState.PENDING))
+        prog = lib.monitor_progress
         return {"version": __version__, "last_check": lib.last_monitor_run, "next_check": lib.next_monitor_run,
+                "checking": {"done": prog[0], "total": prog[1]} if prog else None,
+                "needs_review": review, "pending_match": pending,
                 "downloading": lib.current.__dict__ if lib.current else None}
 
     # ---------------------------------------------------------------- UI

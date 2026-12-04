@@ -119,6 +119,10 @@ class MySite(Source):
         return parts[1] if len(parts) >= 2 and parts[0] == "series" else None
 ```
 
+Search matters more since 0.4: ManhuaScraper finds a series on your site by searching it with the MangaUpdates title and alternative titles, and links the result whose title matches. Make `search()` return the site's own title for each result.
+
+If your chapter links don't end in `chapter-12`, `chapter/12` or `chapter_12.5`, also override `chapter_from_url(url) -> (series_id, number) | None`, so users can paste a chapter link to fix a wrong chapter.
+
 For a built-in source, add the module to the import in `_load()` in [`sources/__init__.py`](../manhuascraper/sources/__init__.py):
 
 ```python
@@ -192,7 +196,7 @@ def test_mysite_full_flow():
     assert pages[0].url.startswith("https://") and pages[0].headers["Referer"]
 ```
 
-3. Test `series_id_from_url` with real links, including ones from other sites (must return `None`).
+3. Test `series_id_from_url` and `chapter_from_url` with real links, including ones from other sites (must return `None`).
 
 When a site changes and breaks, capture a new response, replace the fixture, and fix the parser until the test passes.
 

@@ -30,7 +30,9 @@ def chapter_ids(client, sid):
 def test_sources_lists_builtins_and_plugins(client):
     keys = {s["key"]: s for s in client.get("/api/sources").json()}
     assert {"mangahub", "asurascans", "demo"} <= set(keys)
-    assert keys["demo"] == {"key": "demo", "name": "Demo Site", "url": "https://demo.example", "lang": "en"}
+    assert keys["demo"] == {"key": "demo", "name": "Demo Site", "url": "https://demo.example", "lang": "en",
+                            "enabled": True}
+    assert keys["mangahub"]["enabled"] is False  # switched off in the tests
 
 
 def test_search_unknown_source_is_404(client):
@@ -58,7 +60,8 @@ def test_add_series_validation(client, demo_site):
     bad = client.post("/api/series", json={"source": "demo", "series_id": "tower", "monitor": "sometimes"})
     assert bad.status_code == 400
     assert client.post("/api/series", json={"source": "nope", "series_id": "x"}).status_code == 404
-    assert client.post("/api/series", json={"source": "demo"}).status_code == 422
+    assert client.post("/api/series", json={"source": "demo"}).status_code == 400
+    assert client.post("/api/series", json={}).status_code == 400
     demo_site.state.broken = True
     r = client.post("/api/series", json={"source": "demo", "series_id": "tower"})
     assert r.status_code == 502 and "site is down" in r.json()["detail"]
@@ -74,13 +77,18 @@ def test_series_detail(client):
     sid = add(client)
     d = client.get(f"/api/series/{sid}").json()
     assert d["title"] == "The Tower: Return?" and d["status"] == "ongoing"
-    assert d["authors"] == ["A"] and d["genres"] == ["Action"]
+    # Metadata comes from the indexer, chapters from the site.
+    assert d["authors"] == ["Writer"] and d["artists"] == ["Painter"] and d["genres"] == ["Action", "Fantasy"]
+    assert d["index_state"] == "linked" and d["indexer_id"] == "1" and d["latest_chapter"] == 100
+    assert d["sources"] == ["demo"] and d["links"][0]["series_id"] == "tower"
     assert d["cover"] == f"/api/series/{sid}/cover"
     assert d["folder"] == "The Tower Return"
     assert [c["number"] for c in d["chapters"]] == [99.0, 3.0, 2.0, 1.0]  # newest first
     ch99 = d["chapters"][0]
     assert ch99["locked"] is True and ch99["state"] == "skipped"
-    assert set(ch99) >= {"id", "number", "title", "url", "published_at", "state", "file_path", "page_count", "error"}
+    assert set(ch99) >= {"id", "number", "title", "published_at", "state", "file_path", "page_count", "error",
+                         "releases", "ignored", "downloaded_from"}
+    assert ch99["releases"][0]["url"] == "https://demo.example/series/tower" or ch99["releases"][0]["source"] == "demo"
 
 
 def test_series_list_counts(client, library):
@@ -129,11 +137,11 @@ def test_refresh_endpoint(client, demo_site):
 
 
 def test_cover_redirects_to_site_until_downloaded(client, library, monkeypatch):
-    monkeypatch.setattr(library, "_save_cover_async", lambda series_id: None)
+    monkeypatch.setattr(library, "_save_cover_async", lambda *a, **k: None)
     sid = add(client, monitor="none")
     folder = library.settings.library_dir / "The Tower Return"
     r = client.get(f"/api/series/{sid}/cover", follow_redirects=False)
-    assert r.status_code == 307 and r.headers["location"] == "https://demo.example/c.png"
+    assert r.status_code == 307 and r.headers["location"] == "https://index.example/cover.png"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "cover.png").write_bytes(b"\x89PNG fake")
     r = client.get(f"/api/series/{sid}/cover")

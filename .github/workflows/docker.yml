@@ -119,5 +119,6 @@ jobs:
             echo
             echo "**Update on TrueNAS:** with the recommended \`:stable\` tag, TrueNAS shows *Update available* for this release; click **Update**. With a pinned tag, use Apps > manhuascraper > Edit, change it to \`:$v\`, Save."
             echo
+            if [ -f "docs/releases/$v.md" ]; then cat "docs/releases/$v.md"; echo; fi
           } > notes.md
           gh release create "v$v" --target "$GITHUB_SHA" --title "ManhuaScraper $v" --notes-file notes.md --generate-notes

@@ -1,11 +1,14 @@
 # ManhuaScraper
 
-A Sonarr-like indexer and downloader for manhua. Manhua rarely have torrents or ready-made CBZ releases, so ManhuaScraper scrapes the chapters itself: you add a series, it indexes the metadata (cover, authors, genres, status) and every chapter, watches for new ones, and downloads the pages into CBZ files that Komga or Kavita can read.
+A Sonarr-like indexer and downloader for manhua. Manhua rarely have torrents or ready-made CBZ releases, so ManhuaScraper scrapes the chapters itself: you add a series from [MangaUpdates](https://www.mangaupdates.com) (the metadata index, like TVDB for Sonarr), it finds the series on every supported site, merges their chapter lists, watches for new chapters, and downloads the pages into CBZ files that Komga or Kavita can read, from the site you prefer and falling back to the others.
 
 Features:
 
 - Sonarr-style web UI for desktop and phone: poster, overview and table library views, series pages with every chapter and its status, search to add series, download queue, history, wanted (missing / failed) chapters, settings, dark and light themes
-- Indexes title, cover, authors, artists, genres, status, description and alternative titles
+- Metadata from MangaUpdates: title, cover, authors, artists, genres, type, status, description, alternative titles and the latest chapter number
+- One chapter list per series, built from every site; each chapter downloads from your preferred site and falls back to the next
+- Fix anything by hand: the MangaUpdates entry, a series' page on each site, or a single chapter (pick another chapter on a site, paste its link, mark a site's copy wrong); manual choices survive refreshes
+- Per-chapter actions: download again, delete the file, ignore
 - Downloads chapters as CBZ with a `ComicInfo.xml`, in a folder layout Komga and Kavita read directly
 - Monitors series and downloads new chapters automatically (default: every 60 minutes)
 - Retries failed downloads, skips premium / early-access chapters until they unlock
@@ -48,7 +51,7 @@ pip install -e .            # from a clone of this repository
 manhuascraper serve         # http://localhost:8787
 ```
 
-Then open the web UI, search for a series (or paste its link), pick what to monitor, and add it. Point Komga or Kavita at the library folder.
+Then open the web UI, search for a series (or paste its MangaUpdates or site link), pick what to monitor, and add it. Point Komga or Kavita at the library folder.
 
 The web UI has no login: keep it on your home network.
 
@@ -58,6 +61,7 @@ The web UI has no login: keep it on your home network.
 | --- | --- |
 | [Installing](docs/install.md) | TrueNAS SCALE, Docker Compose, `docker run`, Python, updates, backups, troubleshooting |
 | [Configuration](docs/configuration.md) | Environment variables, settings, files in the data folder |
+| [Metadata and sites](docs/metadata-and-sites.md) | MangaUpdates, how series are found on the sites, download order, fixing wrong matches, upgrading from 0.3 |
 | [Web UI](docs/ui.md) | Every page of the UI: library views, series pages, adding, queue, wanted, settings |
 | [Usage](docs/usage.md) | Monitor modes, chapter states, the queue and retries, library layout and `ComicInfo.xml`, Komga / Kavita, deleting, the command line |
 | [HTTP API](docs/api.md) | Every endpoint, for scripts and automations |

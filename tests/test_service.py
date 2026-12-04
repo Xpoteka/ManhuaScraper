@@ -62,7 +62,7 @@ def test_save_app_settings_ignores_none_and_unknown(library):
 
 
 def test_add_all_queues_every_unlocked_chapter(library):
-    sid = library.add_series("demo", "tower", MonitorMode.ALL)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.ALL)
     assert states(library, sid) == {1.0: DownloadState.QUEUED, 2.0: DownloadState.QUEUED,
                                     3.0: DownloadState.QUEUED, 99.0: DownloadState.SKIPPED}
     s = series_row(library, sid)
@@ -71,13 +71,13 @@ def test_add_all_queues_every_unlocked_chapter(library):
 
 
 def test_add_future_queues_nothing_but_monitors(library):
-    sid = library.add_series("demo", "tower", MonitorMode.FUTURE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.FUTURE)
     assert DownloadState.QUEUED not in states(library, sid).values()
     assert series_row(library, sid).monitored
 
 
 def test_add_none_is_index_only(library, demo_site):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     assert not series_row(library, sid).monitored
     demo_site.state.chapters.append(4.0)
     assert library.refresh_all() == 0  # unmonitored series are not checked
@@ -86,15 +86,15 @@ def test_add_none_is_index_only(library, demo_site):
 
 
 def test_adding_twice_returns_the_same_series(library):
-    first = library.add_series("demo", "tower", MonitorMode.ALL)
-    assert library.add_series("demo", "tower", MonitorMode.NONE) == first
+    first = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.ALL)
+    assert library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE) == first
     with library.Session() as s:
         assert len(s.scalars(select(Series)).all()) == 1
 
 
 def test_two_series_with_the_same_title_get_their_own_folders(library):
-    a = library.add_series("demo", "tower", MonitorMode.NONE)
-    b = library.add_series("demo", "tower-2", MonitorMode.NONE)
+    a = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
+    b = library.add_series(source="demo", series_id="tower-2", monitor=MonitorMode.NONE)
     assert series_row(library, a).folder == "The Tower Return"
     assert series_row(library, b).folder == "The Tower Return (2)"
 
@@ -113,7 +113,7 @@ def test_search_by_pasted_url(library):
 
 
 def test_queue_unqueue_and_requeue(library):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     ids = {n: c.id for n, c in chapters(library, sid).items()}
 
     assert library.set_chapters_state([ids[1.0], ids[99.0]], True) == 1  # locked chapters can't be queued
@@ -128,7 +128,7 @@ def test_queue_unqueue_and_requeue(library):
 
 
 def test_queue_missing_skips_locked_and_downloaded(library):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     ids = {n: c.id for n, c in chapters(library, sid).items()}
     library.set_chapters_state([ids[1.0]], True)
     drain(library)
@@ -136,7 +136,7 @@ def test_queue_missing_skips_locked_and_downloaded(library):
 
 
 def test_queue_runs_oldest_first(library):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     ids = {n: c.id for n, c in chapters(library, sid).items()}
     for n in (3.0, 1.0, 2.0):
         library.set_chapters_state([ids[n]], True)
@@ -152,7 +152,7 @@ def test_queue_runs_oldest_first(library):
 
 
 def test_download_records_file_and_event(library):
-    sid = library.add_series("demo", "tower", MonitorMode.ALL)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.ALL)
     drain(library)
     ch = chapters(library, sid)[2.0]
     assert ch.file_path == "The Tower Return/The Tower Return - Ch. 0002.cbz"
@@ -162,7 +162,7 @@ def test_download_records_file_and_event(library):
 
 
 def test_failed_download_is_retried_later_then_marked_failed(library):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     library.source("demo").http.fail_urls.add("https://demo.example/1/0.png")
     library.app_settings.max_retries = 2
     library.set_chapters_state([chapters(library, sid)[1.0].id], True)
@@ -186,7 +186,7 @@ def test_failed_download_is_retried_later_then_marked_failed(library):
 
 
 def test_retries_can_be_turned_off(library):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     library.source("demo").http.fail_urls.add("https://demo.example/1/0.png")
     library.app_settings.retry_failed = False
     library.set_chapters_state([chapters(library, sid)[1.0].id], True)
@@ -195,13 +195,13 @@ def test_retries_can_be_turned_off(library):
 
 
 def test_progress_is_cleared_after_each_chapter(library):
-    library.add_series("demo", "tower", MonitorMode.ALL)
+    library.add_series(source="demo", series_id="tower", monitor=MonitorMode.ALL)
     library.process_one()
     assert library.current is None
 
 
 def test_start_requeues_chapters_left_downloading(library, monkeypatch):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     with library.Session.begin() as s:
         s.get(Chapter, chapters(library, sid)[1.0].id).state = DownloadState.DOWNLOADING
     monkeypatch.setattr(library, "_worker_loop", lambda: None)
@@ -214,7 +214,7 @@ def test_start_requeues_chapters_left_downloading(library, monkeypatch):
 
 
 def test_refresh_queues_new_chapters_of_monitored_series(library, demo_site):
-    sid = library.add_series("demo", "tower", MonitorMode.FUTURE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.FUTURE)
     demo_site.state.chapters += [4.0, 5.0]
     assert library.refresh_all() == 2
     assert states(library, sid)[4.0] == DownloadState.QUEUED
@@ -223,19 +223,29 @@ def test_refresh_queues_new_chapters_of_monitored_series(library, demo_site):
     assert library.last_monitor_run is not None
 
 
-def test_refresh_keeps_metadata_up_to_date(library, demo_site):
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+def test_refresh_keeps_metadata_up_to_date(library, demo_site, demo_indexer):
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
+    demo_indexer.state.title = "The Tower Returns"
+    library.refresh_series(sid, force_metadata=True)
+    s = series_row(library, sid)
+    assert s.title == "The Tower Returns"
+    assert s.file_title == "The Tower: Return?"  # file names and ComicInfo keep the first name
+    assert s.folder == "The Tower Return"  # the folder never moves under Komga's feet
+
+
+def test_without_indexer_the_site_provides_metadata(library, demo_site):
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
+    library.unlink_indexer(sid)
     demo_site.state.title = "The Tower Returns"
     library.refresh_series(sid)
     s = series_row(library, sid)
-    assert s.title == "The Tower Returns"
-    assert s.folder == "The Tower Return"  # the folder never moves under Komga's feet
+    assert s.title == "The Tower Returns" and s.authors == ["A"] and s.index_state.value == "none"
 
 
 def test_early_access_chapter_is_downloaded_once_it_unlocks(library, demo_site):
     demo_site.state.chapters.append(4.0)
     demo_site.state.locked = {4.0}
-    sid = library.add_series("demo", "tower", MonitorMode.ALL)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.ALL)
     drain(library)
     assert states(library, sid)[4.0] == DownloadState.SKIPPED
 
@@ -249,14 +259,14 @@ def test_early_access_chapter_is_downloaded_once_it_unlocks(library, demo_site):
 def test_unlocked_chapter_is_not_queued_for_unmonitored_series(library, demo_site):
     demo_site.state.chapters.append(4.0)
     demo_site.state.locked = {4.0}
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     demo_site.state.locked = set()
     library.refresh_series(sid)
     assert states(library, sid)[4.0] == DownloadState.MISSING
 
 
 def test_one_broken_series_does_not_stop_the_monitor(library, demo_site):
-    a = library.add_series("demo", "tower", MonitorMode.FUTURE)
+    a = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.FUTURE)
     demo_site.state.broken = True
     library.refresh_all()
     assert "site is down" in events(library, "failed")[0].message
@@ -287,7 +297,7 @@ def test_run_monitor_now_makes_the_next_check_due(library):
 
 
 def downloaded_series(library):
-    sid = library.add_series("demo", "tower", MonitorMode.ALL)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.ALL)
     drain(library)
     folder = library.settings.library_dir / "The Tower Return"
     (folder / "cover.png").write_bytes(b"cover")
@@ -323,7 +333,7 @@ def test_delete_files_never_leaves_the_library(library, tmp_path):
     outside.mkdir()
     (outside / "keep.cbz").write_bytes(b"x")
     (outside / "cover.jpg").write_bytes(b"x")
-    sid = library.add_series("demo", "tower", MonitorMode.NONE)
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     with library.Session.begin() as s:
         row = s.get(Series, sid)
         row.folder = "../outside"  # a tampered or corrupted database row

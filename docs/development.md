@@ -17,20 +17,23 @@ Python 3.11 or newer. CI runs 3.12.
 | Path | What it is |
 | --- | --- |
 | `manhuascraper/sources/` | Site plugins. `base.py` has the interface and data classes, `http.py` the rate-limited HTTP client, `__init__.py` the registry. See [Writing a source](writing-a-source.md). |
-| `manhuascraper/db.py` | SQLAlchemy models (`Series`, `Chapter`, `Event`) and `upsert_series()`, which merges a fresh chapter list into the database. |
+| `manhuascraper/indexers/` | Metadata indexer plugins (MangaUpdates). Same pattern as the sources. |
+| `manhuascraper/db.py` | SQLAlchemy models: `Series` (indexer metadata), `SeriesSource` (the series on one site), `Chapter` (one per number), `ChapterRelease` (a chapter on one site), `Event`. |
+| `manhuascraper/migrations.py` | Database upgrades, keyed on `PRAGMA user_version` (0.3 to 0.4 splits series and chapters per site). |
+| `manhuascraper/matching.py` | Title normalization and fuzzy matching (indexer to sites). |
 | `manhuascraper/downloader.py` | Pages to CBZ: file names, image checks, tile unscrambling, `ComicInfo.xml`. |
-| `manhuascraper/service.py` | `Library`: adding and deleting series, the download queue and worker thread, retries, and the monitor thread. |
+| `manhuascraper/service.py` | `Library`: adding, matching, merging the sites' chapter lists, manual fixes, the download queue with site fallback, retries, and the monitor thread. |
 | `manhuascraper/web.py` | FastAPI app: the [HTTP API](api.md) and the static UI. |
 | `manhuascraper/static/` | The web UI: plain HTML, CSS and JavaScript, no build step. See [Web UI](ui.md#for-developers). |
 | `manhuascraper/cli.py` | The `manhuascraper` command (Typer). |
 | `deploy/` | TrueNAS install YAML. |
 
-The database schema is created with `create_all()` on start-up. There are no migrations yet: a new column needs a migration step before it ships to existing installs.
+New tables are created with `create_all()` on start-up. Changing an existing table needs a step in `migrations.py` and a bump of `db.SCHEMA_VERSION`, with a test that upgrades a database of the previous version (see `tests/test_migration.py` and `tests/fixtures/schema_v0.sql`).
 
 ## Tests
 
 ```bash
-pytest                                       # everything, about 3 seconds
+pytest                                       # everything, about 10 seconds
 pytest tests/test_service.py -k retry        # one area
 pytest --cov=manhuascraper --cov-report=term-missing
 ```
@@ -39,13 +42,16 @@ Nothing touches the network. The pieces:
 
 | File | Covers |
 | --- | --- |
-| `tests/conftest.py` | `DemoSite`, a fake source whose chapter list, locked chapters and failures tests can change; `library` fixture (a `Library` in a temp folder, no background threads); `drain()` runs the queue. |
+| `tests/conftest.py` | `DemoSite` and `DemoSite2`, fake sources whose chapter lists, locked chapters and failures tests can change; `DemoIndexer`, a fake MangaUpdates; `library` fixture (a `Library` in a temp folder, no background threads, real sites switched off); `drain()` runs the queue. |
 | `test_sources_fixtures.py` | Both sites against **recorded real responses** in `tests/fixtures/`. |
 | `test_sources_offline.py`, `test_sources_more.py` | Parsing edge cases, MangaHub key refresh and decryption, Asura locks and tiles, the plugin registry and entry points. |
 | `test_http.py` | Retries, backoff, `Retry-After`, rate limiting, cookies. |
 | `test_downloader.py` | File names, image detection, `ComicInfo.xml`, CBZ writing, covers, no partial files. |
 | `test_service.py` | Monitor modes, the queue, retries, early-access unlocks, monitoring, and that deleting files never touches files ManhuaScraper didn't create. |
-| `test_api.py` | Every endpoint, status codes and the JSON the UI uses. |
+| `test_multisource.py` | Matching on the indexer and sites, merged chapter lists, download order and fallback, manual links and chapter fixes, ignore, delete, merge. |
+| `test_migration.py` | Upgrading a 0.3 database keeps series, chapters, states, files and history. |
+| `test_indexer.py` | MangaUpdates against recorded responses, status parsing, title matching rules. |
+| `test_api.py`, `test_api_indexer.py` | Every endpoint, status codes and the JSON the UI uses. |
 | `test_cli.py` | Every CLI command. |
 | `test_app.py` | End-to-end runs: add, download, new chapter, delete. |
 | `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and a Playwright click-through at desktop and phone sizes (skipped without `playwright`). |

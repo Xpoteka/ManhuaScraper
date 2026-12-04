@@ -2,7 +2,7 @@
 
 ## Adding a series
 
-Search for a title on one of the [supported sites](../README.md#supported-sites), or paste a link to the series (for example `https://mangahub.io/manga/martial-peak` or `https://asurascans.com/comics/<slug>`) into the search box. ManhuaScraper recognises the site from the link.
+Search for a title on **Add New**: the results come from MangaUpdates, with type, year and chapter count to tell similar names apart. You can also paste a MangaUpdates link, or a link to the series on one of the [supported sites](../README.md#supported-sites) (for example `https://mangahub.io/manga/martial-peak`); a site link is then matched to MangaUpdates by its title. See [Metadata and sites](metadata-and-sites.md).
 
 When you add a series, choose what to monitor:
 
@@ -12,7 +12,7 @@ When you add a series, choose what to monitor:
 | **Future chapters** (`future`) | Nothing is downloaded now. Only chapters released after adding are downloaded. Use this to start reading from today, or when you already have the old chapters. |
 | **None** (`none`) | Index only: metadata and the chapter list are kept up to date when you refresh by hand, but nothing downloads unless you queue it. |
 
-Adding a series fetches its metadata (title, cover, description, authors, artists, genres, status, alternative titles) and the full chapter list, and creates the series folder. The folder name comes from the title. If a folder with that name already exists, for example from another tool, the series gets `Title (2)` instead, so its files never mix with someone else's.
+Adding a series fetches its metadata from MangaUpdates (title, cover, description, authors, artists, genres, status, alternative titles), finds it on every enabled site, merges their chapter lists, and creates the series folder. The folder name comes from the title. If a folder with that name already exists, for example from another tool, the series gets `Title (2)` instead, so its files never mix with someone else's.
 
 You can turn monitoring on or off later on the series page.
 
@@ -25,9 +25,9 @@ You can turn monitoring on or off later on the series page.
 | `downloading` | Being downloaded now. |
 | `downloaded` | The CBZ is in the library. |
 | `failed` | All download attempts failed. The error is shown on the chapter. Queue it again to retry. |
-| `skipped` | Premium or early-access, so it can't be downloaded yet. |
+| `skipped` | Locked (premium or early access on every site that has it), or ignored by you. |
 
-**Early access.** Some sites publish chapters for paying readers first. These are `skipped`. When a later check finds the chapter free, it goes back to `missing`, and on a monitored series it is queued and downloaded automatically.
+**Early access.** Some sites publish chapters for paying readers first. A chapter is only locked when every site that has it has it locked: if another site has it free, it downloads from there. Locked chapters are `skipped`. When a later check finds the chapter free, it goes back to `missing`, and on a monitored series it is queued and downloaded automatically.
 
 ## The queue
 
@@ -37,11 +37,15 @@ If a download fails it is retried later (after 5, then 10 minutes by default), u
 
 From a series page you can queue single chapters, un-queue them, re-download a downloaded chapter, or **download missing** to queue every `missing` and `failed` chapter at once.
 
+Each chapter has its own options (click its title or **⋯**): download (again), delete the file, ignore (never download it automatically; *Stop ignoring* undoes it), and per site which chapter to use, a pasted chapter link, *Try first*, or *Mark wrong*. Select several chapters to download, un-queue, ignore or delete their files together.
+
+A chapter downloads from the first site in the [download order](metadata-and-sites.md#download-order) that has it; if that fails, the next site is tried right away, before the retry delay.
+
 If the app stops during a download, that chapter is queued again on the next start.
 
 ## Monitoring
 
-Every monitored series is checked for new chapters on an interval (60 minutes by default, first check one minute after start-up). Each check also updates the metadata, so a new cover or status shows up on its own. The series folder never changes after adding, even if the title changes on the site, so Komga and Kavita keep their read progress.
+Every monitored series is checked for new chapters on an interval (60 minutes by default, first check one minute after start-up). A check reads the chapter list from every linked site; once a day (Settings, *Refresh metadata every*) it also re-reads the metadata from MangaUpdates and looks again on sites where the series was not found. The series folder and the file names never change after adding, even if the title changes, so Komga and Kavita keep their read progress.
 
 **Check now** in the UI runs a check right away. **Refresh** on a series page checks just that series. If one series fails (the site is down, the series was removed), the others are still checked, and the failure is logged in History.
 
@@ -60,11 +64,12 @@ Every CBZ holds the pages (`001.jpg`, `002.webp`, ...) in reading order and a `C
 
 | ComicInfo field | Value |
 | --- | --- |
-| `Series`, `Title`, `Number` | Series title, chapter title (or "Chapter N"), chapter number (`1.5` for half chapters) |
+| `Series`, `Title`, `Number` | Series title (as when it was added), chapter title (or "Chapter N"), chapter number (`1.5` for half chapters) |
+| `LocalizedSeries` | The MangaUpdates title, when it differs from `Series` |
 | `Summary`, `Genre` | Series description and genres |
 | `Writer`, `Penciller` | Authors and artists |
 | `Year`, `Month`, `Day` | Release date of the chapter, when the site gives one |
-| `Web` | Link to the chapter (or the series) |
+| `Web` | Link to the chapter on the site it was downloaded from |
 | `PageCount`, `LanguageISO`, `Format` | Page count, `en`, `Web Comic` |
 
 Komga and Kavita read these, and order chapters by `Number`. Some sites scramble images into tiles; those pages are put back together and saved as WebP.
@@ -93,11 +98,13 @@ The same package has a CLI, handy for checking a site or downloading a few chapt
 
 ```bash
 manhuascraper sources                                     # list sites
+manhuascraper lookup "martial peak"                       # search MangaUpdates (ids for `add`)
+manhuascraper add 19455438921 --monitor all               # add by MangaUpdates id
 manhuascraper search mangahub "martial peak"              # search a site (empty query: popular)
 manhuascraper info https://mangahub.io/manga/martial-peak # metadata + latest chapters
 manhuascraper info -s asurascans solo-max-level-newbie --json
 manhuascraper pages -s mangahub martial-peak 1            # page image URLs of chapter 1
-manhuascraper add https://asurascans.com/comics/<slug>    # add to the library (index only)
+manhuascraper add https://asurascans.com/comics/<slug>    # add from a site link (index only)
 manhuascraper list                                        # series in the library
 manhuascraper download -s mangahub martial-peak 1-3,5     # download chapters right now
 manhuascraper serve --port 8787                           # web UI, worker and monitor
