@@ -89,21 +89,33 @@ jobs:
           docker rm -f ms
 
   release:
+    # Releases are automatic: when main (or a v* tag) carries a version that has no
+    # GitHub Release yet, tag the image just built as X.Y.Z and X.Y and publish the release.
     needs: docker
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Create GitHub Release
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish release if the version is new
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          v=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "Release v$v already exists, nothing to do."; exit 0
+          fi
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manhuascraper"
-          v="${GITHUB_REF_NAME#v}"
+          docker buildx imagetools create -t "$image:$v" -t "$image:${v%.*}" "$image:sha-${GITHUB_SHA::7}"
           {
-            echo "Docker image: \`$image:$v\` (also \`:latest\`)."
+            echo "Docker image: \`$image:$v\`"
             echo
-            echo "**Update on TrueNAS:** Apps > manhuascraper > Edit, set the image tag to \`$v\`, Save."
+            echo "**Update on TrueNAS:** Apps > manhuascraper > Edit, change the end of the \`image:\` line to \`:$v\`, Save."
+            echo
           } > notes.md
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --title "ManhuaScraper $v" --notes-file notes.md --generate-notes --verify-tag
+          gh release create "v$v" --target "$GITHUB_SHA" --title "ManhuaScraper $v" --notes-file notes.md --generate-notes
