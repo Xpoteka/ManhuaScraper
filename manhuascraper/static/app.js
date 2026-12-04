@@ -268,7 +268,8 @@ async function libraryPage() {
     return `<button data-sort="${k}" class="${on ? "on" : ""}" aria-pressed="${on}" title="${on ? "Pick again to reverse" : ""}">
       <span class="check">${on ? icon(ui.sortDir === "asc" ? "up" : "down") : ""}</span>${esc(label)}
       ${on ? `<span class="dir muted small">${ui.sortDir === "asc" ? "ascending" : "descending"}</span>` : ""}</button>`;
-  }).join("");
+  }).join("") + `<hr><div class="label">Order</div>${[["asc", "up", "Ascending"], ["desc", "down", "Descending"]].map(([d, ic, l]) =>
+    `<button data-sortdir="${d}" class="${ui.sortDir === d ? "on" : ""}" aria-pressed="${ui.sortDir === d}"><span class="check">${icon(ic)}</span>${l}</button>`).join("")}`;
 
   view.innerHTML = `
     <div class="toolbar">
@@ -336,6 +337,7 @@ async function libraryPage() {
     if (!b) return;
     if (b.dataset.view) { ui.libView = b.dataset.view; saveUi(); $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); render(); }
     else if (b.dataset.sort) { pickSort(b.dataset.sort); libraryPage(); }
+    else if (b.dataset.sortdir) { ui.sortDir = b.dataset.sortdir; saveUi(); libraryPage(); }
     else if (b.dataset.filter) { ui.filter = b.dataset.filter; saveUi(); libraryPage(); }
     else if (b.dataset.size) { ui.posterSize = b.dataset.size; ui.libView = "posters"; saveUi(); libraryPage(); }
     else if (b.hasAttribute("data-detail")) { ui.showDetail = !ui.showDetail; saveUi(); libraryPage(); }

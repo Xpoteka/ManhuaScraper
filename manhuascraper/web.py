@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
@@ -32,6 +32,14 @@ def link_json(lk: SeriesSource) -> dict:
         "last_checked_at": lk.last_checked_at,
         "error": lk.error,
     }
+
+
+def _index_html() -> str:
+    """index.html with the version stamped on its scripts and styles, so each release loads fresh ones."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for asset in ("/app.js", "/app.css"):
+        html = html.replace(f'"{asset}"', f'"{asset}?v={__version__}"')
+    return html
 
 
 def series_json(s: Series, stats: dict | None = None, links: bool = True) -> dict:
@@ -464,8 +472,10 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
         if path.startswith("api/"):
             raise HTTPException(404, "Not found")
         file = (STATIC / path).resolve()
-        if path and file.is_file() and file.is_relative_to(STATIC.resolve()):
-            return FileResponse(file)
-        return FileResponse(STATIC / "index.html")
+        if path and path != "index.html" and file.is_file() and file.is_relative_to(STATIC.resolve()):
+            # Browsers must check for a newer file every time (cheap: ETag / 304), so an
+            # update never leaves an old app.js running against a new page.
+            return FileResponse(file, headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(_index_html(), headers={"Cache-Control": "no-cache"})
 
     return app

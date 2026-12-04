@@ -100,6 +100,19 @@ def test_unknown_paths_fall_back_to_the_app(client, path):
     assert r.status_code == 200 and 'id="view"' in r.text
 
 
+def test_assets_are_versioned_and_revalidated(client):
+    """After an update the browser must load the new app.js/app.css, never a cached old one."""
+    from manhuascraper import __version__
+
+    for path in ("/", "/statistics"):
+        r = client.get(path)
+        assert r.headers["cache-control"] == "no-cache"
+        assert f'/app.js?v={__version__}"' in r.text and f'/app.css?v={__version__}"' in r.text
+    for asset in (f"/app.js?v={__version__}", "/app.css"):
+        r = client.get(asset)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers.get("etag")
+
+
 def test_api_paths_never_fall_back_to_html(client):
     assert client.get("/api/does-not-exist").status_code == 404
 
@@ -267,6 +280,11 @@ def test_browser_smoke(live_server, viewport):
         page.wait_for_function("() => JSON.parse(localStorage.getItem('ms.ui')).sortDir === 'desc'")
         page.wait_for_function("t => document.querySelector('.poster .t')?.textContent === t", arg=first[-1])
         assert titles() == first[::-1]
+        # The explicit Ascending / Descending choice in the same dropdown works too.
+        page.click("#sortMenu summary")
+        page.click("[data-sortdir=asc]")
+        page.wait_for_function("t => document.querySelector('.poster .t')?.textContent === t", arg=first[0])
+        assert titles() == first
         page.click("#sortMenu summary")
         shot(page, viewport, "sort-menu")
         page.click("[data-sort=added]")  # a new option starts in its own direction (newest first)
