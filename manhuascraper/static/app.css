@@ -480,7 +480,16 @@ table.list tr.selected td { background: var(--accent-soft); }
   .tabbar svg.i { width: 22px; height: 22px; }
   .tabbar .badge { position: absolute; top: 5px; left: calc(50% + 6px); min-width: 17px; height: 17px; font-size: 10px; padding: 0 4px; }
 
-  .toolbar { padding: 6px 8px; gap: 2px; overflow-x: auto; scrollbar-width: none; min-height: 54px; }
+  /* The toolbar scrolls sideways on phones, which would clip its dropdowns. No backdrop-filter here,
+     so the fixed-position menus below are placed against the screen and escape the clipping. */
+  .toolbar { padding: 6px 8px; gap: 2px; overflow-x: auto; scrollbar-width: none; min-height: 54px;
+    backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--surface); }
+  .menu-pop {
+    position: fixed; left: 10px; right: 10px; top: auto; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 10px);
+    z-index: 60; max-height: 65vh; overflow-y: auto; padding: 8px; border-radius: 14px; animation: sheet .2s ease;
+  }
+  .menu-pop button { padding: 12px; font-size: 15px; }
+  .menu[open] > summary::before { content: ""; position: fixed; inset: 0; z-index: 59; background: rgba(0, 0, 0, .45); }
   .toolbar::-webkit-scrollbar { display: none; }
   .tbtn { min-width: 54px; padding: 5px 6px; font-size: 10.5px; }
   .toolbar .sep { display: none; }

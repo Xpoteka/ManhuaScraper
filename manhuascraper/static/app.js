@@ -243,7 +243,7 @@ async function libraryPage() {
 
   const menu = (id, ico, label, items, current) => `
     <details class="menu" id="${id}"><summary class="tbtn ${current !== "all" && id === "filterMenu" ? "on" : ""}">${icon(ico)}${label}</summary>
-      <div class="menu-pop">${items}</div></details>`;
+      <div class="menu-pop"><div class="label">${label}</div>${items}</div></details>`;
   const menuItems = (obj, current, attr) => Object.entries(obj).map(([k, [label]]) =>
     `<button data-${attr}="${k}"><span class="check">${k === current ? icon("check") : ""}</span>${esc(label)}</button>`).join("");
 
