@@ -1,0 +1,268 @@
+"""Tests for the web UI: static files, the SPA fallback, the /api/wanted endpoint, and a browser smoke test.
+
+The browser test needs the optional `playwright` package and a Chromium build. It is skipped when either is
+missing (CI does not install them). Run it locally with:
+
+    pip install playwright && playwright install chromium
+    pytest tests/test_ui.py
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import socket
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from manhuascraper import sources
+from manhuascraper.config import Settings
+from manhuascraper.db import Chapter, DownloadState
+from manhuascraper.service import Library, MonitorMode
+from manhuascraper.sources.base import ChapterInfo, PageInfo, SeriesDetails, SeriesStatus, SeriesSummary, Source
+from manhuascraper.web import STATIC, create_app
+
+
+class NoHttp:
+    def get(self, url, **kw):
+        raise RuntimeError("offline")
+
+    def close(self):
+        pass
+
+
+class UiSite(Source):
+    key = "uifake"
+    name = "UI Fake"
+    base_url = "https://ui.example"
+    chapters = 5
+
+    def __init__(self, http=None):
+        super().__init__(NoHttp())
+
+    def search(self, query, page=1):
+        return [SeriesSummary(self.key, "one", "Series One", None, "https://ui.example/one")]
+
+    def get_series(self, series_id):
+        now = datetime.now(timezone.utc)
+        chs = [ChapterInfo(self.key, series_id, f"{series_id}-{n}", float(n), f"Ch {n}", published_at=now - timedelta(days=10 - n))
+               for n in range(1, self.chapters + 1)]
+        chs.append(ChapterInfo(self.key, series_id, f"{series_id}-99", 99.0, "Locked", locked=True))
+        return SeriesDetails(
+            source=self.key, series_id=series_id, title=f"Series {series_id.title()}", url=f"https://ui.example/{series_id}",
+            cover_url=None, description="Desc", authors=["A"], artists=[], genres=["Action"],
+            status=SeriesStatus.ONGOING, chapters=chs,
+        )
+
+    def get_pages(self, chapter):
+        return [PageInfo(0, "https://ui.example/p.png")]
+
+
+@pytest.fixture
+def ui_lib(tmp_path):
+    sources.available()
+    sources._registry["uifake"] = UiSite
+    library = Library(Settings(data_dir=tmp_path, library_dir=tmp_path / "library"))
+    yield library
+    library.stop()
+    sources._registry.pop("uifake", None)
+
+
+@pytest.fixture
+def client(ui_lib):
+    return TestClient(create_app(ui_lib, start_background=False))
+
+
+# ---------------------------------------------------------------------- static files and routing
+
+
+def test_index_and_assets_are_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    html = r.text
+    for needle in ('id="sidebar"', 'class="tabbar"', 'id="searchInput"', 'name="viewport"', "/app.js", "/app.css"):
+        assert needle in html
+    assert client.get("/app.js").status_code == 200
+    assert "text/css" in client.get("/app.css").headers["content-type"]
+    assert client.get("/favicon.svg").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/series/1", "/activity/queue", "/some/deep/link"])
+def test_unknown_paths_fall_back_to_the_app(client, path):
+    r = client.get(path)
+    assert r.status_code == 200 and 'id="view"' in r.text
+
+
+def test_api_paths_never_fall_back_to_html(client):
+    assert client.get("/api/does-not-exist").status_code == 404
+
+
+def test_static_path_traversal_is_blocked(client):
+    r = client.get("/..%2F..%2Fpyproject.toml")
+    assert "hatchling" not in r.text
+
+
+def test_every_nav_link_has_a_route():
+    """Each #/ link in index.html must match one of the routes registered in app.js."""
+    html = (STATIC / "index.html").read_text()
+    js = (STATIC / "app.js").read_text()
+    links = set(re.findall(r'href="#(/[^"]*)"', html))
+    assert links, "no nav links found"
+    block = js[js.index("const routes = ["): js.index("];", js.index("const routes = ["))]
+    patterns = [re.compile(p.replace("\\/", "/")) for p in re.findall(r"\[/(.+?)/,", block)]
+    for link in links:
+        assert any(p.match(link) for p in patterns), f"no route for {link}"
+
+
+def test_responsive_breakpoints_exist():
+    css = (STATIC / "app.css").read_text()
+    assert "@media (max-width: 720px)" in css and "@media (max-width: 1024px)" in css
+    assert '[data-theme="light"]' in css
+
+
+# ---------------------------------------------------------------------- /api/wanted
+
+
+def _states(lib, mapping):
+    with lib.Session.begin() as s:
+        for ch in s.scalars(select(Chapter)):
+            if ch.number in mapping:
+                ch.state = mapping[ch.number]
+                if ch.state == DownloadState.FAILED:
+                    ch.error = "boom"
+
+
+def test_wanted_missing_and_failed(client, ui_lib):
+    ui_lib.add_series("uifake", "one", MonitorMode.FUTURE)
+    _states(ui_lib, {1.0: DownloadState.DOWNLOADED, 2.0: DownloadState.FAILED})
+
+    missing = client.get("/api/wanted").json()
+    assert missing["total"] == 3  # 3, 4, 5; not the downloaded, failed or locked ones
+    assert [c["number"] for c in missing["items"]] == [5.0, 4.0, 3.0]  # newest first
+    assert missing["items"][0]["series_title"] == "Series One"
+    assert all(not c["locked"] for c in missing["items"])
+
+    failed = client.get("/api/wanted", params={"kind": "failed"}).json()
+    assert failed["total"] == 1 and failed["items"][0]["number"] == 2.0 and failed["items"][0]["error"] == "boom"
+
+
+def test_wanted_paging(client, ui_lib):
+    ui_lib.add_series("uifake", "one", MonitorMode.FUTURE)
+    p1 = client.get("/api/wanted", params={"page_size": 2}).json()
+    p3 = client.get("/api/wanted", params={"page_size": 2, "page": 3}).json()
+    assert p1["total"] == 5 and len(p1["items"]) == 2 and len(p3["items"]) == 1
+    assert p1["page"] == 1 and p3["page"] == 3
+
+
+def test_wanted_skips_unmonitored_series_unless_asked(client, ui_lib):
+    ui_lib.add_series("uifake", "one", MonitorMode.NONE)
+    assert client.get("/api/wanted").json()["total"] == 0
+    assert client.get("/api/wanted", params={"monitored_only": False}).json()["total"] == 5
+
+
+def test_wanted_rejects_bad_input(client):
+    assert client.get("/api/wanted", params={"kind": "nope"}).status_code == 422
+    assert client.get("/api/wanted", params={"page": 0}).status_code == 422
+
+
+# ---------------------------------------------------------------------- browser smoke test
+
+
+def _chromium(p):
+    paths = [os.environ.get("MANHUASCRAPER_CHROMIUM"), None, "/opt/pw-browsers/chromium"]
+    for path in paths:
+        try:
+            return p.chromium.launch(executable_path=path) if path else p.chromium.launch()
+        except Exception:
+            continue
+    pytest.skip("no Chromium available for Playwright")
+
+
+@pytest.fixture
+def live_server(ui_lib):
+    import uvicorn
+
+    ui_lib.add_series("uifake", "one", MonitorMode.FUTURE)
+    ui_lib.add_series("uifake", "two", MonitorMode.ALL)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(create_app(ui_lib, start_background=False), host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(5)
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_smoke(live_server, viewport):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+        assert page.locator(".poster").count() == 2
+        mobile = viewport["width"] < 700
+        assert page.locator(".tabbar").is_visible() == mobile
+        assert page.locator(".sidebar").is_visible() != mobile or page.locator(".sidebar.open").count() == 0
+
+        # Switch to table view and back, the choice persists.
+        page.goto(live_server + "/#/settings")
+        page.click("[data-libv=table]")
+        page.goto(live_server + "/#/")
+        page.wait_for_selector("table.list")
+        page.goto(live_server + "/#/settings")
+        page.click("[data-libv=posters]")
+
+        # Series page: chapters, filter, select and queue.
+        page.goto(live_server + "/#/series/1")
+        page.wait_for_selector(".group table.list")
+        assert page.locator(".group tbody tr").count() == 6
+        page.click("[data-chf=missing]")
+        assert page.locator(".group tbody tr").count() == 5
+        page.locator(".group tbody input[type=checkbox]").first.check()
+        page.wait_for_selector("#selBar:not([hidden])")
+        page.click("#selDl")
+        page.wait_for_selector(".toast.success")
+        page.click("[data-chf=all]")
+
+        # Monitor toggle.
+        page.click("#mon")
+        page.wait_for_selector("#mon:not(.on)")
+
+        # Every main page renders without a script error.
+        for route, selector in [("#/activity/queue", "#act h2"), ("#/activity/history", "#hist"), ("#/wanted/missing", ".page"),
+                                ("#/add", "#addForm"), ("#/system", "#sys .card")]:
+            page.goto(f"{live_server}/{route}")
+            page.wait_for_selector(selector)
+
+        # Header search jumps to a series.
+        page.goto(live_server + "/#/history")
+        page.fill("#searchInput", "two")
+        page.wait_for_selector("#searchResults a")
+        page.keyboard.press("Enter")
+        page.wait_for_url(re.compile(r"#/series/2$"))
+
+        # Theme toggle switches to the light theme and is remembered.
+        page.click("#themeToggle")
+        assert page.evaluate("document.documentElement.dataset.theme") == "light"
+        page.reload()
+        assert page.evaluate("document.documentElement.dataset.theme") == "light"
+
+        browser.close()
+        assert not errors, errors

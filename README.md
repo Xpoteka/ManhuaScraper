@@ -4,14 +4,21 @@ A Sonarr-like indexer and downloader for manhua. Manhua rarely have torrents or 
 
 Features:
 
-- Sonarr-style web UI: poster library, series pages with every chapter and its status, search to add series, download queue, history and settings
+- Sonarr-style web UI for desktop and phone: poster, overview and table library views, series pages with every chapter and its status, search to add series, download queue, history, wanted (missing / failed) chapters, settings, dark and light themes
 - Indexes title, cover, authors, artists, genres, status, description and alternative titles
 - Downloads chapters as CBZ with a `ComicInfo.xml`, in a folder layout Komga and Kavita read directly
 - Monitors series and downloads new chapters automatically (default: every 60 minutes)
 - Retries failed downloads, skips premium / early-access chapters until they unlock
 - Each site is a plugin, so new sites are one module
 
-<!-- Screenshots: docs/screenshots/library.png and docs/screenshots/series.png -->
+## Web UI
+
+<p>
+  <img src="docs/screenshots/desktop-library.png" alt="Library on desktop" width="72%">
+  <img src="docs/screenshots/mobile-library.png" alt="Library on a phone" width="24%">
+</p>
+
+The library, a series with its chapters, the download queue and the wanted list, laid out like Sonarr. On a phone the sidebar becomes a bottom tab bar. See the [Web UI guide](docs/ui.md) for every page.
 
 ## Supported sites
 
@@ -51,6 +58,7 @@ The web UI has no login: keep it on your home network.
 | --- | --- |
 | [Installing](docs/install.md) | TrueNAS SCALE, Docker Compose, `docker run`, Python, updates, backups, troubleshooting |
 | [Configuration](docs/configuration.md) | Environment variables, settings, files in the data folder |
+| [Web UI](docs/ui.md) | Every page of the UI: library views, series pages, adding, queue, wanted, settings |
 | [Usage](docs/usage.md) | Monitor modes, chapter states, the queue and retries, library layout and `ComicInfo.xml`, Komga / Kavita, deleting, the command line |
 | [HTTP API](docs/api.md) | Every endpoint, for scripts and automations |
 | [Writing a source](docs/writing-a-source.md) | Adding a new site, as a built-in module or a separate plugin package |

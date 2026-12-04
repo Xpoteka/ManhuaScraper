@@ -1,14 +1,48 @@
-/* ManhuaScraper web UI: a small hash-routed single page app, no build step. */
+/* ManhuaScraper web UI: a small hash-routed single page app. No framework, no build step. */
 "use strict";
 
-// ------------------------------------------------------------------ helpers
+// ================================================================== helpers
 
 const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const view = $("#view");
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+
+const ICONS = {
+  library: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5A2.5 2.5 0 0 1 4 21.5z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
+  settings: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 3.5v5h-5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+  overview: '<rect x="3" y="4" width="6" height="7" rx="1"/><rect x="3" y="13" width="6" height="7" rx="1"/><path d="M13 5h8M13 9h5M13 14h8M13 18h5"/>',
+  table: '<path d="M3 5h18M3 10h18M3 15h18M3 20h18"/>',
+  filter: '<path d="M4 5h16l-6 8v6l-4 2v-8z"/>',
+  sort: '<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  play: '<path d="M7 4l13 8-13 8z"/>',
+  save: '<path d="M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h7M8 21v-7h8v7"/>',
+  book: '<path d="M2 5c3-1.5 6-1.5 10 1 4-2.5 7-2.5 10-1v14c-3-1.5-6-1.5-10 1-4-2.5-7-2.5-10-1z"/><path d="M12 6v14"/>',
+  checks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
+};
+const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+const hydrateIcons = (root = document) => $$("[data-icon]", root).forEach(el => { el.outerHTML = icon(el.dataset.icon); });
 
 async function api(path, opts = {}) {
   const init = { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } };
@@ -16,43 +50,91 @@ async function api(path, opts = {}) {
   const res = await fetch("/api" + path, init);
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error((data && data.detail) || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error((data && (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))) || `HTTP ${res.status}`);
   return data;
 }
 
 function toast(msg, kind = "info") {
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
-  el.textContent = msg;
+  el.innerHTML = `${icon(kind === "error" ? "alert" : kind === "success" ? "check" : "clock")}<span>${esc(msg)}</span>`;
   $("#toasts").appendChild(el);
-  setTimeout(() => el.remove(), kind === "error" ? 8000 : 4000);
+  setTimeout(() => el.remove(), kind === "error" ? 8000 : 3500);
 }
 
+const parseDate = v => (v ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : v + "Z") : null);
 function fmtDate(v, withTime = false) {
-  if (!v) return "";
-  const d = new Date(v.endsWith && !/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v + "Z" : v);
-  return withTime ? d.toLocaleString() : d.toLocaleDateString();
+  const d = parseDate(v);
+  if (!d || isNaN(d)) return "";
+  return withTime ? d.toLocaleString() : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
-
 function ago(v) {
-  if (!v) return "never";
-  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : v + "Z");
+  const d = parseDate(v);
+  if (!d || isNaN(d)) return "never";
   const s = (Date.now() - d) / 1000;
-  const abs = Math.abs(s);
-  const fmt = abs < 60 ? `${Math.round(abs)}s` : abs < 3600 ? `${Math.round(abs / 60)} min` : abs < 86400 ? `${Math.round(abs / 3600)} h` : `${Math.round(abs / 86400)} d`;
-  return s >= 0 ? `${fmt} ago` : `in ${fmt}`;
+  const a = Math.abs(s);
+  const f = a < 45 ? "just now" : a < 3600 ? `${Math.round(a / 60)} min` : a < 86400 ? `${Math.round(a / 3600)} h` : a < 86400 * 60 ? `${Math.round(a / 86400)} d` : null;
+  if (f === "just now") return f;
+  if (!f) return fmtDate(v);
+  return s >= 0 ? `${f} ago` : `in ${f}`;
+}
+const num = n => (n == null ? "" : Number.isInteger(n) ? String(n) : String(+Number(n).toFixed(2)));
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Cover image with a lettered fallback when the image is missing or fails to load. */
+function cover(src, title, cls = "cover-img") {
+  const ch = (title || "?").trim().charAt(0).toUpperCase();
+  const letter = /[\p{L}\p{N}]/u.test(ch) ? esc(ch) : "?";
+  return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<div class=&quot;cover-fallback&quot;>${letter}</div>'">`;
 }
 
-const num = n => (Number.isInteger(n) ? String(n) : String(+n.toFixed(2)));
+function emptyState(ico, title, text = "", action = "") {
+  return `<div class="empty"><div class="big-ico">${icon(ico)}</div><h2>${esc(title)}</h2>${text ? `<p>${text}</p>` : ""}${action}</div>`;
+}
 
-function modal(html, onMount) {
+function modal({ title, body, foot = "", onMount }) {
   const bg = document.createElement("div");
   bg.className = "modal-bg";
-  bg.innerHTML = `<div class="modal">${html}</div>`;
-  bg.addEventListener("click", e => { if (e.target === bg) bg.remove(); });
+  bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="modal-head"><h3>${esc(title)}</h3><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body">${body}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ""}</div>`;
+  const close = () => { bg.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = e => { if (e.key === "Escape") close(); };
+  bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-close]")) close(); });
+  document.addEventListener("keydown", onKey);
   document.body.appendChild(bg);
-  onMount && onMount(bg, () => bg.remove());
-  return bg;
+  onMount && onMount(bg, close);
+  $("input, select, button.primary", bg)?.focus();
+  return close;
+}
+
+function confirmDialog({ title, text, ok = "OK", danger = false, extra = "" }) {
+  return new Promise(resolve => {
+    let done = false;
+    const close = modal({
+      title,
+      body: `<p style="margin:0 0 12px">${text}</p>${extra}`,
+      foot: `<button class="btn ghost" data-close>Cancel</button><button class="btn ${danger ? "danger" : "primary"}" id="cOk">${esc(ok)}</button>`,
+      onMount: (bg) => {
+        $("#cOk", bg).onclick = () => { done = true; const r = $$("input", bg).reduce((a, i) => ({ ...a, [i.id]: i.type === "checkbox" ? i.checked : i.value }), {}); close(); resolve(r); };
+        new MutationObserver((_, obs) => { if (!bg.isConnected) { obs.disconnect(); if (!done) resolve(null); } }).observe(document.body, { childList: true });
+      },
+    });
+  });
+}
+
+/** Persisted UI preferences (browser only). */
+const ui = Object.assign(
+  { theme: "dark", libView: "posters", posterSize: "m", sort: "title", filter: "all", showDetail: true, chFilter: "all" },
+  JSON.parse(localStorage.getItem("ms.ui") || "{}"),
+);
+const saveUi = () => localStorage.setItem("ms.ui", JSON.stringify(ui));
+
+function applyTheme() {
+  const dark = ui.theme === "auto" ? matchMedia("(prefers-color-scheme: dark)").matches : ui.theme === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $('meta[name="theme-color"]').content = dark ? "#16181d" : "#ffffff";
+  $("#themeToggle").innerHTML = icon(dark ? "sun" : "moon");
 }
 
 let sourcesCache = null;
@@ -62,400 +144,932 @@ async function getSources() {
 }
 const sourceName = key => (sourcesCache || []).find(s => s.key === key)?.name || key;
 
-// ------------------------------------------------------------------ router
+let libraryCache = { at: 0, list: [] };
+async function getLibrary(force = false) {
+  if (force || Date.now() - libraryCache.at > 15000) libraryCache = { at: Date.now(), list: await api("/series") };
+  return libraryCache.list;
+}
 
-let timer = null;
-function every(ms, fn) { clearInterval(timer); timer = setInterval(fn, ms); }
+/** Library-wide numbers for a series card. */
+function seriesStats(s) {
+  const avail = Math.max(0, s.chapter_count - s.locked_count);
+  const have = s.downloaded_count;
+  const pct = avail ? Math.min(100, Math.round((100 * have) / avail)) : 0;
+  const cls = s.queued_count ? "active" : s.failed_count ? "failed" : !s.monitored ? "unmonitored"
+    : have >= avail ? (s.status === "completed" ? "complete" : "caught-up") : "missing";
+  return { avail, have, pct, cls, missing: Math.max(0, avail - have) };
+}
+const progressBar = (have, total, cls, extra = "") =>
+  `<div class="progress ${cls} ${extra}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${have}"><span style="width:${total ? Math.min(100, (100 * have) / total) : 0}%"></span><b>${have} / ${total}</b></div>`;
+
+// ================================================================== router
+
+let timers = [];
+const every = (ms, fn) => timers.push(setInterval(fn, ms));
+let routeToken = 0;
 
 const routes = [
-  [/^\/?$/, seriesIndex, "series"],
-  [/^\/add$/, addSeries, "add"],
-  [/^\/series\/(\d+)$/, seriesDetail, "series"],
-  [/^\/activity$/, activity, "activity"],
-  [/^\/history$/, history, "history"],
-  [/^\/settings$/, settings, "settings"],
+  [/^\/?$/, libraryPage, "series"],
+  [/^\/add$/, addPage, "add"],
+  [/^\/series\/(\d+)$/, seriesPage, "series"],
+  [/^\/activity\/?(queue)?$/, queuePage, "queue"],
+  [/^\/activity\/history$/, historyPage, "history"],
+  [/^\/history$/, historyPage, "history"],
+  [/^\/wanted\/?(missing)?$/, p => wantedPage("missing", p), "missing"],
+  [/^\/wanted\/failed$/, () => wantedPage("failed"), "failed"],
+  [/^\/settings$/, settingsPage, "settings"],
+  [/^\/system$/, systemPage, "system"],
 ];
 
+function setNav(nav) {
+  $$("[data-nav]").forEach(a => a.classList.toggle("active", a.dataset.nav.split(" ").includes(nav)));
+  $$(".sidebar .nav-group").forEach(g => g.classList.toggle("open", !!$(".active", g)));
+}
+
 async function route() {
-  clearInterval(timer);
+  timers.forEach(clearInterval);
+  timers = [];
+  const token = ++routeToken;
   const path = location.hash.replace(/^#/, "") || "/";
-  const [pathname, query] = path.split("?");
+  const [pathname] = path.split("?");
+  closeSidebar();
+  closeSearch();
+  view.onclick = view.onchange = null;
+  libFilterHook = null;
   for (const [re, fn, nav] of routes) {
     const m = pathname.match(re);
-    if (m) {
-      document.querySelectorAll(".sidebar a").forEach(a => a.classList.toggle("active", a.dataset.nav === nav));
-      $("#sidebar").classList.remove("open");
-      view.innerHTML = `<div class="content"><span class="spinner"></span></div>`;
-      try {
-        await fn(...m.slice(1), new URLSearchParams(query || ""));
-      } catch (e) {
-        view.innerHTML = `<div class="empty"><h2>Something went wrong</h2><p>${esc(e.message)}</p></div>`;
-      }
-      window.scrollTo(0, 0);
-      return;
+    if (!m) continue;
+    setNav(nav);
+    view.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+    try {
+      await fn(...m.slice(1));
+    } catch (e) {
+      if (token === routeToken) view.innerHTML = emptyState("alert", "Something went wrong", esc(e.message), `<button class="btn" onclick="route()">${icon("refresh")} Try again</button>`);
     }
+    if (token === routeToken) window.scrollTo(0, 0);
+    return;
   }
-  view.innerHTML = `<div class="empty"><h2>Page not found</h2></div>`;
+  setNav("");
+  view.innerHTML = emptyState("alert", "Page not found", "", `<a class="btn primary" href="#/">Back to library</a>`);
 }
 window.addEventListener("hashchange", route);
+const stillOn = hash => location.hash === hash || (hash === "#/" && location.hash === "");
 
-// ------------------------------------------------------------------ series index
+// ================================================================== library
 
-const indexState = { filter: "", sort: "title", hideUnmonitored: false };
-
-async function seriesIndex() {
+async function libraryPage() {
   await getSources();
-  const series = await api("/series");
-  const render = () => {
-    let list = series.filter(s => !indexState.filter || s.title.toLowerCase().includes(indexState.filter.toLowerCase()) || (s.alt_titles || []).some(a => a.toLowerCase().includes(indexState.filter.toLowerCase())));
-    if (indexState.hideUnmonitored) list = list.filter(s => s.monitored);
-    const sorters = {
-      title: (a, b) => a.title.localeCompare(b.title),
-      added: (a, b) => (b.added_at || "").localeCompare(a.added_at || ""),
-      updated: (a, b) => (b.latest_chapter_at || "").localeCompare(a.latest_chapter_at || ""),
-      missing: (a, b) => (b.chapter_count - b.downloaded_count) - (a.chapter_count - a.downloaded_count),
-    };
-    list.sort(sorters[indexState.sort]);
-    const grid = list.length ? `<div class="posters">${list.map(posterCard).join("")}</div>` :
-      series.length ? `<div class="empty"><h2>No series match</h2></div>` :
-      `<div class="empty"><h2>Your library is empty</h2><p>Add a series to start indexing and downloading chapters.</p><a class="btn primary" href="#/add">＋ Add New Series</a></div>`;
-    $("#grid").innerHTML = grid;
-    $("#count").textContent = `${list.length} series`;
+  const series = await getLibrary(true);
+
+  const filters = {
+    all: ["All", () => true],
+    monitored: ["Monitored", s => s.monitored],
+    unmonitored: ["Unmonitored", s => !s.monitored],
+    ongoing: ["Ongoing", s => s.status === "ongoing"],
+    completed: ["Completed", s => s.status === "completed"],
+    missing: ["Missing chapters", s => s.monitored && seriesStats(s).missing > 0],
+    failed: ["Has failures", s => s.failed_count > 0],
   };
+  const sorts = {
+    title: ["Title", (a, b) => a.title.localeCompare(b.title)],
+    updated: ["Latest chapter", (a, b) => (b.latest_chapter_at || "").localeCompare(a.latest_chapter_at || "")],
+    added: ["Date added", (a, b) => (b.added_at || "").localeCompare(a.added_at || "")],
+    missing: ["Most missing", (a, b) => seriesStats(b).missing - seriesStats(a).missing],
+    progress: ["Progress", (a, b) => seriesStats(b).pct - seriesStats(a).pct],
+    chapters: ["Chapter count", (a, b) => b.chapter_count - a.chapter_count],
+  };
+  if (!filters[ui.filter]) ui.filter = "all";
+  if (!sorts[ui.sort]) ui.sort = "title";
+  let text = $("#searchInput").value.trim().toLowerCase();
+
+  const menu = (id, ico, label, items, current) => `
+    <details class="menu" id="${id}"><summary class="tbtn ${current !== "all" && id === "filterMenu" ? "on" : ""}">${icon(ico)}${label}</summary>
+      <div class="menu-pop">${items}</div></details>`;
+  const menuItems = (obj, current, attr) => Object.entries(obj).map(([k, [label]]) =>
+    `<button data-${attr}="${k}"><span class="check">${k === current ? icon("check") : ""}</span>${esc(label)}</button>`).join("");
+
   view.innerHTML = `
     <div class="toolbar">
-      <button class="tbtn" id="checkAll"><span class="i">⟳</span>Check All</button>
-      <a class="tbtn" href="#/add"><span class="i">＋</span>Add New</a>
+      <button class="tbtn" id="checkAll">${icon("refresh")}Update All</button>
+      <a class="tbtn" href="#/add">${icon("plus")}Add New</a>
       <div class="spacer"></div>
-      <span class="muted small" id="count"></span>
-      <button class="tbtn ${indexState.hideUnmonitored ? "on" : ""}" id="hideUnmon"><span class="i">◉</span>Monitored only</button>
-      <select id="sort" style="margin-left:8px">
-        <option value="title">Sort: Title</option>
-        <option value="updated">Sort: Latest chapter</option>
-        <option value="added">Sort: Date added</option>
-        <option value="missing">Sort: Most missing</option>
-      </select>
+      <div class="seg hide-sm" role="group" aria-label="View">
+        ${[["posters", "grid", "Posters"], ["overview", "overview", "Overview"], ["table", "table", "Table"]].map(([k, ic, l]) =>
+          `<button data-view="${k}" class="${ui.libView === k ? "on" : ""}" title="${l}" aria-label="${l}">${icon(ic)}</button>`).join("")}
+      </div>
+      <div class="sep"></div>
+      <button class="tbtn" id="viewCycle" style="display:none">${icon("grid")}View</button>
+      ${menu("sortMenu", "sort", "Sort", menuItems(sorts, ui.sort, "sort"), ui.sort)}
+      ${menu("filterMenu", "filter", "Filter", menuItems(filters, ui.filter, "filter"), ui.filter)}
+      <details class="menu" id="optMenu"><summary class="tbtn">${icon("settings")}Options</summary>
+        <div class="menu-pop">
+          <div class="label">Poster size</div>
+          ${[["s", "Small"], ["m", "Medium"], ["l", "Large"]].map(([k, l]) => `<button data-size="${k}"><span class="check">${ui.posterSize === k ? icon("check") : ""}</span>${l}</button>`).join("")}
+          <hr><button data-detail><span class="check">${ui.showDetail ? icon("check") : ""}</span>Show title and progress</button>
+        </div></details>
     </div>
-    <div class="content"><div id="grid"></div></div>`;
-  $("#sort").value = indexState.sort;
-  $("#sort").onchange = e => { indexState.sort = e.target.value; render(); };
-  $("#hideUnmon").onclick = e => { indexState.hideUnmonitored = !indexState.hideUnmonitored; e.currentTarget.classList.toggle("on"); render(); };
-  $("#checkAll").onclick = async () => { await api("/system/check-now", { method: "POST" }); toast("Checking all monitored series for new chapters"); };
-  $("#topSearchInput").oninput = e => { indexState.filter = e.target.value; render(); };
-  $("#topSearchInput").value = indexState.filter;
+    <div class="page">
+      <div id="grid"></div>
+      <div class="lib-footer" id="libFooter"></div>
+    </div>`;
+
+  const render = () => {
+    const [, f] = filters[ui.filter];
+    let list = series.filter(f).filter(s => !text || s.title.toLowerCase().includes(text) || (s.alt_titles || []).some(a => a.toLowerCase().includes(text)));
+    list.sort(sorts[ui.sort][1]);
+    const grid = $("#grid");
+    if (!series.length) {
+      grid.innerHTML = emptyState("library", "Your library is empty", "Add a series to index its chapters and start downloading them as CBZ files.", `<a class="btn primary" href="#/add">${icon("plus")} Add New Series</a>`);
+    } else if (!list.length) {
+      grid.innerHTML = emptyState("filter", "No series match", "Try another filter or search.", `<button class="btn" id="clearFilter">Clear filter</button>`);
+      $("#clearFilter").onclick = () => { ui.filter = "all"; saveUi(); $("#searchInput").value = ""; text = ""; libraryPage(); };
+    } else if (ui.libView === "overview") {
+      grid.innerHTML = `<div class="overview-list">${list.map(overviewRow).join("")}</div>`;
+    } else if (ui.libView === "table") {
+      grid.innerHTML = libraryTable(list);
+    } else {
+      grid.innerHTML = `<div class="posters size-${ui.posterSize} ${ui.showDetail ? "" : "no-detail"}">${list.map(posterCard).join("")}</div>`;
+    }
+    const totals = series.reduce((a, s) => {
+      const st = seriesStats(s);
+      a.mon += s.monitored ? 1 : 0; a.ongoing += s.status === "ongoing" ? 1 : 0;
+      a.ch += s.chapter_count; a.have += s.downloaded_count; a.missing += s.monitored ? st.missing : 0;
+      return a;
+    }, { mon: 0, ongoing: 0, ch: 0, have: 0, missing: 0 });
+    $("#libFooter").innerHTML = series.length ? `
+      <div class="legend">
+        <span><i class="caught-up"></i>Ongoing, all downloaded</span><span><i class="complete"></i>Completed, all downloaded</span>
+        <span><i class="missing"></i>Missing chapters</span><span><i class="active"></i>Downloading</span>
+        <span><i class="failed"></i>Failed downloads</span><span><i class="unmonitored"></i>Unmonitored</span>
+      </div>
+      <div class="stats">
+        <span><b>${list.length}</b>${list.length !== series.length ? ` of ${series.length}` : ""} series</span>
+        <span><b>${totals.mon}</b> monitored</span><span><b>${totals.ongoing}</b> ongoing</span>
+        <span><b>${totals.have}</b> / ${totals.ch} chapters</span><span><b>${totals.missing}</b> missing</span>
+      </div>` : "";
+  };
+
+  view.onclick = e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.view) { ui.libView = b.dataset.view; saveUi(); $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); render(); }
+    else if (b.dataset.sort) { ui.sort = b.dataset.sort; saveUi(); libraryPage(); }
+    else if (b.dataset.filter) { ui.filter = b.dataset.filter; saveUi(); libraryPage(); }
+    else if (b.dataset.size) { ui.posterSize = b.dataset.size; ui.libView = "posters"; saveUi(); libraryPage(); }
+    else if (b.hasAttribute("data-detail")) { ui.showDetail = !ui.showDetail; saveUi(); libraryPage(); }
+  };
+  $("#checkAll").onclick = async e => {
+    e.currentTarget.classList.add("spin");
+    await api("/system/check-now", { method: "POST" });
+    toast("Checking all monitored series for new chapters");
+    setTimeout(() => stillOn("#/") && libraryPage(), 6000);
+  };
+  // On phones the segmented view switch is hidden: one button cycles through the views.
+  const cycle = $("#viewCycle");
+  if (matchMedia("(max-width: 720px)").matches) {
+    cycle.style.display = "";
+    cycle.onclick = () => { const order = ["posters", "overview", "table"]; ui.libView = order[(order.indexOf(ui.libView) + 1) % 3]; saveUi(); render(); };
+  }
+  libFilterHook = v => { text = v.trim().toLowerCase(); render(); };
   render();
+  every(30000, async () => { if (stillOn("#/")) { await getLibrary(true); } });
 }
+let libFilterHook = null;
 
 function posterCard(s) {
-  const pct = s.chapter_count ? Math.round((100 * s.downloaded_count) / Math.max(1, s.chapter_count - s.locked_count)) : 0;
-  const barCls = s.failed_count ? "failed" : pct < 100 ? "partial" : "";
-  const flag = !s.monitored ? "unmon" : s.status === "completed" && pct >= 100 ? "done" : "";
+  const st = seriesStats(s);
   return `
     <a class="poster" href="#/series/${s.id}" title="${esc(s.title)}">
-      <div class="img" style="background-image:url('${s.cover}')"><span class="flag ${flag}"></span></div>
-      <div class="bar ${barCls}"><span style="width:${Math.min(100, pct)}%"></span></div>
+      <div class="art">${cover(s.cover, s.title)}
+        ${s.status !== "ongoing" ? `<div class="corner"><span class="pill ${s.status}">${esc(s.status)}</span></div>` : ""}
+        ${!s.monitored ? `<span class="unmon" title="Not monitored"></span>` : ""}</div>
+      ${progressBar(st.have, st.avail, st.cls)}
       <div class="meta">
         <div class="t">${esc(s.title)}</div>
-        <div class="s"><span>${s.downloaded_count} / ${s.chapter_count - s.locked_count} ch</span><span>${esc(sourceName(s.source))}</span></div>
+        <div class="s"><span>${s.latest_chapter_at ? ago(s.latest_chapter_at) : plural(s.chapter_count, "chapter")}</span><span>${esc(sourceName(s.source))}</span></div>
       </div>
     </a>`;
 }
 
-// ------------------------------------------------------------------ add series
+function overviewRow(s) {
+  const st = seriesStats(s);
+  return `
+    <a class="ov" href="#/series/${s.id}">
+      <div class="art">${cover(s.cover, s.title)}</div>
+      <div class="body">
+        <h3>${s.monitored ? icon("bookmark") : ""}<span class="ellipsis">${esc(s.title)}</span></h3>
+        <div class="facts"><span class="pill ${s.status}">${esc(s.status)}</span><span>${esc(sourceName(s.source))}</span>
+          ${s.authors?.length ? `<span>${esc(s.authors.join(", "))}</span>` : ""}
+          ${s.latest_chapter_at ? `<span>Latest chapter ${ago(s.latest_chapter_at)}</span>` : ""}</div>
+        ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ""}
+        ${progressBar(st.have, st.avail, st.cls)}
+      </div>
+    </a>`;
+}
+
+function libraryTable(list) {
+  return `<div class="table-wrap scroll"><table class="list">
+    <thead><tr><th>Series</th><th class="hide-sm">Source</th><th>Status</th><th style="min-width:130px">Chapters</th><th class="hide-sm">Latest</th><th class="hide-sm">Added</th></tr></thead>
+    <tbody>${list.map(s => {
+      const st = seriesStats(s);
+      return `<tr>
+        <td><a class="poster-cell" href="#/series/${s.id}">${cover(s.cover, s.title)}<span>${esc(s.title)}${!s.monitored ? ` <span class="faint small">(unmonitored)</span>` : ""}</span></a></td>
+        <td class="hide-sm muted">${esc(sourceName(s.source))}</td>
+        <td><span class="pill ${s.status}">${esc(s.status)}</span></td>
+        <td>${progressBar(st.have, st.avail, st.cls)}</td>
+        <td class="hide-sm muted nowrap">${s.latest_chapter_at ? ago(s.latest_chapter_at) : ""}</td>
+        <td class="hide-sm muted nowrap">${fmtDate(s.added_at)}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+// ================================================================== add new
 
 const addState = { source: null, q: "", results: null };
 
-async function addSeries(_, params) {
+async function addPage() {
   const sources = await getSources();
-  addState.source = addState.source || sources[0]?.key;
+  if (!sources.some(s => s.key === addState.source)) addState.source = sources[0]?.key;
   view.innerHTML = `
-    <div class="content">
-      <form class="add-form" id="addForm">
-        <select id="addSource">${sources.map(s => `<option value="${s.key}">${esc(s.name)}</option>`).join("")}</select>
-        <input type="search" id="addQuery" placeholder="Search for a series, or paste a link from the site" autofocus>
-        <button class="btn primary">Search</button>
-      </form>
+    <div class="page">
+      <div class="add-hero">
+        <h1>Add New Series</h1>
+        <p>Search a site by title, or paste a link to a series page from any supported site.</p>
+        <form class="add-form" id="addForm">
+          <input class="input big" type="search" id="addQuery" placeholder="e.g. Martial Peak, or https://…" autocomplete="off" enterkeyhint="search">
+          <button class="btn primary">${icon("search")} Search</button>
+        </form>
+        <div class="source-pick" role="radiogroup" aria-label="Site">
+          ${sources.map(s => `<button type="button" role="radio" aria-checked="${s.key === addState.source}" data-src="${esc(s.key)}" class="${s.key === addState.source ? "on" : ""}">${esc(s.name)}</button>`).join("")}
+        </div>
+      </div>
       <div id="addResults" class="results"></div>
     </div>`;
-  $("#addSource").value = addState.source;
   $("#addQuery").value = addState.q;
-  $("#addSource").onchange = e => { addState.source = e.target.value; };
-  $("#addForm").onsubmit = async e => {
-    e.preventDefault();
-    addState.q = $("#addQuery").value.trim();
-    await runSearch();
-  };
+  if (!matchMedia("(max-width: 720px)").matches) $("#addQuery").focus();
+  $$("[data-src]").forEach(b => b.onclick = () => {
+    addState.source = b.dataset.src;
+    $$("[data-src]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
+    if (addState.q && !/^https?:/.test(addState.q)) runSearch();
+  });
+  $("#addForm").onsubmit = e => { e.preventDefault(); addState.q = $("#addQuery").value.trim(); if (addState.q) runSearch(); };
   if (addState.results) renderResults();
 }
 
 async function runSearch() {
   const box = $("#addResults");
-  box.innerHTML = `<div class="muted"><span class="spinner"></span> Searching ${esc(sourceName(addState.source))}…</div>`;
+  const where = /^https?:/.test(addState.q) ? "the link" : sourceName(addState.source);
+  box.innerHTML = [1, 2, 3].map(() => `<div class="result"><div class="art skeleton"></div><div><div class="skeleton" style="height:16px;width:60%;border-radius:4px"></div><div class="skeleton" style="height:12px;width:40%;margin-top:8px;border-radius:4px"></div></div></div>`).join("");
+  box.setAttribute("aria-busy", "true");
   try {
     addState.results = await api(`/search?source=${encodeURIComponent(addState.source)}&q=${encodeURIComponent(addState.q)}`);
   } catch (e) {
-    box.innerHTML = `<div class="empty"><h2>Search failed</h2><p>${esc(e.message)}</p></div>`;
+    box.innerHTML = emptyState("alert", `Searching ${where} failed`, esc(e.message));
     return;
-  }
-  renderResults();
+  } finally { box.removeAttribute("aria-busy"); }
+  if ($("#addResults")) renderResults();
 }
 
 function renderResults() {
   const box = $("#addResults");
-  if (!addState.results.length) { box.innerHTML = `<div class="empty"><h2>No results</h2></div>`; return; }
+  if (!addState.results.length) { box.innerHTML = emptyState("search", "No results", "Check the spelling, try another site, or paste the series link."); return; }
   box.innerHTML = addState.results.map((r, i) => `
     <div class="result">
-      <div class="c" style="background-image:url('${esc(r.cover_url || "")}')"></div>
-      <div class="info">
+      <div class="art">${cover(r.cover_url || "", r.title)}</div>
+      <div class="info" style="min-width:0">
         <div class="t">${esc(r.title)}</div>
-        <div class="muted small"><span class="pill source">${esc(sourceName(r.source))}</span> ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>` : esc(r.series_id)}</div>
+        <div class="muted u"><span class="pill source plain">${esc(sourceName(r.source))}</span> ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url.replace(/^https?:\/\//, ""))}</a>` : esc(r.series_id)}</div>
       </div>
       <div class="actions">
-        ${r.library_id ? `<a class="btn" href="#/series/${r.library_id}">✓ In library</a>` : `<button class="btn primary" data-add="${i}">＋ Add</button>`}
+        ${r.library_id ? `<a class="btn" href="#/series/${r.library_id}">${icon("check")} In library</a>` : `<button class="btn primary" data-add="${i}">${icon("plus")} Add</button>`}
       </div>
     </div>`).join("");
-  box.querySelectorAll("[data-add]").forEach(b => b.onclick = () => addDialog(addState.results[+b.dataset.add]));
+  $$("[data-add]", box).forEach(b => b.onclick = () => addDialog(addState.results[+b.dataset.add]));
 }
 
 function addDialog(r) {
-  modal(`
-    <h3>Add ${esc(r.title)}</h3>
-    <label class="field"><span>Monitor</span>
-      <select id="mMonitor">
-        <option value="all">All chapters: download everything, then new ones</option>
-        <option value="future">Future chapters: only download new releases</option>
-        <option value="none">None: index only, download nothing</option>
-      </select>
-    </label>
-    <div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mAdd">Add Series</button></div>`,
-    (bg, close) => {
-      bg.querySelector("[data-close]").onclick = close;
-      bg.querySelector("#mAdd").onclick = async e => {
-        e.target.disabled = true;
-        e.target.innerHTML = `<span class="spinner"></span> Indexing…`;
+  const opts = [
+    ["all", "All chapters", "Download every chapter now, then new ones as they come out."],
+    ["future", "Future chapters", "Only download chapters released from now on."],
+    ["none", "None", "Index the series and its chapters, but download nothing."],
+  ];
+  modal({
+    title: "Add series",
+    body: `
+      <div class="add-preview"><div class="art">${cover(r.cover_url || "", r.title)}</div>
+        <div><div style="font-weight:650;font-size:16px">${esc(r.title)}</div><div class="muted small" style="margin-top:4px">${esc(sourceName(r.source))}</div></div></div>
+      <div class="field"><span>Monitor</span><div class="radio-cards">
+        ${opts.map(([v, t, d], i) => `<label><input type="radio" name="mon" value="${v}" ${i === 0 ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
+      </div></div>`,
+    foot: `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mAdd">${icon("plus")} Add Series</button>`,
+    onMount: (bg, close) => {
+      $("#mAdd", bg).onclick = async e => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.innerHTML = `<span class="spinner"></span> Indexing chapters…`;
         try {
-          const { id } = await api("/series", { method: "POST", body: { source: r.source, series_id: r.series_id, monitor: bg.querySelector("#mMonitor").value } });
+          const { id } = await api("/series", { method: "POST", body: { source: r.source, series_id: r.series_id, monitor: $("input[name=mon]:checked", bg).value } });
           close();
+          r.library_id = id;
+          libraryCache.at = 0;
           toast(`Added ${r.title}`, "success");
           location.hash = `#/series/${id}`;
         } catch (err) {
           toast(err.message, "error");
-          e.target.disabled = false;
-          e.target.textContent = "Add Series";
+          btn.disabled = false;
+          btn.innerHTML = `${icon("plus")} Add Series`;
         }
       };
-    });
+    },
+  });
 }
 
-// ------------------------------------------------------------------ series detail
+// ================================================================== series detail
 
-async function seriesDetail(id) {
+const GROUP = 100;
+const openGroups = {};  // series id -> Set of open group keys, kept while the page is open
+
+function chapterGroups(chapters) {
+  if (chapters.length <= 150) return [{ key: "all", label: "Chapters", items: chapters }];
+  const map = new Map();
+  for (const c of chapters) {
+    const b = c.number <= 0 ? 0 : Math.floor((Math.ceil(c.number) - 1) / GROUP);
+    if (!map.has(b)) map.set(b, []);
+    map.get(b).push(c);
+  }
+  return [...map.entries()].sort((a, b) => b[0] - a[0]).map(([b, items]) => ({
+    key: String(b), label: `Chapters ${b * GROUP + (b ? 1 : 0)}–${(b + 1) * GROUP}`, items,
+  }));
+}
+
+const chFilters = {
+  all: ["All", () => true],
+  missing: ["Missing", c => c.state === "missing"],
+  downloaded: ["Downloaded", c => c.state === "downloaded"],
+  queued: ["Queued", c => c.state === "queued" || c.state === "downloading"],
+  failed: ["Failed", c => c.state === "failed"],
+  locked: ["Locked", c => c.locked],
+};
+
+async function seriesPage(id) {
   await getSources();
-  const s = await api(`/series/${id}`);
-  const counts = s.chapters.reduce((a, c) => ((a[c.state] = (a[c.state] || 0) + 1), a), {});
-  const downloadable = s.chapters.filter(c => !c.locked).length;
+  const hash = `#/series/${id}`;
+  let s = await api(`/series/${id}`);
+  const selected = new Set();
+  if (!chFilters[ui.chFilter]) ui.chFilter = "all";
+
+  const header = () => {
+    const downloadable = s.chapters.filter(c => !c.locked);
+    const have = downloadable.filter(c => c.state === "downloaded").length;
+    const st = seriesStats({ ...s, chapter_count: s.chapters.length, locked_count: s.chapters.length - downloadable.length, downloaded_count: have,
+      queued_count: s.chapters.filter(c => c.state === "queued" || c.state === "downloading").length, failed_count: s.chapters.filter(c => c.state === "failed").length });
+    const latest = s.chapters.find(c => c.published_at);
+    return `
+      <div class="backdrop" style="background-image:url('${esc(s.cover)}')"></div>
+      <div class="inner">
+        <div class="cover">${cover(s.cover, s.title)}</div>
+        <div class="main">
+          <div class="top">
+            <h1><button class="monitor-btn ${s.monitored ? "on" : ""}" id="mon" aria-pressed="${s.monitored}" title="${s.monitored ? "Monitored: new chapters download automatically. Click to stop." : "Not monitored. Click to monitor."}">${icon("bookmark")}</button><span>${esc(s.title)}</span></h1>
+            ${s.alt_titles?.length ? `<div class="alt">${esc(s.alt_titles.slice(0, 3).join(" · "))}</div>` : ""}
+            <div class="chips"><span class="pill ${s.status}">${esc(s.status)}</span><span class="pill source plain">${esc(sourceName(s.source))}</span>
+              ${s.monitored ? `<span class="pill ok plain">Monitored</span>` : `<span class="pill plain">Unmonitored</span>`}</div>
+            ${progressBar(have, downloadable.length, st.cls)}
+          </div>
+          <div class="facts">
+            ${s.authors.length ? `<div><b>Author</b><span>${esc(s.authors.join(", "))}</span></div>` : ""}
+            ${s.artists.length ? `<div><b>Artist</b><span>${esc(s.artists.join(", "))}</span></div>` : ""}
+            <div><b>Chapters</b><span>${s.chapters.length}${s.chapters.length - downloadable.length ? ` (${s.chapters.length - downloadable.length} locked)` : ""}</span></div>
+            ${latest ? `<div><b>Latest</b><span>Ch. ${num(latest.number)} · ${ago(latest.published_at)}</span></div>` : ""}
+            <div><b>Last checked</b><span>${ago(s.last_checked_at)}</span></div>
+            <div><b>Folder</b><span>${esc(s.folder || "")}</span></div>
+          </div>
+          ${s.description ? `<div class="desc clamp" id="desc">${esc(s.description)}</div><button class="link-btn desc-more" id="descMore" hidden>Show more</button>` : ""}
+          ${s.genres.length ? `<div class="tags" style="margin-top:12px">${s.genres.map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
+        </div>
+      </div>`;
+  };
+
   view.innerHTML = `
     <div class="toolbar">
-      <button class="tbtn" id="refresh"><span class="i">⟳</span>Refresh</button>
-      <button class="tbtn" id="dlMissing"><span class="i">⇣</span>Download Missing</button>
-      <button class="tbtn" id="queueSel" disabled><span class="i">☑</span>Download Selected</button>
+      <button class="tbtn" id="refresh">${icon("refresh")}Refresh</button>
+      <button class="tbtn" id="dlMissing">${icon("download")}Download Missing</button>
+      <div class="sep"></div>
+      <button class="tbtn" id="monToggle">${icon("bookmark")}<span id="monLabel"></span></button>
       <div class="spacer"></div>
-      ${s.url ? `<a class="tbtn" href="${esc(s.url)}" target="_blank" rel="noopener"><span class="i">↗</span>Open on site</a>` : ""}
-      <button class="tbtn" id="del"><span class="i">🗑</span>Delete</button>
+      ${s.url ? `<a class="tbtn" href="${esc(s.url)}" target="_blank" rel="noopener">${icon("external")}Open Site</a>` : ""}
+      <button class="tbtn" id="del">${icon("trash")}Delete</button>
     </div>
-    <div class="hero">
-      <div class="backdrop" style="background-image:url('${s.cover}')"></div>
-      <div class="inner">
-        <div class="cover" style="background-image:url('${s.cover}')"></div>
-        <div>
-          <h1><button class="monitor-toggle ${s.monitored ? "on" : ""}" id="mon" title="${s.monitored ? "Monitored: new chapters download automatically" : "Not monitored"}">${s.monitored ? "◉" : "○"}</button>${esc(s.title)}</h1>
-          <div class="facts">
-            <span><span class="pill ${s.status}">${s.status}</span></span>
-            <span><span class="pill source">${esc(sourceName(s.source))}</span></span>
-            ${s.authors.length ? `<span><b>Author</b>${esc(s.authors.join(", "))}</span>` : ""}
-            ${s.artists.length ? `<span><b>Artist</b>${esc(s.artists.join(", "))}</span>` : ""}
-            <span><b>Chapters</b>${counts.downloaded || 0} / ${downloadable} downloaded</span>
-            ${counts.skipped ? `<span><b>Locked</b>${counts.skipped}</span>` : ""}
-            <span><b>Checked</b>${ago(s.last_checked_at)}</span>
-            <span><b>Folder</b>${esc(s.folder || "")}</span>
-          </div>
-          ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ""}
-          ${s.genres.length ? `<div class="tags">${s.genres.map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
-        </div>
+    <section class="hero" id="hero"></section>
+    <div class="page">
+      <div class="chapter-tools">
+        <div class="seg" id="chFilter" role="group" aria-label="Show chapters"></div>
+        <div class="spacer"></div>
+        <button class="btn small ghost" id="expandAll">Expand all</button>
       </div>
+      <div id="groups"></div>
     </div>
-    <div class="content">
-      <table class="list" id="chapters">
-        <thead><tr>
-          <th style="width:28px"><input type="checkbox" id="selAll"></th>
-          <th>#</th><th>Title</th><th>Released</th><th>Status</th><th></th>
-        </tr></thead>
-        <tbody>${s.chapters.map(chapterRow).join("") || `<tr><td colspan="6" class="muted">No chapters found.</td></tr>`}</tbody>
-      </table>
-    </div>`;
+    <div class="selection-bar" id="selBar" hidden></div>`;
 
-  const selected = () => [...view.querySelectorAll("tbody input[type=checkbox]:checked")].map(c => +c.value);
-  const updateSel = () => { $("#queueSel").disabled = !selected().length; };
-  view.querySelectorAll("tbody input[type=checkbox]").forEach(c => c.onchange = updateSel);
-  $("#selAll").onchange = e => { view.querySelectorAll("tbody input[type=checkbox]:not(:disabled)").forEach(c => (c.checked = e.target.checked)); updateSel(); };
-  $("#queueSel").onclick = async () => {
-    const r = await api("/chapters/queue", { method: "POST", body: { ids: selected(), queue: true } });
-    toast(`Queued ${r.changed} chapter(s)`, "success");
-    seriesDetail(id);
+  const renderHeader = () => {
+    $("#hero").innerHTML = header();
+    $("#monLabel").textContent = s.monitored ? "Unmonitor" : "Monitor";
+    const d = $("#desc");
+    if (d && d.scrollHeight > d.clientHeight + 4) {
+      $("#descMore").hidden = false;
+      $("#descMore").onclick = e => { d.classList.toggle("clamp"); e.target.textContent = d.classList.contains("clamp") ? "Show more" : "Show less"; };
+    }
+    $("#mon").onclick = toggleMonitor;
   };
-  view.querySelectorAll("[data-q]").forEach(b => b.onclick = async () => {
-    const queue = b.dataset.q === "1";
-    await api("/chapters/queue", { method: "POST", body: { ids: [+b.dataset.id], queue } });
-    seriesDetail(id);
+
+  const renderChapters = () => {
+    const f = chFilters[ui.chFilter][1];
+    const counts = Object.fromEntries(Object.entries(chFilters).map(([k, [, fn]]) => [k, s.chapters.filter(fn).length]));
+    $("#chFilter").innerHTML = Object.entries(chFilters).filter(([k]) => k === "all" || counts[k] || k === ui.chFilter)
+      .map(([k, [label]]) => `<button data-chf="${k}" class="${ui.chFilter === k ? "on" : ""}">${label} <span class="count">${counts[k]}</span></button>`).join("");
+    const groups = chapterGroups(s.chapters);
+    if (!openGroups[id]) openGroups[id] = new Set([groups[0]?.key]);
+    const open = openGroups[id];
+    const html = groups.map(g => {
+      const items = g.items.filter(f);
+      if (!items.length && ui.chFilter !== "all") return "";
+      const avail = g.items.filter(c => !c.locked);
+      const have = avail.filter(c => c.state === "downloaded").length;
+      const cls = avail.some(c => c.state === "queued" || c.state === "downloading") ? "active" : avail.some(c => c.state === "failed") ? "failed"
+        : have >= avail.length ? "complete" : s.monitored ? "missing" : "unmonitored";
+      const isOpen = open.has(g.key) || groups.length === 1 || (ui.chFilter !== "all");
+      const missingIds = avail.filter(c => c.state === "missing" || c.state === "failed").map(c => c.id);
+      return `<section class="group ${isOpen ? "open" : ""}" data-group="${g.key}">
+        <div class="group-head" role="button" tabindex="0" aria-expanded="${isOpen}">
+          ${icon("chevron", "chev")}<h3>${esc(g.label)}</h3>
+          <span class="muted small hide-sm">${plural(items.length, "chapter")}</span>
+          <div class="spacer"></div>
+          ${progressBar(have, avail.length, cls)}
+          ${missingIds.length ? `<button class="btn small icon" data-dlgroup="${missingIds.join(",")}" title="Download ${missingIds.length} missing in this group" aria-label="Download missing in this group">${icon("download")}</button>` : ""}
+        </div>
+        <div class="group-body">${items.length ? `<table class="list">
+          <thead><tr><th class="chk"><input type="checkbox" data-selgroup="${g.key}" aria-label="Select all in group"></th><th class="num">#</th><th>Title</th><th class="hide-sm">Released</th><th>Status</th><th class="act"></th></tr></thead>
+          <tbody>${items.map(chapterRow).join("")}</tbody></table>` : `<p class="muted" style="padding:14px">No chapters here.</p>`}</div>
+      </section>`;
+    }).join("");
+    $("#groups").innerHTML = html || (s.chapters.length ? emptyState("filter", `No ${chFilters[ui.chFilter][0].toLowerCase()} chapters`) : emptyState("book", "No chapters found", "Use Refresh to index the series again."));
+    renderSelection();
+  };
+
+  const chapterRow = c => {
+    const label = c.locked && (c.state === "skipped" || c.state === "missing") ? "locked" : c.state;
+    const action = c.state === "queued" ? `<button class="btn small icon ghost" data-q="0" data-id="${c.id}" title="Remove from queue" aria-label="Remove from queue">${icon("x")}</button>`
+      : c.state === "downloading" ? `<span class="spinner"></span>`
+      : c.locked ? `<span class="faint" title="Locked on the site">${icon("lock")}</span>`
+      : `<button class="btn small icon ghost" data-q="1" data-id="${c.id}" title="${c.state === "downloaded" ? "Download again" : "Download"}" aria-label="Download">${icon(c.state === "downloaded" ? "refresh" : "download")}</button>`;
+    const title = c.title || `Chapter ${num(c.number)}`;
+    return `<tr class="${selected.has(c.id) ? "selected" : ""}">
+      <td class="chk"><input type="checkbox" value="${c.id}" ${c.locked ? "disabled" : ""} ${selected.has(c.id) ? "checked" : ""} aria-label="Select chapter ${num(c.number)}"></td>
+      <td class="num">${num(c.number)}</td>
+      <td><div class="ch-title">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(title)}</a>` : esc(title)}</div>
+        ${c.error && c.state !== "downloaded" ? `<div class="err-text" title="${esc(c.error)}">${esc(c.error.slice(0, 160))}</div>` : ""}
+        ${c.file_path ? `<div class="ch-sub hide-sm">${esc(c.file_path.split("/").pop())}${c.page_count ? ` · ${c.page_count} pages` : ""}</div>` : ""}
+        <div class="ch-sub show-sm">${fmtDate(c.published_at)}</div></td>
+      <td class="hide-sm muted nowrap">${fmtDate(c.published_at)}</td>
+      <td><span class="pill ${label}">${label}</span></td>
+      <td class="act">${action}</td>
+    </tr>`;
+  };
+
+  const renderSelection = () => {
+    const bar = $("#selBar");
+    bar.hidden = !selected.size;
+    bar.innerHTML = `<b>${selected.size}</b> selected
+      <button class="btn small primary" id="selDl">${icon("download")} Download</button>
+      <button class="btn small" id="selUnq">Unqueue</button>
+      <button class="btn small icon ghost" id="selClear" aria-label="Clear selection">${icon("x")}</button>`;
+    $("#selDl").onclick = () => queue([...selected], true);
+    $("#selUnq").onclick = () => queue([...selected], false);
+    $("#selClear").onclick = () => { selected.clear(); renderChapters(); };
+  };
+
+  const reload = async () => {
+    s = await api(`/series/${id}`);
+    if (!stillOn(hash)) return;
+    renderHeader();
+    renderChapters();
+  };
+  const queue = async (ids, on) => {
+    try {
+      const r = await api("/chapters/queue", { method: "POST", body: { ids, queue: on } });
+      toast(on ? `Queued ${plural(r.changed, "chapter")}` : `Removed ${plural(r.changed, "chapter")} from the queue`, "success");
+      selected.clear();
+      await reload();
+    } catch (e) { toast(e.message, "error"); }
+  };
+  async function toggleMonitor() {
+    s = await api(`/series/${id}`, { method: "PATCH", body: { monitored: !s.monitored } });
+    libraryCache.at = 0;
+    toast(s.monitored ? "Monitoring: new chapters will download automatically" : "No longer monitored");
+    renderHeader();
+    renderChapters();
+  }
+
+  // One delegated handler for the whole chapter area.
+  $("#groups").addEventListener("click", e => {
+    const t = e.target;
+    const dl = t.closest("[data-dlgroup]");
+    if (dl) { e.stopPropagation(); return queue(dl.dataset.dlgroup.split(",").map(Number), true); }
+    const q = t.closest("[data-q]");
+    if (q) return queue([+q.dataset.id], q.dataset.q === "1");
+    const head = t.closest(".group-head");
+    if (head) {
+      const g = head.parentElement;
+      g.classList.toggle("open");
+      head.setAttribute("aria-expanded", g.classList.contains("open"));
+      const set = openGroups[id];
+      g.classList.contains("open") ? set.add(g.dataset.group) : set.delete(g.dataset.group);
+    }
   });
-  $("#mon").onclick = async () => { await api(`/series/${id}`, { method: "PATCH", body: { monitored: !s.monitored } }); seriesDetail(id); };
+  $("#groups").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("group-head")) { e.preventDefault(); e.target.click(); } });
+  $("#groups").addEventListener("change", e => {
+    const t = e.target;
+    if (t.dataset.selgroup) {
+      $$("tbody input[type=checkbox]:not(:disabled)", t.closest(".group")).forEach(c => { c.checked = t.checked; t.checked ? selected.add(+c.value) : selected.delete(+c.value); c.closest("tr").classList.toggle("selected", t.checked); });
+    } else if (t.type === "checkbox") {
+      t.checked ? selected.add(+t.value) : selected.delete(+t.value);
+      t.closest("tr").classList.toggle("selected", t.checked);
+    }
+    renderSelection();
+  });
+  $("#chFilter").onclick = e => { const b = e.target.closest("[data-chf]"); if (b) { ui.chFilter = b.dataset.chf; saveUi(); renderChapters(); } };
+  $("#expandAll").onclick = e => {
+    const all = $$(".group", $("#groups"));
+    const expand = all.some(g => !g.classList.contains("open"));
+    all.forEach(g => { g.classList.toggle("open", expand); expand ? openGroups[id].add(g.dataset.group) : openGroups[id].delete(g.dataset.group); });
+    e.target.textContent = expand ? "Collapse all" : "Expand all";
+  };
+  $("#monToggle").onclick = toggleMonitor;
   $("#refresh").onclick = async e => {
-    e.currentTarget.disabled = true;
+    const b = e.currentTarget;
+    b.disabled = true; b.classList.add("spin");
     try {
       const r = await api(`/series/${id}/refresh`, { method: "POST" });
-      toast(r.new_chapters ? `${r.new_chapters} new chapter(s) found` : "No new chapters", "success");
+      toast(r.new_chapters ? `Found ${plural(r.new_chapters, "new chapter")}` : "No new chapters", "success");
+      await reload();
     } catch (err) { toast(err.message, "error"); }
-    seriesDetail(id);
+    b.disabled = false; b.classList.remove("spin");
   };
   $("#dlMissing").onclick = async () => {
     const r = await api(`/series/${id}/download-missing`, { method: "POST" });
-    toast(`Queued ${r.queued} chapter(s)`, "success");
-    seriesDetail(id);
+    toast(r.queued ? `Queued ${plural(r.queued, "chapter")}` : "Nothing missing to download", "success");
+    await reload();
   };
-  $("#del").onclick = () => modal(`
-    <h3>Delete ${esc(s.title)}?</h3>
-    <p>This removes the series from the library.</p>
-    <label><input type="checkbox" id="delFiles"> Also delete downloaded files (${esc(s.folder || "")})</label>
-    <div class="row"><button class="btn" data-close>Cancel</button><button class="btn danger" id="doDel">Delete</button></div>`,
-    (bg, close) => {
-      bg.querySelector("[data-close]").onclick = close;
-      bg.querySelector("#doDel").onclick = async () => {
-        await api(`/series/${id}?delete_files=${bg.querySelector("#delFiles").checked}`, { method: "DELETE" });
-        close();
-        toast(`Deleted ${s.title}`);
-        location.hash = "#/";
-      };
+  $("#del").onclick = async () => {
+    const r = await confirmDialog({
+      title: `Delete ${s.title}?`, ok: "Delete", danger: true,
+      text: "The series and its chapter list are removed from ManhuaScraper.",
+      extra: `<label class="check-row"><input type="checkbox" id="delFiles"><span>Also delete the CBZ files ManhuaScraper downloaded<br><span class="muted small">${esc(s.folder || "")}</span></span></label>`,
     });
+    if (!r) return;
+    await api(`/series/${id}?delete_files=${!!r.delFiles}`, { method: "DELETE" });
+    libraryCache.at = 0;
+    toast(`Deleted ${s.title}`);
+    location.hash = "#/";
+  };
 
-  // Live-update while chapters are queued or downloading.
-  if (counts.queued || counts.downloading) every(4000, async () => {
-    if (location.hash !== `#/series/${id}`) return;
-    const fresh = await api(`/series/${id}`);
-    const tbody = $("#chapters tbody");
-    if (tbody && fresh.chapters.some((c, i) => c.state !== s.chapters[i]?.state)) seriesDetail(id);
+  renderHeader();
+  renderChapters();
+
+  // Live-update while chapters of this series are queued or downloading.
+  every(3000, async () => {
+    if (!stillOn(hash) || !s.chapters.some(c => c.state === "queued" || c.state === "downloading")) return;
+    const fresh = await api(`/series/${id}`).catch(() => null);
+    if (!fresh || !stillOn(hash)) return;
+    const changed = fresh.chapters.length !== s.chapters.length || fresh.chapters.some((c, i) => c.state !== s.chapters[i].state);
+    s = fresh;
+    if (changed) { renderHeader(); renderChapters(); }
   });
 }
 
-function chapterRow(c) {
-  const label = c.locked && c.state === "skipped" ? "locked" : c.state;
-  const action = c.state === "queued"
-    ? `<button class="btn small" data-q="0" data-id="${c.id}" title="Remove from queue">✕</button>`
-    : c.state === "downloading" ? `<span class="spinner"></span>`
-    : c.locked ? ""
-    : `<button class="btn small" data-q="1" data-id="${c.id}" title="${c.state === "downloaded" ? "Download again" : "Download"}">⇣</button>`;
-  return `<tr>
-    <td><input type="checkbox" value="${c.id}" ${c.locked ? "disabled" : ""}></td>
-    <td class="num">${num(c.number)}</td>
-    <td>${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || "Chapter " + num(c.number))}</a>` : esc(c.title || "")}
-        ${c.error ? `<div class="small lvl-error" title="${esc(c.error)}">${esc(c.error.slice(0, 140))}</div>` : ""}
-        ${c.file_path ? `<div class="small muted">${esc(c.file_path)}${c.page_count ? ` · ${c.page_count} pages` : ""}</div>` : ""}</td>
-    <td class="muted">${fmtDate(c.published_at)}</td>
-    <td><span class="pill ${c.state}">${label}</span></td>
-    <td class="act">${action}</td>
-  </tr>`;
-}
+// ================================================================== activity
 
-// ------------------------------------------------------------------ activity
+const activityTabs = active => `<div class="seg" role="tablist">
+  <a href="#/activity/queue" class="${active === "queue" ? "on" : ""}">${icon("download")} Queue</a>
+  <a href="#/activity/history" class="${active === "history" ? "on" : ""}">${icon("clock")} History</a></div>`;
 
-async function activity() {
+async function queuePage() {
+  const hash = location.hash;
+  view.innerHTML = `
+    <div class="toolbar">
+      <button class="tbtn" id="rf">${icon("refresh")}Refresh</button>
+      <button class="tbtn" id="chk">${icon("search")}Check for New</button>
+      <div class="spacer"></div>${activityTabs("queue")}
+    </div>
+    <div class="page" id="act"></div>`;
   const draw = async () => {
-    const q = await api("/queue");
+    const [q, lib] = await Promise.all([api("/queue"), getLibrary()]);
+    if (location.hash !== hash) return;
     const cur = q.current;
     const pct = cur && cur.total ? Math.round((100 * cur.done) / cur.total) : 0;
+    const curSeries = cur && q.items.find(i => i.id === cur.chapter_id);
+    const coverOf = sid => lib.find(x => x.id === sid)?.cover || `/api/series/${sid}/cover`;
     $("#act").innerHTML = `
-      <h3>Downloading</h3>
-      ${cur ? `<table class="list"><tr><td><a href="#/series/${q.items.find(i => i.id === cur.chapter_id)?.series_id || ""}">${esc(cur.series_title)}</a></td><td>${esc(cur.chapter_name)}</td>
-        <td style="width:40%"><div class="progress"><span style="width:${pct}%"></span></div></td><td class="muted small">${cur.done} / ${cur.total || "?"} pages</td></tr></table>`
-        : `<p class="muted">Nothing downloading right now.</p>`}
-      <h3>Queue <span class="muted small">(${q.total})</span></h3>
-      ${q.items.length ? `<table class="list"><thead><tr><th>Series</th><th>Chapter</th><th>Status</th><th>Queued</th><th></th></tr></thead><tbody>
-        ${q.items.map(i => `<tr><td><a href="#/series/${i.series_id}">${esc(i.series_title)}</a></td><td>${num(i.number)} ${i.title ? `<span class="muted">${esc(i.title)}</span>` : ""}
-          ${i.error ? `<div class="small lvl-warning">Retrying: ${esc(i.error.slice(0, 120))}</div>` : ""}</td>
-          <td><span class="pill ${i.state}">${i.state}</span></td><td class="muted small"></td>
-          <td class="act">${i.state === "queued" ? `<button class="btn small" data-rm="${i.id}">✕</button>` : ""}</td></tr>`).join("")}
-        </tbody></table>${q.total > q.items.length ? `<p class="muted small">…and ${q.total - q.items.length} more</p>` : ""}` : `<p class="muted">The queue is empty.</p>`}
-      ${q.failed.length ? `<h3>Failed</h3><table class="list"><tbody>
-        ${q.failed.map(i => `<tr><td><a href="#/series/${i.series_id}">${esc(i.series_title)}</a></td><td>${num(i.number)}</td>
-          <td class="small lvl-error">${esc((i.error || "").slice(0, 200))}</td><td class="act"><button class="btn small" data-retry="${i.id}">Retry</button></td></tr>`).join("")}
-        </tbody></table>` : ""}`;
-    view.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { await api("/chapters/queue", { method: "POST", body: { ids: [+b.dataset.rm], queue: false } }); draw(); });
-    view.querySelectorAll("[data-retry]").forEach(b => b.onclick = async () => { await api("/chapters/queue", { method: "POST", body: { ids: [+b.dataset.retry], queue: true } }); draw(); });
+      <h2 class="section">Downloading now</h2>
+      ${cur ? `<div class="card now">
+          <div class="art">${curSeries ? cover(coverOf(curSeries.series_id), cur.series_title) : ""}</div>
+          <div style="min-width:0">
+            <div style="font-weight:650">${curSeries ? `<a href="#/series/${curSeries.series_id}">${esc(cur.series_title)}</a>` : esc(cur.series_title)}</div>
+            <div class="muted">${esc(cur.chapter_name)}</div>
+            <div class="progress active"><span style="width:${pct}%"></span></div>
+            <div class="muted small">${cur.done} of ${cur.total || "?"} pages · ${pct}%</div>
+          </div></div>`
+        : `<div class="card" style="padding:18px" ><span class="muted">Nothing is downloading right now.</span></div>`}
+      <h2 class="section">Queue <span class="faint">(${q.total})</span></h2>
+      ${q.items.length ? `<div class="table-wrap"><table class="list">
+        <thead><tr><th>Series</th><th class="num">#</th><th class="hide-sm">Title</th><th>Status</th><th class="act"></th></tr></thead><tbody>
+        ${q.items.map(i => `<tr>
+          <td><a class="poster-cell" href="#/series/${i.series_id}">${cover(coverOf(i.series_id), i.series_title)}<span>${esc(i.series_title)}</span></a></td>
+          <td class="num">${num(i.number)}</td>
+          <td class="hide-sm">${esc(i.title || "")}${i.error ? `<div class="err-text">Retrying: ${esc(i.error.slice(0, 120))}</div>` : ""}</td>
+          <td><span class="pill ${i.state}">${i.state}</span></td>
+          <td class="act">${i.state === "queued" ? `<button class="btn small icon ghost" data-rm="${i.id}" aria-label="Remove from queue" title="Remove from queue">${icon("x")}</button>` : `<span class="spinner"></span>`}</td></tr>`).join("")}
+        </tbody></table></div>${q.total > q.items.length ? `<p class="muted small">…and ${q.total - q.items.length} more</p>` : ""}`
+        : `<div class="card">${emptyState("check", "The queue is empty", "Chapters you download, and new chapters of monitored series, show up here.")}</div>`}
+      ${q.failed.length ? `<h2 class="section" style="display:flex;align-items:center;gap:10px">Failed <span class="faint">(${q.failed.length})</span><span style="flex:1"></span><button class="btn small" id="retryAll">${icon("refresh")} Retry all</button></h2>
+        <div class="table-wrap"><table class="list"><tbody>
+        ${q.failed.map(i => `<tr><td><a href="#/series/${i.series_id}">${esc(i.series_title)}</a> <span class="muted">· Ch. ${num(i.number)}</span>
+          <div class="err-text">${esc((i.error || "").slice(0, 220))}</div></td>
+          <td class="act"><button class="btn small" data-retry="${i.id}">Retry</button></td></tr>`).join("")}
+        </tbody></table></div>` : ""}`;
+    $$("[data-rm]").forEach(b => b.onclick = async () => { await api("/chapters/queue", { method: "POST", body: { ids: [+b.dataset.rm], queue: false } }); draw(); });
+    $$("[data-retry]").forEach(b => b.onclick = async () => { await api("/chapters/queue", { method: "POST", body: { ids: [+b.dataset.retry], queue: true } }); draw(); });
+    if ($("#retryAll")) $("#retryAll").onclick = async () => { const r = await api("/chapters/queue", { method: "POST", body: { ids: q.failed.map(i => i.id), queue: true } }); toast(`Queued ${plural(r.changed, "chapter")} again`, "success"); draw(); };
   };
-  view.innerHTML = `<div class="toolbar"><button class="tbtn" id="rf"><span class="i">⟳</span>Refresh</button>
-    <button class="tbtn" id="chk"><span class="i">⌕</span>Check for new chapters</button></div><div class="content" id="act"></div>`;
   $("#rf").onclick = draw;
-  $("#chk").onclick = async () => { await api("/system/check-now", { method: "POST" }); toast("Checking all monitored series"); };
+  $("#chk").onclick = async () => { await api("/system/check-now", { method: "POST" }); toast("Checking all monitored series for new chapters"); };
   await draw();
-  every(2000, () => location.hash === "#/activity" && draw());
+  every(2000, () => location.hash === hash && draw());
 }
 
-// ------------------------------------------------------------------ history
-
-async function history() {
-  const events = await api("/history?limit=300");
-  view.innerHTML = `<div class="content">
-    ${events.length ? `<table class="list"><thead><tr><th>When</th><th>Event</th><th>Details</th></tr></thead><tbody>
-      ${events.map(e => `<tr><td class="muted small" style="white-space:nowrap" title="${esc(fmtDate(e.at, true))}">${ago(e.at)}</td>
-        <td><span class="lvl-${e.level}">●</span> ${esc(e.kind)}</td>
-        <td>${e.series_id ? `<a href="#/series/${e.series_id}">${esc(e.message)}</a>` : esc(e.message)}</td></tr>`).join("")}
-    </tbody></table>` : `<div class="empty"><h2>No history yet</h2></div>`}</div>`;
-}
-
-// ------------------------------------------------------------------ settings
-
-async function settings() {
-  const [s, sources, st] = await Promise.all([api("/settings"), getSources(), api("/status")]);
+async function historyPage() {
+  const events = await api("/history?limit=500");
+  let level = "all";
   view.innerHTML = `
-    <div class="toolbar"><button class="tbtn" id="save"><span class="i">💾</span>Save Changes</button></div>
-    <div class="content" style="max-width:900px">
-      <h3>Monitoring</h3>
-      <label class="field"><span>Check for new chapters every</span>
-        <span><input type="number" id="interval" min="5" value="${s.check_interval_minutes}" style="width:100px"> minutes</span></label>
-      <label class="field"><span>Last check</span><span class="muted">${st.last_check ? fmtDate(st.last_check, true) : "not yet"} · next ${st.next_check ? ago(st.next_check) : "soon"}</span></label>
-      <h3>Downloads</h3>
-      <label class="field"><span>Retry failed downloads</span><span><input type="checkbox" id="retry" ${s.retry_failed ? "checked" : ""}></span></label>
-      <label class="field"><span>Attempts per chapter</span><input type="number" id="maxRetries" min="1" max="10" value="${s.max_retries}" style="width:100px"></label>
-      <h3>Folders</h3>
-      <label class="field"><span>Library</span><code>${esc(s.library_dir)}</code></label>
-      <small class="muted">Set with the MANHUASCRAPER_LIBRARY environment variable (a volume in Docker). Point Komga or Kavita at this folder.</small>
-      <label class="field" style="margin-top:12px"><span>App data</span><code>${esc(s.data_dir)}</code></label>
-      <h3>Sources</h3>
-      <table class="list"><tbody>${sources.map(x => `<tr><td>${esc(x.name)}</td><td class="muted">${esc(x.key)}</td><td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.url)}</a></td></tr>`).join("")}</tbody></table>
-      <p class="muted small">ManhuaScraper ${esc(st.version)}</p>
+    <div class="toolbar"><button class="tbtn" id="rf">${icon("refresh")}Refresh</button><div class="spacer"></div>${activityTabs("history")}</div>
+    <div class="page">
+      <div class="chapter-tools"><div class="seg" id="lvl"></div></div>
+      <div id="hist"></div>
     </div>`;
+  const levelIcon = { error: "alert", warning: "alert", success: "check", info: "clock" };
+  const render = () => {
+    const counts = events.reduce((a, e) => ((a[e.level] = (a[e.level] || 0) + 1), a), {});
+    $("#lvl").innerHTML = ["all", "info", "success", "warning", "error"].filter(l => l === "all" || counts[l])
+      .map(l => `<button data-lvl="${l}" class="${level === l ? "on" : ""}">${l === "all" ? "All" : l[0].toUpperCase() + l.slice(1)} <span class="count">${l === "all" ? events.length : counts[l]}</span></button>`).join("");
+    const list = events.filter(e => level === "all" || e.level === level);
+    $("#hist").innerHTML = list.length ? `<div class="table-wrap"><table class="list">
+      <thead><tr><th style="width:36px"></th><th>Event</th><th class="hide-sm">Type</th><th class="act">When</th></tr></thead><tbody>
+      ${list.map(e => `<tr>
+        <td class="lvl-${e.level}">${icon(levelIcon[e.level] || "clock")}</td>
+        <td>${e.series_id ? `<a href="#/series/${e.series_id}" style="color:var(--text)">${esc(e.message)}</a>` : esc(e.message)}</td>
+        <td class="hide-sm muted nowrap">${esc(e.kind.replace(/[_-]/g, " "))}</td>
+        <td class="act muted small" title="${esc(fmtDate(e.at, true))}">${ago(e.at)}</td></tr>`).join("")}
+      </tbody></table></div>` : emptyState("clock", "No history yet", "Adds, downloads, new chapters and errors are logged here.");
+  };
+  $("#lvl").onclick = e => { const b = e.target.closest("[data-lvl]"); if (b) { level = b.dataset.lvl; render(); } };
+  $("#rf").onclick = () => route();
+  render();
+}
+
+// ================================================================== wanted
+
+async function wantedPage(kind, page = 1) {
+  page = typeof page === "number" ? page : 1;
+  const hash = location.hash;
+  const size = 50;
+  const data = await api(`/wanted?kind=${kind}&page=${page}&page_size=${size}`);
+  const pages = Math.max(1, Math.ceil(data.total / size));
+  const selected = new Set();
+  view.innerHTML = `
+    <div class="toolbar">
+      <button class="tbtn" id="dlSel" disabled>${icon("download")}Download Selected</button>
+      <button class="tbtn" id="dlAll" ${data.total ? "" : "disabled"}>${icon("download")}Download All${data.total ? ` (${data.total})` : ""}</button>
+      <div class="spacer"></div>
+      <div class="seg"><a href="#/wanted/missing" class="${kind === "missing" ? "on" : ""}">Missing</a><a href="#/wanted/failed" class="${kind === "failed" ? "on" : ""}">Failed</a></div>
+    </div>
+    <div class="page">
+      <p class="muted" style="margin-top:0">${kind === "missing" ? "Chapters of monitored series that are on the site but not downloaded yet." : "Chapters of monitored series whose download failed after every retry."}</p>
+      ${data.items.length ? `<div class="table-wrap"><table class="list">
+        <thead><tr><th class="chk"><input type="checkbox" id="selAll" aria-label="Select all"></th><th>Series</th><th class="num">#</th><th class="hide-sm">Title</th><th class="hide-sm">Released</th><th class="act"></th></tr></thead>
+        <tbody>${data.items.map(c => `<tr>
+          <td class="chk"><input type="checkbox" value="${c.id}" aria-label="Select"></td>
+          <td><a href="#/series/${c.series_id}">${esc(c.series_title)}</a>${c.error ? `<div class="err-text">${esc(c.error.slice(0, 160))}</div>` : ""}</td>
+          <td class="num">${num(c.number)}</td>
+          <td class="hide-sm">${esc(c.title || "")}</td>
+          <td class="hide-sm muted nowrap">${fmtDate(c.published_at)}</td>
+          <td class="act"><button class="btn small icon ghost" data-dl="${c.id}" aria-label="Download" title="Download">${icon("download")}</button></td></tr>`).join("")}
+        </tbody></table></div>
+        ${pages > 1 ? `<div class="pager"><button class="btn small" id="prev" ${page <= 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${pages}</span><button class="btn small" id="next" ${page >= pages ? "disabled" : ""}>Next</button></div>` : ""}`
+        : emptyState("check", kind === "missing" ? "Nothing missing" : "No failed downloads", kind === "missing" ? "Every monitored chapter is downloaded or queued." : "")}
+    </div>`;
+  const queue = async ids => {
+    const r = await api("/chapters/queue", { method: "POST", body: { ids, queue: true } });
+    toast(`Queued ${plural(r.changed, "chapter")}`, "success");
+    if (location.hash === hash) wantedPage(kind, page);
+  };
+  const upd = () => { $("#dlSel").disabled = !selected.size; };
+  view.onchange = e => {
+    const t = e.target;
+    if (t.id === "selAll") $$("tbody input[type=checkbox]").forEach(c => { c.checked = t.checked; t.checked ? selected.add(+c.value) : selected.delete(+c.value); });
+    else if (t.type === "checkbox") t.checked ? selected.add(+t.value) : selected.delete(+t.value);
+    upd();
+  };
+  view.onclick = e => { const b = e.target.closest("[data-dl]"); if (b) queue([+b.dataset.dl]); };
+  $("#dlSel").onclick = () => queue([...selected]);
+  $("#dlAll").onclick = async () => {
+    const ok = await confirmDialog({ title: "Download all?", text: `Queue all ${plural(data.total, "chapter")} for download?`, ok: "Queue all" });
+    if (!ok) return;
+    const all = await api(`/wanted?kind=${kind}&page=1&page_size=500`);
+    let ids = all.items.map(c => c.id);
+    for (let p = 2; p <= Math.ceil(all.total / 500); p++) ids = ids.concat((await api(`/wanted?kind=${kind}&page=${p}&page_size=500`)).items.map(c => c.id));
+    queue(ids);
+  };
+  if ($("#prev")) { $("#prev").onclick = () => wantedPage(kind, page - 1); $("#next").onclick = () => wantedPage(kind, page + 1); }
+}
+
+// ================================================================== settings
+
+async function settingsPage() {
+  const [s, st] = await Promise.all([api("/settings"), api("/status")]);
+  const row = (name, ctl, help = "") => `<div class="setting"><div class="name">${name}</div><div class="ctl">${ctl}</div>${help ? `<div class="help">${help}</div>` : ""}</div>`;
+  view.innerHTML = `
+    <div class="toolbar"><button class="tbtn" id="save" disabled>${icon("save")}Save Changes</button><div class="spacer"></div>
+      <div class="seg"><a href="#/settings" class="on">Settings</a><a href="#/system">System</a></div></div>
+    <div class="page page-narrow">
+      <form id="form">
+      <div class="card"><div class="card-head"><h3>Monitoring</h3></div><div class="card-body">
+        ${row("Check for new chapters every", `<input class="input" type="number" name="check_interval_minutes" min="5" value="${s.check_interval_minutes}" style="width:110px"> <span class="muted">minutes</span>`,
+          `Monitored series are checked on this schedule. Last check ${st.last_check ? ago(st.last_check) : "not yet"}, next ${st.next_check ? ago(st.next_check) : "soon"}.`)}
+      </div></div>
+      <div class="card"><div class="card-head"><h3>Downloads</h3></div><div class="card-body">
+        ${row("Retry failed downloads", `<label class="switch"><input type="checkbox" name="retry_failed" ${s.retry_failed ? "checked" : ""}><span></span></label>`, "Put a chapter back in the queue when a page fails to download.")}
+        ${row("Attempts per chapter", `<input class="input" type="number" name="max_retries" min="1" max="10" value="${s.max_retries}" style="width:110px">`, "After this many failed attempts the chapter is marked failed.")}
+      </div></div>
+      </form>
+      <div class="card"><div class="card-head"><h3>Interface</h3><span class="muted small">Saved in this browser</span></div><div class="card-body">
+        ${row("Theme", `<div class="seg" id="theme">${[["dark", "Dark"], ["light", "Light"], ["auto", "System"]].map(([k, l]) => `<button type="button" data-theme-opt="${k}" class="${ui.theme === k ? "on" : ""}">${l}</button>`).join("")}</div>`)}
+        ${row("Library view", `<div class="seg" id="libv">${[["posters", "Posters"], ["overview", "Overview"], ["table", "Table"]].map(([k, l]) => `<button type="button" data-libv="${k}" class="${ui.libView === k ? "on" : ""}">${l}</button>`).join("")}</div>`)}
+        ${row("Poster size", `<div class="seg" id="psize">${[["s", "Small"], ["m", "Medium"], ["l", "Large"]].map(([k, l]) => `<button type="button" data-psize="${k}" class="${ui.posterSize === k ? "on" : ""}">${l}</button>`).join("")}</div>`)}
+      </div></div>
+      <div class="card"><div class="card-head"><h3>Folders</h3></div><div class="card-body">
+        ${row("Library", `<code>${esc(s.library_dir)}</code>`, "Set with MANHUASCRAPER_LIBRARY (a volume in Docker). Point Komga or Kavita at this folder.")}
+        ${row("App data", `<code>${esc(s.data_dir)}</code>`, "Database and settings. Set with MANHUASCRAPER_DATA.")}
+      </div></div>
+    </div>`;
+  const form = $("#form");
+  form.oninput = () => { $("#save").disabled = false; };
   $("#save").onclick = async () => {
     try {
-      await api("/settings", { method: "PUT", body: { check_interval_minutes: +$("#interval").value, retry_failed: $("#retry").checked, max_retries: +$("#maxRetries").value } });
+      await api("/settings", { method: "PUT", body: {
+        check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value } });
       toast("Settings saved", "success");
+      $("#save").disabled = true;
     } catch (e) { toast(e.message, "error"); }
   };
+  const segPick = (sel, attr, apply) => $(sel).onclick = e => {
+    const b = e.target.closest(`[data-${attr}]`);
+    if (!b) return;
+    $$(`[data-${attr}]`).forEach(x => x.classList.toggle("on", x === b));
+    apply(b.dataset[attr.replace(/-(\w)/g, (_, c) => c.toUpperCase())]);
+    saveUi();
+  };
+  segPick("#theme", "theme-opt", v => { ui.theme = v; applyTheme(); });
+  segPick("#libv", "libv", v => { ui.libView = v; });
+  segPick("#psize", "psize", v => { ui.posterSize = v; });
 }
 
-// ------------------------------------------------------------------ chrome
+async function systemPage() {
+  const hash = location.hash;
+  const draw = async () => {
+    const [st, s, sources, lib] = await Promise.all([api("/status"), api("/settings"), getSources(), getLibrary()]);
+    if (location.hash !== hash) return;
+    const d = st.downloading;
+    $("#sys").innerHTML = `
+      <div class="card"><div class="card-head"><h3>Status</h3></div><div class="card-body"><dl class="kv">
+        <dt>Version</dt><dd>ManhuaScraper ${esc(st.version)}</dd>
+        <dt>Library</dt><dd><code>${esc(s.library_dir)}</code></dd>
+        <dt>App data</dt><dd><code>${esc(s.data_dir)}</code></dd>
+        <dt>Series</dt><dd>${lib.length} (${lib.filter(x => x.monitored).length} monitored)</dd>
+        <dt>Downloading</dt><dd>${d ? `${esc(d.series_title)} · ${esc(d.chapter_name)} (${d.done}/${d.total || "?"})` : `<span class="muted">Idle</span>`}</dd>
+      </dl></div></div>
+      <div class="card"><div class="card-head"><h3>Scheduled tasks</h3></div>
+        <div class="table-wrap" style="border:0;border-radius:0"><table class="list">
+          <thead><tr><th>Task</th><th class="hide-sm">Interval</th><th>Last run</th><th>Next run</th><th class="act"></th></tr></thead>
+          <tbody><tr><td>Check monitored series for new chapters</td><td class="hide-sm muted">${s.check_interval_minutes} min</td>
+            <td class="muted nowrap">${st.last_check ? ago(st.last_check) : "never"}</td><td class="muted nowrap">${st.next_check ? ago(st.next_check) : "soon"}</td>
+            <td class="act"><button class="btn small" id="runNow">${icon("play")} Run now</button></td></tr></tbody></table></div></div>
+      <div class="card"><div class="card-head"><h3>Sources</h3><span class="muted small">${sources.length} installed</span></div>
+        <div class="table-wrap" style="border:0;border-radius:0"><table class="list">
+          <thead><tr><th>Site</th><th class="hide-sm">Key</th><th class="hide-sm">Language</th><th>Series</th></tr></thead>
+          <tbody>${sources.map(x => `<tr><td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a></td><td class="hide-sm muted"><code>${esc(x.key)}</code></td>
+            <td class="hide-sm muted">${esc(x.lang || "")}</td><td>${lib.filter(l => l.source === x.key).length}</td></tr>`).join("")}</tbody></table></div></div>
+      <div class="card"><div class="card-head"><h3>More</h3></div><div class="card-body"><dl class="kv">
+        <dt>API</dt><dd><a href="/docs" target="_blank" rel="noopener">Interactive API docs</a></dd>
+        <dt>Project</dt><dd><a href="https://github.com/Xpoteka/ManhuaScraper" target="_blank" rel="noopener">github.com/Xpoteka/ManhuaScraper</a></dd>
+      </dl></div></div>`;
+    $("#runNow").onclick = async () => { await api("/system/check-now", { method: "POST" }); toast("Checking all monitored series for new chapters"); setTimeout(draw, 1500); };
+  };
+  view.innerHTML = `
+    <div class="toolbar"><button class="tbtn" id="rf">${icon("refresh")}Refresh</button><div class="spacer"></div>
+      <div class="seg"><a href="#/settings">Settings</a><a href="#/system" class="on">System</a></div></div>
+    <div class="page page-narrow" id="sys"></div>`;
+  $("#rf").onclick = draw;
+  await draw();
+  every(10000, draw);
+}
+
+// ================================================================== chrome: sidebar, search, status
+
+function closeSidebar() {
+  $("#sidebar").classList.remove("open");
+  $("#scrim").hidden = true;
+  $("#menuToggle").setAttribute("aria-expanded", "false");
+}
+$("#menuToggle").onclick = () => {
+  const open = !$("#sidebar").classList.contains("open");
+  $("#sidebar").classList.toggle("open", open);
+  $("#scrim").hidden = !open;
+  $("#menuToggle").setAttribute("aria-expanded", String(open));
+};
+$("#scrim").onclick = closeSidebar;
+$("#themeToggle").onclick = () => {
+  ui.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  saveUi();
+  applyTheme();
+  if (location.hash === "#/settings") settingsPage();
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => ui.theme === "auto" && applyTheme());
+
+// Header search: jumps to a series in the library, and filters the library page while typing.
+const searchInput = $("#searchInput");
+const searchBox = $("#searchResults");
+let searchIdx = 0;
+function closeSearch() { searchBox.hidden = true; searchInput.setAttribute("aria-expanded", "false"); }
+async function updateSearch() {
+  const q = searchInput.value.trim().toLowerCase();
+  if (stillOn("#/") && libFilterHook) libFilterHook(q);
+  if (!q) return closeSearch();
+  const lib = await getLibrary();
+  const hits = lib.filter(s => s.title.toLowerCase().includes(q) || (s.alt_titles || []).some(a => a.toLowerCase().includes(q))).slice(0, 8);
+  searchIdx = 0;
+  searchBox.innerHTML = hits.length
+    ? hits.map((s, i) => `<a href="#/series/${s.id}" role="option" class="${i === 0 ? "active" : ""}">${cover(s.cover, s.title)}<span style="min-width:0"><span class="ellipsis" style="display:block;font-weight:600">${esc(s.title)}</span><span class="muted small">${esc(sourceName(s.source))} · ${s.downloaded_count}/${s.chapter_count} chapters</span></span></a>`).join("")
+    : `<div class="empty-row">Not in your library. <a href="#/add" id="searchAdd">Search the sites for “${esc(searchInput.value.trim())}”</a></div>`;
+  searchBox.hidden = false;
+  searchInput.setAttribute("aria-expanded", "true");
+  const add = $("#searchAdd");
+  if (add) add.onclick = () => { addState.q = searchInput.value.trim(); addState.results = null; setTimeout(runSearch, 50); searchInput.value = ""; };
+}
+searchInput.addEventListener("input", updateSearch);
+searchInput.addEventListener("focus", () => searchInput.value && updateSearch());
+searchInput.addEventListener("keydown", e => {
+  const items = $$("a[role=option]", searchBox);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!items.length) return;
+    searchIdx = (searchIdx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items.forEach((a, i) => a.classList.toggle("active", i === searchIdx));
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    if (items[searchIdx]) { location.hash = items[searchIdx].getAttribute("href"); searchInput.value = ""; searchInput.blur(); }
+  } else if (e.key === "Escape") { searchInput.value = ""; updateSearch(); searchInput.blur(); }
+});
+document.addEventListener("click", e => {
+  if (!e.target.closest("#search")) closeSearch();
+  if (e.target.closest("#searchResults a")) { searchInput.value = ""; }
+  // Close an open toolbar menu when clicking elsewhere or picking an item.
+  $$("details.menu[open]").forEach(d => { if (!d.contains(e.target) || e.target.closest(".menu-pop button")) d.open = false; });
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); searchInput.focus(); }
+});
 
 async function pollStatus() {
   try {
     const [st, q] = await Promise.all([api("/status"), api("/queue")]);
-    const badge = $("#queueBadge");
-    badge.hidden = !q.total;
-    badge.textContent = q.total;
+    for (const b of [$("#queueBadge"), $("#queueBadgeTab")]) { b.hidden = !q.total; b.textContent = q.total > 99 ? "99+" : q.total; }
+    const fb = $("#failedBadge");
+    fb.hidden = !q.failed.length; fb.textContent = q.failed.length;
     const d = st.downloading;
-    $("#topStatus").innerHTML = d ? `⇣ ${esc(d.series_title)} · ${esc(d.chapter_name)} (${d.done}/${d.total || "?"})` : st.next_check ? `Next check ${ago(st.next_check)}` : "";
+    const chip = $("#activityChip");
+    chip.hidden = !d;
+    if (d) {
+      const pct = d.total ? Math.round((100 * d.done) / d.total) : 0;
+      chip.innerHTML = `${icon("download")}<span class="ellipsis">${esc(d.series_title)} · ${esc(d.chapter_name)}</span><span class="mini"><span style="width:${pct}%"></span></span>`;
+      chip.title = `${d.done} of ${d.total || "?"} pages`;
+    }
+    $("#sidebarFoot").textContent = `v${st.version}${st.next_check ? ` · next check ${ago(st.next_check)}` : ""}`;
   } catch { /* server restarting */ }
 }
 
-$("#menuToggle").onclick = () => $("#sidebar").classList.toggle("open");
-$("#topSearch").onsubmit = e => { e.preventDefault(); indexState.filter = $("#topSearchInput").value; if (location.hash !== "#/" && location.hash !== "") location.hash = "#/"; };
+hydrateIcons();
+$("#menuToggle").innerHTML = icon("menu");
+$(".search-ico").innerHTML = icon("search");
+applyTheme();
 setInterval(pollStatus, 3000);
 pollStatus();
 route();
