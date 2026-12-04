@@ -72,3 +72,11 @@ def test_upsert_series(tmp_path):
         assert [c.number for c in new] == [2.0]
         assert len(series.chapters) == 2
         assert series.chapters[0].state is DownloadState.MISSING
+
+
+def test_asura_keeps_real_eight_letter_words():
+    assert strip_suffix("solo-leveling") == "solo-leveling"
+    assert strip_suffix("30-years-since-the-prologue") == "30-years-since-the-prologue"
+    assert strip_suffix("solo-max-level-newbie-ce13e3a9") == "solo-max-level-newbie"
+    src = AsuraScans()
+    assert src.series_id_from_url("https://asurascans.com/comics/solo-leveling") == "solo-leveling"

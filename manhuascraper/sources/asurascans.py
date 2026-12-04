@@ -43,7 +43,15 @@ _RANDOM_SUFFIX = re.compile(r"-[a-z0-9]{8}$")
 
 
 def strip_suffix(slug: str) -> str:
-    return _RANDOM_SUFFIX.sub("", slug)
+    """Remove the random ``-a1b2c3d4`` ending of website URLs.
+
+    Only endings that contain a digit are stripped, so a real last word of
+    eight letters ("solo-leveling", "the-prologue") is kept.
+    """
+    m = _RANDOM_SUFFIX.search(slug)
+    if m and any(ch.isdigit() for ch in m.group()):
+        return slug[: m.start()]
+    return slug
 
 
 def _parse_date(value: str | None) -> datetime | None:
@@ -103,7 +111,7 @@ class AsuraScans(Source):
         return [
             SeriesSummary(
                 source=self.key,
-                series_id=strip_suffix(item["slug"]),
+                series_id=item["slug"],  # API slugs never carry the random ending
                 title=item["title"],
                 cover_url=item.get("cover") or item.get("cover_url"),
                 url=self._public_url(item),
