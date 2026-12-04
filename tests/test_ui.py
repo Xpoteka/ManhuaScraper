@@ -306,9 +306,21 @@ def test_browser_smoke(live_server, viewport):
 
         # Every main page renders without a script error.
         for route, selector in [("#/activity/queue", "#act h2"), ("#/activity/history", "#hist"), ("#/wanted/missing", ".page"),
-                                ("#/add", "#addForm"), ("#/system", "#sys .card")]:
+                                ("#/add", "#addForm"), ("#/system", "#sys .card"),
+                                ("#/statistics", "#stats .tiles")]:
             page.goto(f"{live_server}/{route}")
             page.wait_for_selector(selector)
+
+        # Statistics: numbers, the per-day chart with a tooltip, and the range switch.
+        page.goto(live_server + "/#/statistics")
+        page.wait_for_selector("#stats .tile")
+        assert page.locator("#stats .tile .tv").first.inner_text() == "2"  # two series
+        assert page.locator("#stats .chart .col").count() == 30
+        page.locator("#stats .chart .col").last.hover()
+        page.wait_for_selector("#stats .chart-tip:not([hidden])")
+        page.click("[data-days='7']")
+        page.wait_for_function("() => document.querySelectorAll('#stats .chart .col').length === 7")
+        shot(page, viewport, "statistics")
 
         # Header search jumps to a series.
         page.goto(live_server + "/#/history")

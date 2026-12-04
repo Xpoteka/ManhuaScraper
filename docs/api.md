@@ -90,6 +90,7 @@ A chapter:
 
 | Method | Path | Description |
 | --- | --- | --- |
+| `GET` | `/api/stats?days=30&refresh=false` | Library statistics: `series` (total, monitored, complete, `by_status`, `by_type`, needs_match), `chapters` (total, `by_state`, locked, ignored, pages), `sites` (`source`, `series` linked, chapters `downloaded`), `files` (total `size` in bytes, `average_chapter`, `missing_files`, `measured_at`, `largest` series), `disk` (`total`, `used`, `free` of the library's disk), `activity` (per day for `days` days, 7 to 365: `downloaded`, `failed`), `added` (series added per day) and the top `genres`. File sizes are cached for 10 minutes; `refresh=true` measures again. |
 | `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading"}`. `checking` is `{"done", "total"}` while a check runs. Used by the container health check. |
 | `POST` | `/api/system/check-now` | Check all monitored series now. |
 | `GET` | `/api/settings` | Settings plus `library_dir` and `data_dir`. |

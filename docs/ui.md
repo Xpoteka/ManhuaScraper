@@ -94,6 +94,16 @@ Download single chapters, a selection, or everything in the list at once.
 
 **System** shows the version, folders, how many series are matched on MangaUpdates (and a link to the ones that need a match), the progress of a running check, what is downloading, the scheduled check with **Run now**, the installed sources with how many series use each, and a link to the interactive API docs at `/docs`.
 
+## Statistics
+
+**Statistics** (in the sidebar, or the third tab next to Settings and System) gives an overview of the whole library:
+
+- **Tiles**: series (monitored, complete), chapters downloaded out of those available, missing / queued / failed, library size and average chapter size, pages, and downloads in the selected period. Click a tile to jump to the matching page.
+- **Downloads per day**: chapters downloaded (blue) and failed (red) per day for the last 7, 30 or 90 days or the past year. Hover or tap a day for its numbers.
+- **Chapters**: how many chapters are in each state, plus locked and ignored ones.
+- **Storage**: space used by ManhuaScraper's CBZ files, by other files on the same disk, and free space, plus an estimate of what the missing chapters will take. File sizes are measured at most every 10 minutes; **Measure** measures again now.
+- **Series by status** (and by type), **Sites** (chapters downloaded from each site and series linked to it), **Largest series** on disk, and **Top genres**.
+
 ## For developers
 
 The UI is three static files in `manhuascraper/static/`: `index.html` (the shell: header, sidebar, tab bar), `app.css` and `app.js`. There is no framework and no build step; FastAPI serves the files and returns `index.html` for any other path so deep links work.

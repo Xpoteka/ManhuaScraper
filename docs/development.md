@@ -54,6 +54,7 @@ Nothing touches the network. The pieces:
 | `test_api.py`, `test_api_indexer.py` | Every endpoint, status codes and the JSON the UI uses. |
 | `test_cli.py` | Every CLI command. |
 | `test_app.py` | End-to-end runs: add, download, new chapter, delete. |
+| `test_stats.py` | `/api/stats`: counts, file sizes and their cache, the activity per day. |
 | `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and a Playwright click-through at desktop and phone sizes (skipped without `playwright`). |
 
 To test against the live sites, run the CLI (`manhuascraper info ...`, `manhuascraper download ...`) on a machine that can reach them.

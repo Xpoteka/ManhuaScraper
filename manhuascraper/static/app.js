@@ -23,6 +23,7 @@ const ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  chart: '<path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
@@ -195,6 +196,7 @@ const routes = [
   [/^\/wanted\/failed$/, () => wantedPage("failed"), "failed"],
   [/^\/settings$/, settingsPage, "settings"],
   [/^\/system$/, systemPage, "system"],
+  [/^\/statistics$/, () => statsPage(), "stats"],
 ];
 
 function setNav(nav) {
@@ -1238,7 +1240,7 @@ async function settingsPage() {
   const row = (name, ctl, help = "") => `<div class="setting"><div class="name">${name}</div><div class="ctl">${ctl}</div>${help ? `<div class="help">${help}</div>` : ""}</div>`;
   view.innerHTML = `
     <div class="toolbar"><button class="tbtn" id="save" disabled>${icon("save")}Save Changes</button><div class="spacer"></div>
-      <div class="seg"><a href="#/settings" class="on">Settings</a><a href="#/system">System</a></div></div>
+      <div class="seg"><a href="#/settings" class="on">Settings</a><a href="#/system">System</a><a href="#/statistics">Statistics</a></div></div>
     <div class="page page-narrow">
       <form id="form">
       <div class="card"><div class="card-head"><h3>Monitoring</h3></div><div class="card-body">
@@ -1353,11 +1355,161 @@ async function systemPage() {
   };
   view.innerHTML = `
     <div class="toolbar"><button class="tbtn" id="rf">${icon("refresh")}Refresh</button><div class="spacer"></div>
-      <div class="seg"><a href="#/settings">Settings</a><a href="#/system" class="on">System</a></div></div>
+      <div class="seg"><a href="#/settings">Settings</a><a href="#/system" class="on">System</a><a href="#/statistics">Statistics</a></div></div>
     <div class="page page-narrow" id="sys"></div>`;
   $("#rf").onclick = draw;
   await draw();
   every(10000, draw);
+}
+
+// ================================================================== statistics
+
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
+  const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  return `${(n / 1024 ** i).toFixed(i >= 3 ? 2 : i ? 1 : 0)} ${u[i]}`;
+}
+const fmtNum = n => Number(n || 0).toLocaleString();
+
+const STATE_LABELS = [
+  ["downloaded", "Downloaded"], ["missing", "Missing"], ["queued", "Queued"], ["downloading", "Downloading"],
+  ["failed", "Failed"], ["skipped", "Skipped"],
+];
+
+/** Horizontal bars, one hue: label, bar, value. */
+function hbars(rows, fmt = fmtNum) {
+  const max = Math.max(1, ...rows.map(r => r.value));
+  return `<div class="hbars">${rows.map(r => `
+    <div class="hbar" title="${esc(r.label)}: ${esc(fmt(r.value))}">
+      <span class="l ellipsis">${r.href ? `<a href="${r.href}">${esc(r.label)}</a>` : esc(r.label)}</span>
+      <span class="b"><i style="width:${Math.max(r.value ? 1.5 : 0, (100 * r.value) / max)}%"></i></span>
+      <span class="v">${esc(fmt(r.value))}${r.sub ? ` <span class="faint">${esc(r.sub)}</span>` : ""}</span>
+    </div>`).join("")}</div>`;
+}
+
+/** Daily downloads as an SVG column chart, failures stacked on top. Hover shows the day's numbers. */
+function activityChart(days, width = 720) {
+  const W = Math.max(280, Math.round(width)), H = W < 500 ? 170 : 220, padL = 40, padB = 22, padT = 10;
+  const max = Math.max(4, ...days.map(d => d.downloaded + d.failed));
+  const step = Math.pow(10, Math.floor(Math.log10(max))) / 2;
+  const top = Math.ceil(max / (2 * step)) * 2 * step;  // even multiple of a round step, so the middle tick is round too
+  const bw = (W - padL) / days.length;
+  const y = v => padT + (H - padT - padB) * (1 - v / top);
+  const ticks = [0, top / 2, top].map(t => `<g class="tick"><line x1="${padL}" x2="${W}" y1="${y(t)}" y2="${y(t)}"/><text x="${padL - 6}" y="${y(t) + 4}" text-anchor="end">${fmtNum(Math.round(t))}</text></g>`).join("");
+  const labelEvery = Math.ceil(days.length / 6);
+  const bars = days.map((d, i) => {
+    const x = padL + i * bw + Math.max(1, bw * 0.15), w = Math.max(1, bw * 0.7);
+    const yd = y(d.downloaded), yf = y(d.downloaded + d.failed);
+    const date = new Date(d.date + "T00:00:00");
+    const label = date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return `<g class="col" tabindex="0" data-tip="${esc(label)}: ${fmtNum(d.downloaded)} downloaded${d.failed ? `, ${fmtNum(d.failed)} failed` : ""}">
+      <rect class="hit" x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padT - padB}"/>
+      ${d.downloaded ? `<rect class="ok" x="${x}" y="${yd}" width="${w}" height="${y(0) - yd}" rx="${Math.min(3, w / 2)}"/>` : ""}
+      ${d.failed ? `<rect class="bad" x="${x}" y="${yf}" width="${w}" height="${Math.max(1, yd - yf - (d.downloaded ? 2 : 0))}" rx="${Math.min(3, w / 2)}"/>` : ""}
+      ${i % labelEvery === 0 ? `<text class="xl" x="${padL + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(label)}</text>` : ""}
+    </g>`;
+  }).join("");
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Chapters downloaded per day">${ticks}${bars}</svg><div class="chart-tip" hidden></div></div>`;
+}
+
+async function statsPage(daysArg) {
+  const hash = location.hash;
+  let days = +(daysArg || 30);
+  const draw = async (refresh = false) => {
+    const [st, sources] = await Promise.all([api(`/stats?days=${days}${refresh ? "&refresh=true" : ""}`), getSources()]);
+    if (location.hash !== hash) return;
+    const ch = st.chapters, se = st.series, files = st.files, disk = st.disk;
+    const total = ch.total - ch.locked - ch.ignored;
+    const dl = ch.by_state.downloaded;
+    const sum30 = st.activity.reduce((a, d) => a + d.downloaded, 0);
+    const fail30 = st.activity.reduce((a, d) => a + d.failed, 0);
+    const tile = (label, value, sub = "", href = "") => `<${href ? `a href="${href}"` : "div"} class="tile"><div class="tl">${label}</div><div class="tv">${value}</div>${sub ? `<div class="ts">${sub}</div>` : ""}</${href ? "a" : "div"}>`;
+    const stateBar = STATE_LABELS.filter(([k]) => ch.by_state[k]).map(([k, l]) =>
+      `<i class="seg-${k}" style="flex:${ch.by_state[k]}" title="${l}: ${fmtNum(ch.by_state[k])}"></i>`).join("");
+    const libShare = disk && disk.total ? (100 * files.size) / disk.total : 0;
+    const otherShare = disk && disk.total ? Math.max(0, (100 * disk.used) / disk.total - libShare) : 0;
+
+    $("#stats").innerHTML = `
+      <div class="tiles">
+        ${tile("Series", fmtNum(se.total), `${fmtNum(se.monitored)} monitored · ${fmtNum(se.complete)} complete`, "#/")}
+        ${tile("Chapters downloaded", fmtNum(dl), `of ${fmtNum(total)} available${total ? ` · ${Math.round((100 * dl) / total)}%` : ""}`)}
+        ${tile("Missing", fmtNum(ch.by_state.missing), `${fmtNum(ch.by_state.queued + ch.by_state.downloading)} queued · ${fmtNum(ch.by_state.failed)} failed`, "#/wanted/missing")}
+        ${tile("Library size", fmtBytes(files.size), dl ? `${fmtBytes(files.average_chapter)} per chapter` : "")}
+        ${tile("Pages", fmtNum(ch.pages), dl ? `${Math.round(ch.pages / dl)} per chapter` : "")}
+        ${tile(`Last ${days} days`, fmtNum(sum30), `chapters downloaded${fail30 ? ` · ${fmtNum(fail30)} failed` : ""}`, "#/activity/history")}
+      </div>
+
+      <div class="card"><div class="card-head"><h3>Downloads per day</h3><span class="spacer" style="flex:1"></span>
+          <span class="legend small"><span><i class="caught-up"></i>Downloaded</span><span><i class="failed"></i>Failed</span></span>
+          <div class="seg" id="days">${[7, 30, 90, 365].map(d => `<button data-days="${d}" class="${d === days ? "on" : ""}">${d === 365 ? "1y" : d + "d"}</button>`).join("")}</div></div>
+        <div class="card-body chart-body" id="chartBody">${activityChart(st.activity, ($("#stats").clientWidth || 760) - 70)}</div></div>
+
+      <div class="stats-grid">
+        <div class="card"><div class="card-head"><h3>Chapters</h3><span class="muted small">${fmtNum(ch.total)} known</span></div><div class="card-body">
+          <div class="state-bar">${stateBar || `<i style="flex:1;background:var(--surface-3)"></i>`}</div>
+          <table class="list compact"><tbody>
+            ${STATE_LABELS.map(([k, l]) => `<tr><td><span class="pill ${k}">${l}</span></td><td class="act">${fmtNum(ch.by_state[k])}</td></tr>`).join("")}
+            <tr><td><span class="pill locked">Locked on the site</span></td><td class="act">${fmtNum(ch.locked)}</td></tr>
+            ${ch.ignored ? `<tr><td><span class="pill skipped">Ignored</span></td><td class="act">${fmtNum(ch.ignored)}</td></tr>` : ""}
+          </tbody></table></div></div>
+
+        <div class="card"><div class="card-head"><h3>Storage</h3><span class="muted small" title="${esc(fmtDate(files.measured_at, true))}">measured ${ago(files.measured_at)}</span>
+            <span style="flex:1"></span><button class="btn small ghost" id="remeasure">${icon("refresh")} Measure</button></div><div class="card-body">
+          ${disk ? `<div class="disk-bar" title="Library ${fmtBytes(files.size)}, other ${fmtBytes(Math.max(0, disk.used - files.size))}, free ${fmtBytes(disk.free)}">
+              <i class="lib" style="width:${libShare}%"></i><i class="other" style="width:${otherShare}%"></i></div>
+            <div class="legend small" style="margin:10px 0 4px"><span><i class="caught-up"></i>ManhuaScraper ${fmtBytes(files.size)}</span><span><i class="unmonitored"></i>Other files ${fmtBytes(Math.max(0, disk.used - files.size))}</span><span><i class="free"></i>Free ${fmtBytes(disk.free)}</span></div>
+            <dl class="kv"><dt>Disk</dt><dd>${fmtBytes(disk.total)} total, ${Math.round((100 * disk.used) / disk.total)}% used</dd>
+              ${dl && ch.by_state.missing ? `<dt>Missing chapters</dt><dd>about ${fmtBytes(files.average_chapter * ch.by_state.missing)} more to download</dd>` : ""}
+              ${files.missing_files ? `<dt>Files gone</dt><dd class="lvl-warning">${fmtNum(files.missing_files)} downloaded chapters have no file any more</dd>` : ""}</dl>`
+            : `<p class="muted">The library folder can't be read.</p>`}
+        </div></div>
+
+        <div class="card"><div class="card-head"><h3>Series by status</h3></div><div class="card-body">
+          ${hbars(Object.entries(se.by_status).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k[0].toUpperCase() + k.slice(1), value: v })))}
+          ${Object.keys(se.by_type).length > 1 ? `<h4 class="sub-h">By type</h4>${hbars(Object.entries(se.by_type).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k[0].toUpperCase() + k.slice(1), value: v })))}` : ""}
+          ${se.needs_match ? `<p class="small muted" style="margin:12px 0 0">${fmtNum(se.needs_match)} series still need a metadata match.</p>` : ""}
+        </div></div>
+
+        <div class="card"><div class="card-head"><h3>Sites</h3><span class="muted small">chapters downloaded</span></div><div class="card-body">
+          ${st.sites.length ? hbars(st.sites.sort((a, b) => b.downloaded - a.downloaded).map(x => ({ label: sourceName(x.source), value: x.downloaded, sub: `· ${fmtNum(x.series)} series` })))
+            : `<p class="muted">No site linked yet.</p>`}
+        </div></div>
+
+        <div class="card"><div class="card-head"><h3>Largest series</h3><span class="muted small">on disk</span></div><div class="card-body">
+          ${files.largest.length ? hbars(files.largest.map(x => ({ label: x.title, value: x.size, href: `#/series/${x.series_id}`, sub: `· ${fmtNum(x.chapters)} ch` })), fmtBytes)
+            : `<p class="muted">Nothing downloaded yet.</p>`}
+        </div></div>
+
+        <div class="card"><div class="card-head"><h3>Top genres</h3></div><div class="card-body">
+          ${st.genres.length ? hbars(st.genres.map(g => ({ label: g.genre, value: g.count }))) : `<p class="muted">No genres yet.</p>`}
+        </div></div>
+      </div>`;
+
+    $("#days").onclick = e => { const b = e.target.closest("[data-days]"); if (b) { days = +b.dataset.days; draw(); } };
+    $("#remeasure").onclick = async e => { e.currentTarget.disabled = true; await draw(true); toast("Library size measured", "success"); };
+    // Chart tooltip: follows the hovered (or focused) day.
+    const chart = $("#stats .chart"), tip = $(".chart-tip", chart);
+    const show = g => {
+      if (!g) { tip.hidden = true; return; }
+      const r = g.querySelector(".hit").getBoundingClientRect(), c = chart.getBoundingClientRect();
+      tip.textContent = g.dataset.tip;
+      tip.hidden = false;
+      tip.style.left = `${Math.min(c.width - tip.offsetWidth - 4, Math.max(4, r.left - c.left + r.width / 2 - tip.offsetWidth / 2))}px`;
+      $$(".col", chart).forEach(x => x.classList.toggle("hover", x === g));
+    };
+    chart.onmousemove = e => show(e.target.closest(".col"));
+    chart.onmouseleave = () => { show(null); $$(".col", chart).forEach(x => x.classList.remove("hover")); };
+    chart.onfocusin = e => show(e.target.closest(".col"));
+    chart.addEventListener("touchstart", e => show(e.target.closest(".col")), { passive: true });
+  };
+  view.innerHTML = `
+    <div class="toolbar"><button class="tbtn" id="rf">${icon("refresh")}Refresh</button><div class="spacer"></div>
+      <div class="seg"><a href="#/settings">Settings</a><a href="#/system">System</a><a href="#/statistics" class="on">Statistics</a></div></div>
+    <div class="page" id="stats"></div>`;
+  $("#rf").onclick = () => draw();
+  await draw();
+  every(60000, () => location.hash === hash && draw());
 }
 
 // ================================================================== chrome: sidebar, search, status

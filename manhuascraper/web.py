@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, indexers, sources
+from . import __version__, indexers, sources, stats
 from .db import Chapter, DownloadState, Event, IndexState, Series, SeriesSource
 from .service import Conflict, Library, MonitorMode
 
@@ -438,6 +438,11 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
     def check_now():
         lib.run_monitor_now()
         return {"ok": True}
+
+    @app.get("/api/stats")
+    def get_stats(days: int = Query(30, ge=7, le=365), refresh: bool = False):
+        """Library statistics. File sizes are measured at most every 10 minutes unless ``refresh`` is set."""
+        return stats.compute(lib, days=days, refresh_sizes=refresh)
 
     @app.get("/api/status")
     def status():
