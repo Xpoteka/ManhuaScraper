@@ -221,6 +221,30 @@ def test_browser_smoke(live_server, viewport):
         assert page.locator(".tabbar").is_visible() == mobile
         assert page.locator(".sidebar").is_visible() != mobile or page.locator(".sidebar.open").count() == 0
 
+        # The Sort and Filter dropdowns open on top of the page (on phones the toolbar scrolls
+        # sideways, which used to clip them so they never showed) and filter the library.
+        for menu in ("#sortMenu", "#filterMenu"):
+            page.click(f"{menu} summary")
+            pop = page.locator(f"{menu} .menu-pop")
+            pop.wait_for(state="visible")
+            page.wait_for_timeout(350)  # let the open animation finish
+            box = pop.bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= viewport["width"] + 1
+            on_top = page.evaluate(
+                "([x, y]) => !!document.elementFromPoint(x, y)?.closest('.menu-pop')",
+                [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2],
+            )
+            assert on_top, f"{menu} dropdown is hidden behind other content"
+            page.keyboard.press("Escape")
+            page.click(f"{menu} summary")
+            page.wait_for_selector(f"{menu} .menu-pop", state="hidden")
+        page.click("#filterMenu summary")
+        page.click("[data-filter=unmonitored]")
+        page.wait_for_selector("text=No series match")
+        page.click("#filterMenu summary")
+        page.click("[data-filter=all]")
+        page.wait_for_selector(".poster")
+
         # Switch to table view and back, the choice persists.
         page.goto(live_server + "/#/settings")
         page.click("[data-libv=table]")

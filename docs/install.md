@@ -22,7 +22,7 @@ The image is `ghcr.io/xpoteka/manhuascraper`. GitHub Actions builds it for `linu
 3. **Install.** Go to **Apps > Discover Apps > ⋮ (top right) > Install via YAML**, name the app `manhuascraper` and paste [`deploy/truenas-compose.yaml`](../deploy/truenas-compose.yaml). Change the two host paths on the left of `:/config` and `:/library` to your datasets, and `TZ` to your time zone.
 4. **Open** `http://<truenas-ip>:8787`.
 
-**Updating.** The YAML pins a version (`image: ghcr.io/xpoteka/manhuascraper:0.2.1`). When a new [release](https://github.com/Xpoteka/ManhuaScraper/releases) comes out, open **Apps > manhuascraper > Edit**, change the version at the end of the `image:` line to the new one, and **Save**. TrueNAS pulls that image and restarts the app. Your database and files stay in the datasets. (TrueNAS's own **Update** button for custom apps only appears when it notices a newer image for the same tag, which can take a while or not happen at all with `latest`; changing the tag always works.)
+**Updating.** The YAML pins a version (`image: ghcr.io/xpoteka/manhuascraper:0.3.1`). When a new [release](https://github.com/Xpoteka/ManhuaScraper/releases) comes out, open **Apps > manhuascraper > Edit**, change the version at the end of the `image:` line to the new one, and **Save**. TrueNAS pulls that image and restarts the app. Your database and files stay in the datasets. (TrueNAS's own **Update** button for custom apps only appears when it notices a newer image for the same tag, which can take a while or not happen at all with `latest`; changing the tag always works.)
 
 **Komga / Kavita on the same box.** Add the library dataset to their app as a read-only host path and create a library on it. New chapters show up after their next scan.
 
