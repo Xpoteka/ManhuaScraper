@@ -18,6 +18,7 @@ import re
 import urllib.parse
 from typing import Any
 
+from ..adult import adult_genres
 from ..sources.base import SeriesStatus, SourceError
 from .base import Indexer, IndexerSeries, IndexerSummary
 
@@ -105,6 +106,7 @@ class MangaUpdates(Indexer):
             latest_chapter=_latest(rec),
             alt_titles=[a["title"] for a in rec.get("associated") or [] if a.get("title")],
             description=clean_text(rec.get("description")),
+            adult=adult_genres(g.get("genre") for g in rec.get("genres") or []),
         )
 
     def get_series(self, indexer_id: str) -> IndexerSeries:
@@ -134,6 +136,7 @@ class MangaUpdates(Indexer):
             type=rec.get("type") or None,
             year=rec.get("year") or None,
             latest_chapter=_latest(rec),
+            adult=adult_genres(g.get("genre") for g in rec.get("genres") or []),
         )
 
     def id_from_url(self, url: str) -> str | None:

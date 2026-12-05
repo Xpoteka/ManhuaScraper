@@ -91,6 +91,14 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 }
 .icon-btn:hover { background: var(--surface-2); color: var(--text); }
 .menu-toggle { display: none; }
+.adult-toggle {
+  flex: none; height: 30px; padding: 0 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--faint); font: inherit; font-size: 12px; font-weight: 700;
+}
+.adult-toggle span { text-decoration: line-through; }
+.adult-toggle.on { border-color: rgba(244, 63, 94, .5); background: rgba(244, 63, 94, .14); color: #f43f5e; }
+.adult-toggle.on span { text-decoration: none; }
+.adult-toggle:hover { border-color: var(--muted); }
 
 .search { position: relative; flex: 1; max-width: 520px; }
 .search input {
@@ -270,6 +278,8 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .pill.locked, .pill.hiatus, .pill.warning { background: rgba(245, 158, 11, .14); color: var(--warn); }
 .pill.missing { background: var(--surface-3); color: var(--muted); }
 .pill.cancelled, .pill.unknown, .pill.skipped { background: var(--surface-3); color: var(--faint); }
+.pill.adult { background: rgba(244, 63, 94, .14); color: #f43f5e; text-transform: none; }
+button.pill.adult-off { text-transform: none; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tags span { padding: 3px 10px; border-radius: 999px; font-size: 12px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .1); }
 [data-theme="light"] .tags span { background: var(--surface-2); border-color: var(--border); }

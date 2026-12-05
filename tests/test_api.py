@@ -31,7 +31,7 @@ def test_sources_lists_builtins_and_plugins(client):
     keys = {s["key"]: s for s in client.get("/api/sources").json()}
     assert {"mangahub", "asurascans", "demo"} <= set(keys)
     assert keys["demo"] == {"key": "demo", "name": "Demo Site", "url": "https://demo.example", "lang": "en",
-                            "enabled": True}
+                            "enabled": True, "adult": False}
     assert keys["mangahub"]["enabled"] is False  # switched off in the tests
 
 

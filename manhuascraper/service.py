@@ -34,6 +34,7 @@ from pathlib import Path
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
+from .adult import is_adult
 from . import indexers, sources
 from .config import Settings
 from .db import (
@@ -93,6 +94,9 @@ class AppSettings:
     download_limits: dict[str, dict] = field(default_factory=dict)
     #: How often each import list (AniList, MyAnimeList ...) is read again for new series.
     import_lists_interval_hours: int = 6
+    #: Show 18+ series, covers, search results and sites (see manhuascraper.adult).
+    #: On by default, so nothing disappears after an update; hiding is one click.
+    show_adult: bool = True
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -355,6 +359,8 @@ class Library:
         series.series_type = meta.type
         series.year = meta.year
         series.latest_chapter = meta.latest_chapter
+        if not series.adult_manual:
+            series.adult = is_adult(meta.genres, meta.adult)
         series.metadata_at = utcnow()
 
     @staticmethod
@@ -368,6 +374,8 @@ class Library:
         series.genres = d.genres
         series.alt_titles = d.alt_titles
         series.status = d.status
+        if not series.adult_manual:
+            series.adult = is_adult(d.genres, d.adult)
 
     # ------------------------------------------------------------ covers
 
@@ -710,13 +718,18 @@ class Library:
     # ------------------------------------------------------------ series settings
 
     def update_series(self, series_id: int, monitored: bool | None = None,
-                      preferred_source: str | None = None) -> None:
+                      preferred_source: str | None = None, adult: bool | None = None) -> None:
+        """Change a series. ``adult`` marks it 18+ (or not) by hand, over what the indexer says."""
         with self.Session.begin() as session:
             series = session.get(Series, series_id)
             if series is None:
                 raise KeyError(series_id)
             if monitored is not None:
                 series.monitored = monitored
+            if adult is not None and adult != bool(series.adult):
+                series.adult, series.adult_manual = adult, True
+                self._event(session, "edited", f"{series.title}: {'marked' if adult else 'no longer marked'} as 18+",
+                            series=series)
             if preferred_source is not None:
                 if preferred_source and preferred_source not in sources.available():
                     raise ValueError(f"Unknown site: {preferred_source}")

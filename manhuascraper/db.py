@@ -76,6 +76,10 @@ class Series(Base):
     monitored: Mapped[bool] = mapped_column(Boolean, default=True)
     folder: Mapped[str | None] = mapped_column(String(1000))  # relative to the library root
     preferred_source: Mapped[str | None] = mapped_column(String(64))  # overrides the global order
+    #: 18+ (see manhuascraper.adult). Set from the indexer unless ``adult_manual``.
+    adult: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    #: The user set ``adult`` by hand: metadata refreshes leave it alone.
+    adult_manual: Mapped[bool | None] = mapped_column(Boolean, default=False)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     metadata_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -179,7 +179,7 @@ class DemoIndexer(Indexer):
             raise SourceError(f"no series {indexer_id}")
         return IndexerSeries(self.key, hit.indexer_id, hit.title, hit.url, hit.cover_url, "From the index",
                              ["Writer"], ["Painter"], ["Action", "Fantasy"], hit.alt_titles, SeriesStatus.ONGOING,
-                             hit.type, hit.year, hit.latest_chapter)
+                             hit.type, hit.year, hit.latest_chapter, adult=hit.adult)
 
     def id_from_url(self, url):
         prefix = f"{self.base_url}/series/"

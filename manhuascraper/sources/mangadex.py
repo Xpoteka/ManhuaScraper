@@ -109,7 +109,7 @@ class MangaDex(Source):
     def search(self, query: str, page: int = 1) -> list[SeriesSummary]:
         params = [("limit", str(PER_PAGE)), ("offset", str((max(page, 1) - 1) * PER_PAGE)),
                   ("includes[]", "cover_art"), ("availableTranslatedLanguage[]", "en"),
-                  *[("contentRating[]", r) for r in _RATINGS]]
+                  *[("contentRating[]", r) for r in ([*_RATINGS, "pornographic"] if self.include_adult else _RATINGS)]]
         if query.strip():
             params += [("title", query.strip()), ("order[relevance]", "desc")]
         else:
@@ -145,6 +145,7 @@ class MangaDex(Source):
             genres=meta.genres,
             alt_titles=meta.alt_titles,
             status=meta.status,
+            adult=meta.adult,
             chapters=self.parse_chapters(series_id, self._feed(series_id)),
         )
 

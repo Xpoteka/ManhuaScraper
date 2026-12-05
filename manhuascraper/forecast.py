@@ -26,6 +26,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -395,10 +396,12 @@ def series_forecast(lib, series_id: int, now: datetime | None = None) -> dict | 
     return found[0].json() if found else None
 
 
-def calendar(lib, start: datetime, end: datetime, now: datetime | None = None) -> dict:
-    """Everything the Calendar page shows between start and end."""
+def calendar(lib, start: datetime, end: datetime, now: datetime | None = None,
+             hidden: Collection[int] = ()) -> dict:
+    """Everything the Calendar page shows between start and end, leaving out the ``hidden`` series."""
     now = now or datetime.now(timezone.utc)
     all_forecasts, by_series = forecasts(lib, now)
+    all_forecasts = [f for f in all_forecasts if f.series_id not in hidden]
     entries: list[dict] = []
     for f in all_forecasts:
         base = {"series_id": f.series_id, "title": f.title, "monitored": f.monitored, "status": f.status}
@@ -433,8 +436,8 @@ def calendar(lib, start: datetime, end: datetime, now: datetime | None = None) -
     }
 
 
-def upcoming(lib, days: int = 30, now: datetime | None = None) -> list[dict]:
+def upcoming(lib, days: int = 30, now: datetime | None = None, hidden: Collection[int] = ()) -> list[dict]:
     """Known and estimated releases from now on (for the iCal feed)."""
     now = now or datetime.now(timezone.utc)
-    data = calendar(lib, now, now + timedelta(days=days), now)
+    data = calendar(lib, now, now + timedelta(days=days), now, hidden)
     return [e for e in data["entries"] if e["kind"] in ("known", "estimate", "late")]
