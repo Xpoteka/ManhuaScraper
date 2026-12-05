@@ -9,7 +9,10 @@ Everything lives under ``/api/reader``:
   out everywhere" ends it. The API key works as a token too.
 * The library, a series' downloaded chapters, and each chapter's pages,
   streamed straight out of its CBZ file.
-* Reading progress per chapter, shared by every device.
+* Reading progress per chapter and per user (2.3.0), shared by that
+  user's devices. Each user signs in with their own name and password;
+  ``/me`` tells the app who that is, and lets them choose whether to see
+  18+ series (when an admin allows it) and change their password.
 
 The reader's web app runs on its own address, so these paths answer CORS
 requests from any origin. That is safe because a request from another web
@@ -36,7 +39,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from . import __version__
-from .auth import DEVICE_SECONDS, Auth
+from . import auth as authmod
+from .auth import DEVICE_SECONDS, Auth, AuthError
 from .db import Chapter, DownloadState, Event, ReadProgress, Series
 
 PREFIX = "/api/reader/"
@@ -126,6 +130,15 @@ class LoginIn(BaseModel):
     device: str | None = None  # "Pixel 8", "Safari on Mac" ... (logged only)
 
 
+class MeIn(BaseModel):
+    #: True/False: the user's own choice; None: follow ManhuaScraper's "Show 18+ content". Omit to keep.
+    show_adult: bool | None = None
+    reset_show_adult: bool = False
+    username: str | None = None
+    password: str | None = None
+    current_password: str | None = None
+
+
 class ProgressIn(BaseModel):
     page: int = 0
     pages: int | None = None
@@ -165,6 +178,25 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
     """The reader endpoints, bound to one library."""
     api = APIRouter(prefix="/api/reader", tags=["reader"])
 
+    def current():
+        """The signed-in user (the owner with the API key or on the home network; None with logins off)."""
+        return authmod.current_user.get()
+
+    def user_id() -> int:
+        """Whose reading progress this request reads and writes."""
+        u = current()
+        return u.id if u else guard.default_user_id()
+
+    def me_json(request: Request) -> dict:
+        u = current() or (guard.owner if not enforce else None)
+        return {"id": u.id if u else None, "username": u.username if u else None,
+                "role": u.role if u else authmod.ADMIN, "admin": u.is_admin if u else True,
+                "version": __version__, "via": getattr(request.state, "auth_via", None),
+                "show_adult": not hide_adult(),
+                # may this user choose to see 18+ series, and what did they choose (None: ManhuaScraper's setting)
+                "allow_adult": u.may_see_adult if u else True, "show_adult_choice": u.show_adult if u else None,
+                "can_change_password": bool(u and u.password_hash and enforce)}
+
     def visible():
         return [Series.adult.is_not(True)] if hide_adult() else []
 
@@ -189,7 +221,7 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             .order_by(Chapter.series_id, Chapter.number))
 
     def progress_map(session, series_ids=None) -> dict[int, ReadProgress]:
-        q = select(ReadProgress)
+        q = select(ReadProgress).where(ReadProgress.user_id == user_id())
         if series_ids is not None:
             q = q.where(ReadProgress.series_id.in_(series_ids))
         return {p.chapter_id: p for p in session.scalars(q)}
@@ -248,18 +280,42 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
         if wait:
             raise HTTPException(429, f"Too many wrong passwords. Try again in {max(1, wait // 60)} minute(s).",
                                 headers={"Retry-After": str(wait)})
-        if not guard.verify(body.username, body.password):
+        user = guard.verify(body.username, body.password)
+        if user is None:
             guard.failed(host)
             raise HTTPException(401, "Wrong user name or password")
         guard.succeeded(host)
-        return {"token": guard.make_session(seconds=DEVICE_SECONDS), "username": guard.config.username,
-                "expires_in": DEVICE_SECONDS, "version": __version__}
+        return {"token": guard.make_session(seconds=DEVICE_SECONDS, user=user), "username": user.username,
+                "user_id": user.id, "role": user.role, "expires_in": DEVICE_SECONDS, "version": __version__}
 
     @api.get("/me")
     def me(request: Request):
-        """Checks a token. 401 when it no longer works."""
-        return {"username": guard.config.username, "version": __version__, "via": request.state.auth_via,
-                "show_adult": not hide_adult()}
+        """Who this token belongs to, and their 18+ choice. 401 when the token no longer works."""
+        return me_json(request)
+
+    @api.put("/me")
+    def update_me(body: MeIn, request: Request):
+        """The user's own settings: show 18+ series (if an admin allows it), user name and password.
+
+        A new password signs out the user's other devices; the answer then carries a new token for this one."""
+        u = current()
+        if u is None:
+            raise HTTPException(400, "Logins are off on this ManhuaScraper: there is no account to change")
+        out: dict = {}
+        try:
+            if body.reset_show_adult or body.show_adult is not None:
+                if body.show_adult and not u.may_see_adult:
+                    raise HTTPException(403, "An admin has not allowed 18+ series for this account")
+                u = guard.update_user(u.id, show_adult=None if body.reset_show_adult else body.show_adult)
+            if body.username or body.password:
+                if request.state.auth_via == "apikey":
+                    raise HTTPException(400, "Sign in with a user name and password to change them")
+                u = guard.change(body.current_password or "", body.username, body.password, user_id=u.id)
+                out["token"] = guard.make_session(seconds=DEVICE_SECONDS, user=u)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        authmod.current_user.set(u)
+        return {**me_json(request), **out}
 
     # ------------------------------------------------------------------ library
 
@@ -281,7 +337,8 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
         with lib.Session() as session:
             recent = session.execute(
                 select(ReadProgress.series_id, func.max(ReadProgress.updated_at).label("at"))
-                .join(Series, Series.id == ReadProgress.series_id).where(*visible())
+                .join(Series, Series.id == ReadProgress.series_id)
+                .where(ReadProgress.user_id == user_id(), *visible())
                 .group_by(ReadProgress.series_id).order_by(func.max(ReadProgress.updated_at).desc())).all()
             ids = [sid for sid, _ in recent]
             chapters: dict[int, list[Chapter]] = {}
@@ -398,8 +455,9 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             if c is None or (c.series.adult and hide_adult()):
                 raise HTTPException(404, "Chapter not found")
             pages = body.pages or c.page_count
-            p = session.get(ReadProgress, chapter_id) or ReadProgress(chapter_id=chapter_id, series_id=c.series_id,
-                                                                            completed=False)
+            uid = user_id()
+            p = session.get(ReadProgress, (uid, chapter_id)) or ReadProgress(
+                user_id=uid, chapter_id=chapter_id, series_id=c.series_id, completed=False)
             p.page = max(0, body.page if pages is None else min(body.page, pages - 1))
             p.pages = pages
             if body.completed is not None:
@@ -424,12 +482,13 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
                 ids |= set(session.scalars(q))
             now = datetime.now(timezone.utc)
             changed = 0
+            uid = user_id()
             for c in session.scalars(select(Chapter).where(Chapter.id.in_(ids))):
                 if c.series.adult and hide_adult():
                     continue
-                p = session.get(ReadProgress, c.id)
+                p = session.get(ReadProgress, (uid, c.id))
                 if body.read:
-                    p = p or ReadProgress(chapter_id=c.id, series_id=c.series_id)
+                    p = p or ReadProgress(user_id=uid, chapter_id=c.id, series_id=c.series_id)
                     p.completed, p.pages = True, p.pages or c.page_count
                     p.page = max(0, (p.pages or 1) - 1)
                     p.updated_at = now

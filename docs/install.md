@@ -35,7 +35,7 @@ The image is `ghcr.io/xpoteka/manhuascraper`. GitHub Actions builds it for `linu
 | App stops right away, logs say `unable to open database file` or `Permission denied` | The `apps` user (568) can't write to the config dataset. Fix the dataset permissions. |
 | Downloads fail with `Permission denied` | Same for the library dataset. |
 | Web UI not reachable | Check that nothing else uses port 8787; change the left side of `8787:8787` if it does. |
-| Forgot the password | **Apps › manhuascraper › Shell**, run `manhuascraper auth reset`, then open the web UI and create a new login. See [Forgot the password](security.md#forgot-the-password). |
+| Forgot the password | **Apps › manhuascraper › Shell**, run `manhuascraper auth passwd YOUR-NAME`, or `manhuascraper auth reset` and then create a new login in the web UI. See [Forgot the password](security.md#forgot-the-password). |
 
 ## Docker Compose
 

@@ -703,6 +703,29 @@ def test_browser_login(live_server_auth, viewport):
         page.wait_for_url(url + "/")
         page.wait_for_selector(".poster")
 
+        # Settings > Users: add a reader who may see 18+, then change and remove them.
+        page.goto(url + "/#/settings/users")
+        page.wait_for_selector("table.users")
+        assert "(you)" in page.inner_text("table.users")
+        page.click("#addUser")
+        page.fill("#userForm [name=username]", "alice")
+        page.fill("#userForm [name=password]", "alice password")
+        page.check("#userForm [name=allow_adult]")
+        shot(page, viewport, "user-add")
+        page.click("#uSave")
+        page.wait_for_selector("table.users tr:has-text('alice')")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "users page scrolls sideways"
+        shot(page, viewport, "users")
+        page.click("table.users tr:has-text('alice') [data-edit]")
+        page.click("#role [data-role=admin]")
+        assert page.is_disabled("#userForm [name=allow_adult]")
+        page.click("#uSave")
+        page.wait_for_selector("table.users tr:has-text('alice') .pill:has-text('Admin')")
+        page.click("table.users tr:has-text('alice') [data-edit]")
+        page.click("#uDel")
+        page.click("#cOk")
+        page.wait_for_selector("table.users tr:has-text('alice')", state="detached")
+
         assert not errors, errors
         browser.close()
 

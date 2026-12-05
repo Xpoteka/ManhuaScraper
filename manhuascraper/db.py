@@ -279,14 +279,17 @@ class ImportListItem(Base):
 
 
 class ReadProgress(Base):
-    """How far the reader (ManhuaReader) got in one chapter. One user, so one row per chapter.
+    """How far one user got in one chapter in the reader (ManhuaReader).
 
+    ``user_id`` is a user of ``auth.json`` (users are not in the database; 2.3.0).
+    Before 2.3.0 there was one user: their rows belong to user 1, the first admin.
     ``page`` is the last page seen (0 = first). ``completed`` stays set when a
     finished chapter is opened again; only "mark as unread" clears it.
     """
 
     __tablename__ = "read_progress"
 
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
     series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
     page: Mapped[int] = mapped_column(Integer, default=0)

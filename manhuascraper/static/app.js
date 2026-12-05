@@ -229,6 +229,7 @@ const routes = [
   [/^\/wanted\/failed$/, () => wantedPage("failed"), "failed"],
   [/^\/settings$/, settingsPage, "settings"],
   [/^\/settings\/security$/, securityPage, "settings"],
+  [/^\/settings\/users$/, usersPage, "settings"],
   [/^\/settings\/lists$/, importListsPage, "lists"],
   [/^\/settings\/lists\/(\d+)$/, importListPage, "lists"],
   [/^\/system$/, systemPage, "system"],
@@ -1724,9 +1725,102 @@ async function securityPage() {
   };
 }
 
+// ================================================================== users
+
+async function usersPage() {
+  const hash = location.hash;
+  const a = await getAuth(true);
+  view.innerHTML = `
+    <div class="toolbar"><button class="tbtn" id="addUser" ${a.enabled ? "" : "disabled"}>${icon("plus")}Add User</button><div class="spacer"></div>${settingsTabs("users")}</div>
+    <div class="page page-narrow" id="users"></div>`;
+  const draw = async () => {
+    const users = await api("/users");
+    if (location.hash !== hash) return;
+    $("#users").innerHTML = `
+      <p class="muted" style="margin-top:0">Everyone who reads with ManhuaReader signs in with their own user name and password and has their own reading progress.
+        <b>Admins</b> also run ManhuaScraper (this web page and its API); <b>readers</b> can only use ManhuaReader.</p>
+      ${a.enabled ? "" : `<div class="card"><div class="card-body muted">Logins are handled by your reverse proxy (MANHUASCRAPER_AUTH=external), so ManhuaScraper does not ask for passwords and ManhuaReader signs in without one.</div></div>`}
+      <div class="table-wrap"><table class="list users">
+        <thead><tr><th>User</th><th>Role</th><th class="hide-sm">18+</th><th class="num hide-sm">Read</th><th class="hide-sm">Last read</th><th class="act"></th></tr></thead><tbody>
+        ${users.map(u => `<tr>
+          <td><b>${esc(u.username)}</b>${u.you ? ` <span class="faint small">(you)</span>` : ""}${u.has_password ? "" : ` <span class="pill failed plain">no password</span>`}</td>
+          <td><span class="pill ${u.admin ? "source" : "skipped"} plain">${u.admin ? "Admin" : "Reader"}</span></td>
+          <td class="hide-sm">${u.allow_adult ? (u.show_adult === false ? `<span class="muted">Allowed, hidden by them</span>` : "Allowed") : `<span class="muted">Not allowed</span>`}</td>
+          <td class="num hide-sm">${u.chapters_read}</td>
+          <td class="hide-sm">${u.last_read_at ? ago(u.last_read_at) : `<span class="faint">never</span>`}</td>
+          <td class="act"><button class="btn small" data-edit="${u.id}">Edit</button></td></tr>`).join("")}
+        </tbody></table></div>`;
+    $$("[data-edit]").forEach(b => b.onclick = () => userDialog(users.find(u => u.id === +b.dataset.edit), a, draw));
+  };
+  $("#addUser").onclick = () => userDialog(null, a, draw);
+  await draw();
+}
+
+/** Add a user (u = null) or change one. */
+function userDialog(u, a, done) {
+  const field = (label, ctl, help = "") => `<label class="auth-field"><span>${label}</span>${ctl}${help ? `<span class="faint small">${help}</span>` : ""}</label>`;
+  const shut = modal({
+    title: u ? `Edit ${u.username}` : "Add a user",
+    body: `<form id="userForm" class="user-form" autocomplete="off">
+      ${field("User name", `<input class="input" name="username" autocapitalize="none" spellcheck="false" value="${esc(u ? u.username : "")}" required>`)}
+      ${field(u ? "New password" : "Password", `<input class="input" type="password" name="password" autocomplete="new-password" ${u ? `placeholder="Leave empty to keep it"` : "required"}>`,
+        `At least ${a.min_password} characters.${u ? " Their devices are signed out when it changes." : " Tell them this password; they can change it in ManhuaReader."}`)}
+      <div class="auth-field"><span>Role</span><div class="seg" id="role">${[["reader", "Reader"], ["admin", "Admin"]].map(([k, l]) => `<button type="button" data-role="${k}" class="${(u ? u.role : "reader") === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <span class="faint small">Readers only sign in to ManhuaReader. Admins also manage ManhuaScraper, its users and settings.</span></div>
+      <label class="check-row" id="adultRow"><input type="checkbox" name="allow_adult" ${u && u.allow_adult ? "checked" : ""}> May see 18+ series in ManhuaReader</label>
+      <p class="faint small" style="margin:4px 0 0">When allowed, they choose in ManhuaReader whether to show them (by default it follows “Show 18+ content” here). Admins always may.</p>
+    </form>`,
+    foot: `${u && !u.you ? `<button class="btn danger" id="uDel">Remove</button>` : ""}${u ? `<button class="btn" id="uOut">Sign out their devices</button>` : ""}<span style="flex:1"></span>
+      <button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="uSave">${icon("save")} ${u ? "Save" : "Add"}</button>`,
+    onMount: bg => {
+      const f = $("#userForm", bg);
+      let role = u ? u.role : "reader";
+      const sync = () => {
+        const box = $("#adultRow input", bg);
+        box.disabled = role === "admin";
+        if (role === "admin") box.checked = true;
+      };
+      $("#role", bg).onclick = e => {
+        const b = e.target.closest("[data-role]");
+        if (!b) return;
+        role = b.dataset.role;
+        $$("[data-role]", bg).forEach(x => x.classList.toggle("on", x === b));
+        sync();
+      };
+      sync();
+      const save = async e => {
+        if (e) e.preventDefault();
+        const body = { username: f.username.value.trim(), role, allow_adult: f.allow_adult.checked };
+        if (f.password.value) body.password = f.password.value;
+        if (!body.username) return toast("Choose a user name", "error");
+        if (!u && !body.password) return toast("Choose a password", "error");
+        try {
+          await api(u ? `/users/${u.id}` : "/users", { method: u ? "PUT" : "POST", body });
+          toast(u ? "Saved" : `${body.username} can now sign in to ManhuaReader`, "success");
+          shut();
+          done();
+        } catch (err) { toast(err.message, "error"); }
+      };
+      f.onsubmit = save;
+      $("#uSave", bg).onclick = save;
+      if ($("#uOut", bg)) $("#uOut", bg).onclick = async () => {
+        try { await api(`/users/${u.id}/logout`, { method: "POST" }); toast(`${u.username} is signed out on every device`, "success"); }
+        catch (err) { toast(err.message, "error"); }
+      };
+      if ($("#uDel", bg)) $("#uDel", bg).onclick = async () => {
+        shut();
+        const ok = await confirmDialog({ title: `Remove ${u.username}?`, text: "They can no longer sign in, and their reading progress is deleted.", ok: "Remove", danger: true });
+        if (!ok) return;
+        try { await api(`/users/${u.id}`, { method: "DELETE" }); toast(`${u.username} removed`, "success"); done(); }
+        catch (err) { toast(err.message, "error"); }
+      };
+    },
+  });
+}
+
 // ================================================================== import lists
 
-const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/security", "Security", "security"], ["#/settings/lists", "Import Lists", "lists"], ["#/system", "System", "system"], ["#/statistics", "Statistics", "stats"]]
+const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/security", "Security", "security"], ["#/settings/users", "Users", "users"], ["#/settings/lists", "Import Lists", "lists"], ["#/system", "System", "system"], ["#/statistics", "Statistics", "stats"]]
   .map(([h, l, k]) => `<a href="${h}" class="${k === on ? "on" : ""}">${l}</a>`).join("")}</div>`;
 
 let listMeta = null;

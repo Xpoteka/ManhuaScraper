@@ -15,14 +15,24 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | `{"ok": true}`. Open; used by the container health check. |
-| `GET` | `/api/auth/status` | Open. `{"enabled", "configured", "authenticated", "username", "local_bypass"}`: whether logins are on (`false` with `MANHUASCRAPER_AUTH=external`), whether a login exists, whether this request is let in, the user name for a logged-in browser, and whether it was let in because it comes from the home network. |
+| `GET` | `/api/auth/status` | Open. `{"enabled", "configured", "authenticated", "username", "role", "local_bypass"}`: whether logins are on (`false` with `MANHUASCRAPER_AUTH=external`), whether an admin login exists, whether this request is let in, the user name and role for a logged-in browser, and whether it was let in because it comes from the home network. |
 | `POST` | `/api/auth/setup` | Open, only while there is no login: `{"username", "password", "required"}` creates it and logs in (sets the cookie). `409` once a login exists, `400` for a short password or empty user name. |
-| `POST` | `/api/auth/login` | Open. `{"username", "password", "remember": false}` sets the `ms_session` cookie (30 days with `remember`). `401` for a wrong password, `429` with `Retry-After` after 10 wrong ones in 15 minutes. |
+| `POST` | `/api/auth/login` | Open. `{"username", "password", "remember": false}` sets the `ms_session` cookie (30 days with `remember`). `401` for a wrong password, `403` for a reader account (they only use ManhuaReader), `429` with `Retry-After` after 10 wrong ones in 15 minutes. |
 | `POST` | `/api/auth/logout` | Open. Removes the cookie. |
-| `GET` | `/api/auth/settings` | `{"enabled", "username", "required", "api_key", "min_password"}`. `required` is `enabled` or `disabled_for_local`. |
-| `PUT` | `/api/auth/settings` | Any of `required`; `username` and/or `password` with `current_password`. A new password ends every other session; this request gets a new cookie. |
+| `GET` | `/api/auth/settings` | `{"enabled", "username", "user_id", "required", "api_key", "min_password"}` for the logged-in admin. `required` is `enabled` or `disabled_for_local`. |
+| `PUT` | `/api/auth/settings` | Any of `required`; your own `username` and/or `password` with `current_password`. A new password ends your other sessions; this request gets a new cookie. |
 | `POST` | `/api/auth/apikey` | Make a new API key (the old one stops working). Returns the settings. |
-| `POST` | `/api/auth/logout-everywhere` | End every session except this one. |
+| `POST` | `/api/auth/logout-everywhere` | End every other session of your own account (browsers and reader apps). |
+
+**Users** (2.3.0). Admins only, like every endpoint outside `/api/reader/*`: a reader's token gets `403` here.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/users` | `[{"id", "username", "role", "admin", "allow_adult", "show_adult", "has_password", "created_at", "you", "chapters_read", "last_read_at"}]`. `role` is `admin` or `reader`; `show_adult` is the user's own choice in ManhuaReader (`null`: follow `show_adult` in the settings). |
+| `POST` | `/api/users` | `{"username", "password", "role": "reader", "allow_adult": false}` adds a user (`201`). `400` for a taken name or short password. |
+| `PUT` | `/api/users/{id}` | Any of `username`, `password` (signs their devices out), `role`, `allow_adult`. `400` when it would leave no admin. |
+| `POST` | `/api/users/{id}/logout` | Sign the user out on every device. |
+| `DELETE` | `/api/users/{id}` | Remove the user and their reading progress. Not yourself, not the last admin. |
 
 ## Sources, indexer and search
 
@@ -152,15 +162,18 @@ See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`
 
 The endpoints the [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) apps use (web, Android, iOS). They only see downloaded chapters, and 18+ series are left out while `show_adult` is off.
 
-**Signing in.** `POST /api/reader/login` turns the ManhuaScraper user name and password into a device token. Send it as `Authorization: Bearer <token>`, or as `?token=<token>` on `GET` requests (page images, which can't carry headers). A token lasts a year; a new password or **Log out everywhere** ends every token. The API key works as a token too. Tokens work on the rest of the API as well.
+**Signing in.** `POST /api/reader/login` turns a ManhuaScraper user name and password (admin or reader) into a device token. Send it as `Authorization: Bearer <token>`, or as `?token=<token>` on `GET` requests (page images, which can't carry headers). A token lasts a year; a new password or signing the user out everywhere ends their tokens. The API key works as a token too, as the first admin. An admin's token works on the rest of the API as well; a reader's only here.
+
+**Per user.** Reading progress (`progress`, `read`, `next`, `/continue`) is the signed-in user's own. 18+ series are hidden for users an admin hasn't allowed them for, and otherwise follow the user's own choice (`PUT /api/reader/me`) or the global `show_adult`.
 
 **CORS.** The reader's web app runs on its own address, so `/api/reader/*` (only) answers cross-origin requests from any origin, without credentials. A request from another web site only gets in with a token or the API key: the browser's ManhuaScraper cookie and the home-network login bypass are ignored for it, so a hostile page can't read your library.
 
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/reader/server` | Open. `{"app": "ManhuaScraper", "version", "auth", "configured", "authenticated"}`: lets an app check an address before signing in. |
-| `POST` | `/api/reader/login` | Open. `{"username", "password", "device"}` returns `{"token", "username", "expires_in", "version"}`. `401` wrong password, `429` after 10 wrong ones, `409` while no login exists. `token` is `null` when the app's logins are off (`MANHUASCRAPER_AUTH=external`). |
-| `GET` | `/api/reader/me` | Checks the token: `{"username", "version", "via", "show_adult"}`, or `401`. |
+| `POST` | `/api/reader/login` | Open. `{"username", "password", "device"}` returns `{"token", "username", "user_id", "role", "expires_in", "version"}`. `401` wrong password, `429` after 10 wrong ones, `409` while no login exists. `token` is `null` when the app's logins are off (`MANHUASCRAPER_AUTH=external`). |
+| `GET` | `/api/reader/me` | Checks the token: `{"id", "username", "role", "admin", "version", "via", "show_adult", "allow_adult", "show_adult_choice", "can_change_password"}`, or `401`. `show_adult` is what this user sees now; `allow_adult` whether they may choose 18+; `show_adult_choice` their choice (`null`: the global setting). |
+| `PUT` | `/api/reader/me` | The user's own settings: `{"show_adult": true}` / `false`, or `{"reset_show_adult": true}` to follow the global setting again (`403` for 18+ when not allowed); `{"password", "current_password"}` (and/or `username`) changes their login, signs their other devices out and returns a new `token` for this one. `400` with logins off or with the API key. |
 | `GET` | `/api/reader/library?all=false` | Series with downloaded chapters, A to Z (`all=true`: every series). Each: `{"id", "title", "cover", "type", "status", "year", "genres", "adult", "chapters", "read", "unread", "last_read_at", "latest_chapter", "next"}`. `next` is where to continue: `{"id", "number", "title", "label", "progress"}`, or `null` when everything is read. |
 | `GET` | `/api/reader/continue?limit=20` | Series read most recently that still have something to read, same shape. |
 | `GET` | `/api/reader/updates?limit=50` | Chapters downloaded most recently: `{"id", "number", "label", "progress", "series_id", "series_title", "cover", "downloaded_at"}`. |

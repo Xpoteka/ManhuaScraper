@@ -11,12 +11,12 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from sqlalchemy import exists, func, select
+from sqlalchemy import delete as sa_delete, exists, func, select
 from sqlalchemy.orm import selectinload
 
 from . import __version__, auth as authmod, filters, forecast, indexers, lists, reader, sources, stats
 from .auth import Auth, AuthError
-from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
+from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, ReadProgress, Series, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
@@ -291,9 +291,26 @@ class AuthSettingsIn(BaseModel):
     current_password: str | None = None
 
 
+class UserIn(BaseModel):
+    username: str = ""
+    password: str = ""
+    role: str = authmod.READER
+    allow_adult: bool = False
+
+
+class UserPatch(BaseModel):
+    username: str | None = None
+    password: str | None = None
+    role: str | None = None
+    allow_adult: bool | None = None
+
+
 #: Reachable without logging in: the login page and what it needs, and the Docker health check.
 OPEN_PATHS = {"/login", "/favicon.svg", "/app.css", "/api/health", "/api/auth/status", "/api/auth/login",
               "/api/auth/setup", "/api/auth/logout", *reader.OPEN_PATHS}
+
+#: Readers (not admins) only get the reader API, plus these.
+READER_PATHS = {"/api/auth/status", "/api/auth/logout"}
 
 
 def _client_host(request: Request) -> str | None:
@@ -398,36 +415,51 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         cross = for_reader and reader.is_cross_origin(request)
         key = request.headers.get("x-api-key") or request.query_params.get("apikey")
         token = reader.request_token(request)
+        user = None
         if not enforce or path in OPEN_PATHS:
             via = "open"
         elif guard.check_api_key(key):
-            via = "apikey"
-        elif token and guard.check_token(token):
+            via, user = "apikey", guard.owner
+        elif token and (user := guard.token_user(token)):
             via = "token"
-        elif not cross and guard.check_session(request.cookies.get(authmod.COOKIE)):
+        elif not cross and (user := guard.session_user(request.cookies.get(authmod.COOKIE))):
             via = "session"
         elif not cross and guard.local_bypass(_client_host(request)):
-            via = "local"
+            via, user = "local", guard.owner
         elif path.startswith("/api/") or request.method not in ("GET", "HEAD"):
             return JSONResponse({"detail": "Log in first, or send the API key (X-Api-Key header or ?apikey=)",
                                  "setup_required": not guard.configured}, status_code=401,
                                 headers=reader.cors_headers(request) if for_reader else None)
         else:
             return RedirectResponse("/login", status_code=303)
+        if user is not None and not user.is_admin and not for_reader and path not in READER_PATHS:
+            # A reader account: ManhuaReader only, not the rest of ManhuaScraper.
+            if path.startswith("/api/") or request.method not in ("GET", "HEAD"):
+                return JSONResponse({"detail": "This account can only use ManhuaReader"}, status_code=403)
+            return RedirectResponse("/login?reader=1", status_code=303)
         request.state.auth_via = via
+        request.state.user = user
+        authmod.current_user.set(user)
         response = await call_next(request)
         if for_reader:
             response.headers.update(reader.cors_headers(request))
         return response
 
-    def _set_cookie(request: Request, response: Response, remember: bool) -> None:
-        response.set_cookie(authmod.COOKIE, guard.make_session(remember), httponly=True, samesite="lax",
+    def _set_cookie(request: Request, response: Response, remember: bool, user=None) -> None:
+        user = user or getattr(request.state, "user", None) or guard.owner
+        response.set_cookie(authmod.COOKIE, guard.make_session(remember, user=user), httponly=True, samesite="lax",
                             secure=_is_https(request), path="/",
                             max_age=authmod.REMEMBER_SECONDS if remember else None)
 
     def _logged_in(request: Request) -> bool:
-        return (not enforce or guard.check_session(request.cookies.get(authmod.COOKIE))
-                or guard.local_bypass(_client_host(request)))
+        if not enforce or guard.local_bypass(_client_host(request)):
+            return True
+        user = guard.session_user(request.cookies.get(authmod.COOKIE))
+        return bool(user and user.is_admin)
+
+    def _me(request: Request):
+        """Who is making this request (the owner on the home network or with the API key; None with logins off)."""
+        return getattr(request.state, "user", None)
 
     @app.get("/api/health", include_in_schema=False)
     def health():
@@ -437,9 +469,10 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     def auth_status(request: Request):
         """Open to everyone: whether a login exists yet, and whether this browser is logged in."""
         logged_in = _logged_in(request)
-        session = enforce and guard.check_session(request.cookies.get(authmod.COOKIE))
+        session = guard.session_user(request.cookies.get(authmod.COOKIE)) if enforce else None
         return {"enabled": enforce, "configured": guard.configured, "authenticated": logged_in,
-                "username": guard.config.username if session else None,
+                "username": session.username if session else None,
+                "role": session.role if session else None,
                 "local_bypass": enforce and guard.local_bypass(_client_host(request))}
 
     @app.post("/api/auth/setup")
@@ -448,12 +481,12 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         if guard.configured:
             raise HTTPException(409, "A login already exists. Log in instead.")
         try:
-            guard.setup(body.username, body.password, body.required)
+            user = guard.setup(body.username, body.password, body.required)
         except AuthError as exc:
             raise HTTPException(400, str(exc)) from exc
-        log.info("Login created for %s from %s", guard.config.username, _client_host(request))
-        _set_cookie(request, response, remember=True)
-        return {"ok": True, "username": guard.config.username}
+        log.info("Login created for %s from %s", user.username, _client_host(request))
+        _set_cookie(request, response, remember=True, user=user)
+        return {"ok": True, "username": user.username}
 
     @app.post("/api/auth/login")
     def auth_login(body: LoginIn, request: Request, response: Response):
@@ -464,50 +497,136 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         if wait:
             raise HTTPException(429, f"Too many wrong passwords. Try again in {max(1, wait // 60)} minute(s).",
                                 headers={"Retry-After": str(wait)})
-        if not guard.verify(body.username, body.password):
+        user = guard.verify(body.username, body.password)
+        if user is None:
             guard.failed(host)
             log.warning("Failed login for %r from %s", body.username[:64], host)
             raise HTTPException(401, "Wrong user name or password")
         guard.succeeded(host)
-        _set_cookie(request, response, body.remember)
-        return {"ok": True, "username": guard.config.username}
+        if not user.is_admin:
+            raise HTTPException(403, "This account can only sign in to ManhuaReader. Ask an admin for more.")
+        _set_cookie(request, response, body.remember, user=user)
+        return {"ok": True, "username": user.username}
 
     @app.post("/api/auth/logout")
     def auth_logout(response: Response):
         response.delete_cookie(authmod.COOKIE, path="/")
         return {"ok": True}
 
-    def _auth_settings() -> dict:
-        return {"enabled": enforce, "username": guard.config.username, "required": guard.config.required,
-                "api_key": guard.config.api_key, "min_password": authmod.MIN_PASSWORD}
+    def _auth_settings(request: Request) -> dict:
+        me = _me(request) or guard.owner
+        return {"enabled": enforce, "username": me.username if me else None, "user_id": me.id if me else None,
+                "required": guard.config.required, "api_key": guard.config.api_key,
+                "min_password": authmod.MIN_PASSWORD}
 
     @app.get("/api/auth/settings")
-    def get_auth_settings():
-        return _auth_settings()
+    def get_auth_settings(request: Request):
+        return _auth_settings(request)
 
     @app.put("/api/auth/settings")
     def put_auth_settings(body: AuthSettingsIn, request: Request, response: Response):
         try:
             if body.username or body.password:
-                guard.change(body.current_password or "", body.username, body.password)
-                _set_cookie(request, response, remember=True)  # the old cookie no longer matches
+                me = _me(request) or guard.owner
+                user = guard.change(body.current_password or "", body.username, body.password,
+                                    user_id=me.id if me else None)
+                request.state.user = user
+                _set_cookie(request, response, remember=True, user=user)  # the old cookie no longer matches
             if body.required is not None:
                 guard.set_required(body.required)
         except AuthError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return _auth_settings()
+        return _auth_settings(request)
 
     @app.post("/api/auth/apikey")
-    def regenerate_api_key():
+    def regenerate_api_key(request: Request):
         """A new API key. Scripts and calendar subscriptions need the new one afterwards."""
         guard.regenerate_api_key()
-        return _auth_settings()
+        return _auth_settings(request)
 
     @app.post("/api/auth/logout-everywhere")
     def logout_everywhere(request: Request, response: Response):
-        """End every session, on every device, except this one."""
-        guard.log_out_everywhere()
+        """End every session of this user, on every device, except this one."""
+        me = _me(request) or guard.owner
+        if me is None:
+            return {"ok": True}
+        guard.log_out_everywhere(me.id)
+        request.state.user = guard.user(me.id)
         _set_cookie(request, response, remember=True)
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- users (admins only)
+
+    def _user_json(u) -> dict:
+        return u.public()
+
+    def _user_or_404(user_id: int):
+        u = guard.user(user_id)
+        if u is None:
+            raise HTTPException(404, "No such user")
+        return u
+
+    @app.get("/api/users")
+    def list_users(request: Request):
+        """Everyone who can sign in. Admins run ManhuaScraper; readers only use ManhuaReader."""
+        me = _me(request)
+        with lib.Session() as session:
+            read = dict(session.execute(select(ReadProgress.user_id, func.count())
+                                        .where(ReadProgress.completed.is_(True))
+                                        .group_by(ReadProgress.user_id)).all())
+            last = dict(session.execute(select(ReadProgress.user_id, func.max(ReadProgress.updated_at))
+                                        .group_by(ReadProgress.user_id)).all())
+        return [{**_user_json(u), "you": bool(me and me.id == u.id), "chapters_read": read.get(u.id, 0),
+                 "last_read_at": last.get(u.id)} for u in guard.users]
+
+    @app.post("/api/users", status_code=201)
+    def add_user(body: UserIn, request: Request):
+        try:
+            u = guard.add_user(body.username, body.password, body.role, body.allow_adult)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        log.info("User %s (%s) added from %s", u.username, u.role, _client_host(request))
+        return _user_json(u)
+
+    @app.put("/api/users/{user_id}")
+    def update_user(user_id: int, body: UserPatch, request: Request, response: Response):
+        _user_or_404(user_id)
+        try:
+            u = guard.update_user(user_id, username=body.username, password=body.password or None,
+                                  role=body.role, allow_adult=body.allow_adult)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        me = _me(request)
+        if me and me.id == u.id and (body.password or body.username):
+            request.state.user = u
+            _set_cookie(request, response, remember=True)  # keep this browser logged in
+        return _user_json(u)
+
+    @app.post("/api/users/{user_id}/logout")
+    def sign_out_user(user_id: int, request: Request, response: Response):
+        """End this user's sessions on every device (the reader apps sign in again)."""
+        _user_or_404(user_id)
+        guard.log_out_everywhere(user_id)
+        me = _me(request)
+        if me and me.id == user_id:
+            request.state.user = guard.user(user_id)
+            _set_cookie(request, response, remember=True)
+        return {"ok": True}
+
+    @app.delete("/api/users/{user_id}")
+    def delete_user(user_id: int, request: Request):
+        """Remove a user and their reading progress."""
+        me = _me(request)
+        if me and me.id == user_id:
+            raise HTTPException(400, "You can't remove yourself")
+        _user_or_404(user_id)
+        try:
+            u = guard.delete_user(user_id)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        with lib.Session.begin() as session:
+            session.execute(sa_delete(ReadProgress).where(ReadProgress.user_id == user_id))
+        log.info("User %s removed from %s", u.username, _client_host(request))
         return {"ok": True}
 
     # ---------------------------------------------------------------- 18+ content
@@ -1155,7 +1274,11 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     # ---------------------------------------------------------------- reader (ManhuaReader apps)
 
-    app.include_router(reader.router(lib, guard, enforce=enforce, hide_adult=_hide_adult))
+    def _reader_hides_adult() -> bool:
+        user = authmod.current_user.get()
+        return user.hides_adult(_hide_adult()) if user else _hide_adult()
+
+    app.include_router(reader.router(lib, guard, enforce=enforce, hide_adult=_reader_hides_adult))
 
     # ---------------------------------------------------------------- UI
 
