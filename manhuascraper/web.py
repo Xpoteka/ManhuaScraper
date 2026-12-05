@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from . import __version__, auth as authmod, filters, forecast, indexers, lists, extras, reader, sources, stats
 from .auth import Auth, AuthError
-from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, ReadProgress, Series, SeriesExtra, SeriesSource
+from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, ReadProgress, Series, SeriesExtra, SeriesSource, ShelfEntry
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
@@ -639,7 +639,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     @app.delete("/api/users/{user_id}")
     def delete_user(user_id: int, request: Request):
-        """Remove a user and their reading progress."""
+        """Remove a user, their reading progress and their own library."""
         me = _me(request)
         if me and me.id == user_id:
             raise HTTPException(400, "You can't remove yourself")
@@ -650,6 +650,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             raise HTTPException(400, str(exc)) from exc
         with lib.Session.begin() as session:
             session.execute(sa_delete(ReadProgress).where(ReadProgress.user_id == user_id))
+            session.execute(sa_delete(ShelfEntry).where(ShelfEntry.user_id == user_id))
         log.info("User %s removed from %s", u.username, _client_host(request))
         return {"ok": True}
 
