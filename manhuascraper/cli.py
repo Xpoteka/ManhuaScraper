@@ -181,5 +181,40 @@ def download(
             typer.echo(f"  {c.number:g}: {c.state.value} {c.file_path or c.error or ''}")
 
 
+auth_app = typer.Typer(help="The web UI login and the API key.", no_args_is_help=True)
+app.add_typer(auth_app, name="auth")
+
+
+def _auth():
+    from .auth import Auth
+
+    return Auth(Settings.from_env().data_dir / "auth.json")
+
+
+@auth_app.command("reset")
+def auth_reset(yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask first")) -> None:
+    """Forget the user name and password. The next visit to the web UI asks for new ones."""
+    if not yes:
+        typer.confirm("Forget the login? Until a new one is made, anyone who opens the web UI can make it", abort=True)
+    _auth().reset()
+    typer.echo("Login removed. Open the web UI to create a new one (the API key did not change).")
+
+
+@auth_app.command("show")
+def auth_show() -> None:
+    """Show the user name, where a login is asked, and the API key."""
+    a = _auth()
+    c = a.config
+    typer.echo(f"user name: {c.username or '(none yet: the web UI asks for one)'}")
+    typer.echo(f"login:     {'always' if c.required == 'enabled' else 'not on the home network'}")
+    typer.echo(f"API key:   {c.api_key}")
+
+
+@auth_app.command("new-api-key")
+def auth_new_key() -> None:
+    """Replace the API key. Scripts and calendar subscriptions need the new one."""
+    typer.echo(_auth().regenerate_api_key())
+
+
 if __name__ == "__main__":
     app()

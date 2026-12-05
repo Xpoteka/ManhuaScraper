@@ -158,7 +158,7 @@ def test_limits_are_clamped_and_applied_to_the_site(library):
 
 @pytest.fixture
 def client(library):
-    return TestClient(create_app(library, start_background=False))
+    return TestClient(create_app(library, start_background=False, auth=False))
 
 
 def test_settings_api_reads_and_writes_download_limits(client, library):

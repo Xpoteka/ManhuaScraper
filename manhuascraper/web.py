@@ -8,13 +8,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, forecast, indexers, lists, sources, stats
+from . import __version__, auth as authmod, forecast, indexers, lists, sources, stats
+from .auth import Auth, AuthError
 from .db import Chapter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
@@ -248,6 +249,38 @@ class SettingsIn(BaseModel):
     import_lists_interval_hours: int | None = None
 
 
+class LoginIn(BaseModel):
+    username: str = ""
+    password: str = ""
+    remember: bool = False
+
+
+class SetupIn(BaseModel):
+    username: str = ""
+    password: str = ""
+    required: str | None = None
+
+
+class AuthSettingsIn(BaseModel):
+    required: str | None = None
+    username: str | None = None
+    password: str | None = None
+    current_password: str | None = None
+
+
+#: Reachable without logging in: the login page and what it needs, and the Docker health check.
+OPEN_PATHS = {"/login", "/favicon.svg", "/app.css", "/api/health", "/api/auth/status", "/api/auth/login",
+              "/api/auth/setup", "/api/auth/logout"}
+
+
+def _client_host(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+def _is_https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+
+
 class ImportListIn(BaseModel):
     provider: str
     settings: dict[str, str] = {}
@@ -311,8 +344,11 @@ def import_item_json(it: ImportListItem, series_title: str | None = None) -> dic
             "note": it.note, "first_seen_at": it.first_seen_at, "checked_at": it.checked_at}
 
 
-def create_app(library: Library | None = None, start_background: bool = True) -> FastAPI:
+def create_app(library: Library | None = None, start_background: bool = True, auth: bool | None = None) -> FastAPI:
+    """The web app. ``auth`` False turns logins off (tests; MANHUASCRAPER_AUTH=external does the same)."""
     lib = library or Library()
+    guard = Auth(lib.settings.data_dir / "auth.json")
+    enforce = (lib.settings.auth_method != "external") if auth is None else auth
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -324,6 +360,119 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
 
     app = FastAPI(title="ManhuaScraper", version=__version__, lifespan=lifespan)
     app.state.library = lib
+    app.state.auth = guard
+
+    # ---------------------------------------------------------------- authentication
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        key = request.headers.get("x-api-key") or request.query_params.get("apikey")
+        if not enforce or path in OPEN_PATHS:
+            via = "open"
+        elif guard.check_api_key(key):
+            via = "apikey"
+        elif guard.check_session(request.cookies.get(authmod.COOKIE)):
+            via = "session"
+        elif guard.local_bypass(_client_host(request)):
+            via = "local"
+        elif path.startswith("/api/") or request.method not in ("GET", "HEAD"):
+            return JSONResponse({"detail": "Log in first, or send the API key (X-Api-Key header or ?apikey=)",
+                                 "setup_required": not guard.configured}, status_code=401)
+        else:
+            return RedirectResponse("/login", status_code=303)
+        request.state.auth_via = via
+        return await call_next(request)
+
+    def _set_cookie(request: Request, response: Response, remember: bool) -> None:
+        response.set_cookie(authmod.COOKIE, guard.make_session(remember), httponly=True, samesite="lax",
+                            secure=_is_https(request), path="/",
+                            max_age=authmod.REMEMBER_SECONDS if remember else None)
+
+    def _logged_in(request: Request) -> bool:
+        return (not enforce or guard.check_session(request.cookies.get(authmod.COOKIE))
+                or guard.local_bypass(_client_host(request)))
+
+    @app.get("/api/health", include_in_schema=False)
+    def health():
+        return {"ok": True}
+
+    @app.get("/api/auth/status")
+    def auth_status(request: Request):
+        """Open to everyone: whether a login exists yet, and whether this browser is logged in."""
+        logged_in = _logged_in(request)
+        session = enforce and guard.check_session(request.cookies.get(authmod.COOKIE))
+        return {"enabled": enforce, "configured": guard.configured, "authenticated": logged_in,
+                "username": guard.config.username if session else None,
+                "local_bypass": enforce and guard.local_bypass(_client_host(request))}
+
+    @app.post("/api/auth/setup")
+    def auth_setup(body: SetupIn, request: Request, response: Response):
+        """Create the login. Only works while there is none (first start, update from 0.x, or after a reset)."""
+        if guard.configured:
+            raise HTTPException(409, "A login already exists. Log in instead.")
+        try:
+            guard.setup(body.username, body.password, body.required)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        log.info("Login created for %s from %s", guard.config.username, _client_host(request))
+        _set_cookie(request, response, remember=True)
+        return {"ok": True, "username": guard.config.username}
+
+    @app.post("/api/auth/login")
+    def auth_login(body: LoginIn, request: Request, response: Response):
+        host = _client_host(request)
+        if not guard.configured:
+            raise HTTPException(409, {"message": "Create a login first", "setup_required": True})
+        wait = guard.locked_out(host)
+        if wait:
+            raise HTTPException(429, f"Too many wrong passwords. Try again in {max(1, wait // 60)} minute(s).",
+                                headers={"Retry-After": str(wait)})
+        if not guard.verify(body.username, body.password):
+            guard.failed(host)
+            log.warning("Failed login for %r from %s", body.username[:64], host)
+            raise HTTPException(401, "Wrong user name or password")
+        guard.succeeded(host)
+        _set_cookie(request, response, body.remember)
+        return {"ok": True, "username": guard.config.username}
+
+    @app.post("/api/auth/logout")
+    def auth_logout(response: Response):
+        response.delete_cookie(authmod.COOKIE, path="/")
+        return {"ok": True}
+
+    def _auth_settings() -> dict:
+        return {"enabled": enforce, "username": guard.config.username, "required": guard.config.required,
+                "api_key": guard.config.api_key, "min_password": authmod.MIN_PASSWORD}
+
+    @app.get("/api/auth/settings")
+    def get_auth_settings():
+        return _auth_settings()
+
+    @app.put("/api/auth/settings")
+    def put_auth_settings(body: AuthSettingsIn, request: Request, response: Response):
+        try:
+            if body.username or body.password:
+                guard.change(body.current_password or "", body.username, body.password)
+                _set_cookie(request, response, remember=True)  # the old cookie no longer matches
+            if body.required is not None:
+                guard.set_required(body.required)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return _auth_settings()
+
+    @app.post("/api/auth/apikey")
+    def regenerate_api_key():
+        """A new API key. Scripts and calendar subscriptions need the new one afterwards."""
+        guard.regenerate_api_key()
+        return _auth_settings()
+
+    @app.post("/api/auth/logout-everywhere")
+    def logout_everywhere(request: Request, response: Response):
+        """End every session, on every device, except this one."""
+        guard.log_out_everywhere()
+        _set_cookie(request, response, remember=True)
+        return {"ok": True}
 
     def _series_or_404(session, series_id: int) -> Series:
         s = session.get(Series, series_id)
@@ -831,6 +980,13 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
                                 for k, src in list(lib._sources.items())}}
 
     # ---------------------------------------------------------------- UI
+
+    @app.get("/login", include_in_schema=False)
+    def login_page(request: Request):
+        if guard.configured and _logged_in(request):
+            return RedirectResponse("/", status_code=303)
+        html = (STATIC / "login.html").read_text(encoding="utf-8").replace('"/app.css"', f'"/app.css?v={__version__}"')
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):

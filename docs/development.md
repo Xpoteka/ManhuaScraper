@@ -17,15 +17,18 @@ Python 3.11 or newer. CI runs 3.12.
 | Path | What it is |
 | --- | --- |
 | `manhuascraper/sources/` | Site plugins. `base.py` has the interface and data classes, `http.py` the rate-limited HTTP client, `__init__.py` the registry. See [Writing a source](writing-a-source.md). |
-| `manhuascraper/indexers/` | Metadata indexer plugins (MangaUpdates). Same pattern as the sources. |
+| `manhuascraper/indexers/` | Metadata indexer plugins (MangaUpdates, and MangaDex as the fallback). Same pattern as the sources. |
 | `manhuascraper/db.py` | SQLAlchemy models: `Series` (indexer metadata), `SeriesSource` (the series on one site), `Chapter` (one per number), `ChapterRelease` (a chapter on one site), `Event`. |
 | `manhuascraper/migrations.py` | Database upgrades, keyed on `PRAGMA user_version` (0.3 to 0.4 splits series and chapters per site). |
 | `manhuascraper/lists/` | Import list providers (AniList, MyAnimeList, MangaUpdates, Kitsu, MangaDex). Same plugin pattern; entry point group `manhuascraper.lists`. |
 | `manhuascraper/importlists.py` | `ImportLists`: reading lists, matching their entries, adding series, the sync schedule. |
+| `manhuascraper/forecast.py` | Release rhythm, next-chapter estimates, delayed and hiatus detection, the calendar. |
+| `manhuascraper/stats.py` | The numbers behind the Statistics page. |
+| `manhuascraper/auth.py` | Login: password hashing, signed session cookies, the API key, home network check, wrong-password lockout. Stored in `auth.json`. |
 | `manhuascraper/matching.py` | Title normalization and fuzzy matching (indexer to sites). |
 | `manhuascraper/downloader.py` | Pages to CBZ: file names, image checks, tile unscrambling, `ComicInfo.xml`. |
 | `manhuascraper/service.py` | `Library`: adding, matching, merging the sites' chapter lists, manual fixes, the download queue with site fallback, retries, and the monitor thread. |
-| `manhuascraper/web.py` | FastAPI app: the [HTTP API](api.md) and the static UI. |
+| `manhuascraper/web.py` | FastAPI app: the [HTTP API](api.md), the login middleware and the static UI. |
 | `manhuascraper/static/` | The web UI: plain HTML, CSS and JavaScript, no build step. See [Web UI](ui.md#for-developers). |
 | `manhuascraper/cli.py` | The `manhuascraper` command (Typer). |
 | `deploy/` | TrueNAS install YAML. |
@@ -35,7 +38,7 @@ New tables are created with `create_all()` on start-up. Changing an existing tab
 ## Tests
 
 ```bash
-pytest                                       # everything, about 10 seconds
+pytest                                       # everything, about a minute (most of it the browser tests)
 pytest tests/test_service.py -k retry        # one area
 pytest --cov=manhuascraper --cov-report=term-missing
 ```
@@ -55,11 +58,16 @@ Nothing touches the network. The pieces:
 | `test_multisource.py` | Matching on the indexer and sites, merged chapter lists, download order and fallback, manual links and chapter fixes, ignore, delete, merge. |
 | `test_migration.py` | Upgrading a 0.3 database keeps series, chapters, states, files and history. |
 | `test_indexer.py` | MangaUpdates against recorded responses, status parsing, title matching rules. |
-| `test_api.py`, `test_api_indexer.py` | Every endpoint, status codes and the JSON the UI uses. |
+| `test_api.py`, `test_api_indexer.py` | Every endpoint, status codes and the JSON the UI uses. These (like most API tests) build the app with `create_app(library, start_background=False, auth=False)`; `test_auth.py` covers the login. |
 | `test_cli.py` | Every CLI command. |
 | `test_app.py` | End-to-end runs: add, download, new chapter, delete. |
 | `test_stats.py` | `/api/stats`: counts, file sizes and their cache, the activity per day. |
-| `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and a Playwright click-through at desktop and phone sizes (skipped without `playwright`). |
+| `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and Playwright click-throughs at desktop, tablet and phone sizes: every page, the calendar, import lists, download speed, and the login (skipped without `playwright`). |
+| `test_auth.py` | Password hashing, sessions and their expiry, tampered cookies, the API key, home network addresses, lockout, the first-run setup, every `/api/auth` endpoint, `MANHUASCRAPER_AUTH=external`, the `auth` CLI. |
+| `test_fallback_indexer.py` | MangaDex against recorded answers, and series the main indexer does not list. |
+| `test_parallel.py` | Parallel downloads: per-site limits, images per second, pauses on 429/503, the speed numbers. |
+| `test_forecast.py` | Release rhythm and estimates, known dates, delayed and hiatus series, `/api/calendar` and the iCal feed. |
+| `test_version.py` | The version agrees in `pyproject.toml`, the package and the TrueNAS YAML. |
 
 To test against the live sites, run the CLI (`manhuascraper info ...`, `manhuascraper download ...`) on a machine that can reach them.
 
@@ -68,7 +76,7 @@ To test against the live sites, run the CLI (`manhuascraper info ...`, `manhuasc
 [`.github/workflows/docker.yml`](../.github/workflows/docker.yml) runs on every push and pull request:
 
 1. `pytest` with coverage.
-2. Builds the Docker image for amd64 and arm64, and smoke-tests it the way TrueNAS runs it (as user 568 with mounted folders): the API answers, the sources load, the UI is served and the database is created.
+2. Builds the Docker image for amd64 and arm64, and smoke-tests it the way TrueNAS runs it (as user 568 with mounted folders): the health check answers, a new install asks for a login, the setup works, the API key opens the API and the calendar feed, the UI is served and the database is created.
 3. On `main`, pushes `ghcr.io/xpoteka/manhuascraper:latest` and `:sha-<commit>`.
 4. Release: when the version in `pyproject.toml` has no GitHub Release yet, tags that image `:X.Y.Z`, `:X.Y` and `:stable`, and creates the release `vX.Y.Z` with generated notes and the TrueNAS update steps.
 

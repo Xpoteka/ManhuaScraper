@@ -5,15 +5,18 @@ A Sonarr-like indexer and downloader for manhua. Manhua rarely have torrents or 
 Features:
 
 - Sonarr-style web UI for desktop and phone: poster, overview and table library views, series pages with every chapter and its status, search to add series, download queue, history, wanted (missing / failed) chapters, settings, dark and light themes
-- Metadata from MangaUpdates: title, cover, authors, artists, genres, type, status, description, alternative titles and the latest chapter number
+- Metadata from MangaUpdates: title, cover, authors, artists, genres, type, status, description, alternative titles and the latest chapter number; MangaDex for series MangaUpdates does not list
 - One chapter list per series, built from every site; each chapter downloads from your preferred site and falls back to the next
 - Fix anything by hand: the MangaUpdates entry, a series' page on each site, or a single chapter (pick another chapter on a site, paste its link, mark a site's copy wrong); manual choices survive refreshes
 - Per-chapter actions: download again, delete the file, ignore
 - Downloads chapters as CBZ with a `ComicInfo.xml`, in a folder layout Komga and Kavita read directly
 - Monitors series and downloads new chapters automatically (default: every 60 minutes)
+- Fast, polite downloads: several chapters and pages at once, with a per-site images-per-second limit and automatic pauses when a site says "too many requests"
 - Release calendar (month, week, day and agenda views): what came out, known dates (early access ending) and estimates of the next chapter from each series' release rhythm, with a confidence; spots delayed series and hiatuses; iCal feed for your calendar app
 - Import lists: adds the series on your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, and keeps checking the list for new ones (default: every 6 hours)
 - Retries failed downloads, skips premium / early-access chapters until they unlock
+- Statistics: library size, downloads per day, chapters per state, disk space
+- Login with a user name and password (created on the first visit), optionally not needed on your home network; an API key for scripts and the calendar feed
 - Each site is a plugin, so new sites are one module
 
 ## Web UI
@@ -55,7 +58,7 @@ manhuascraper serve         # http://localhost:8787
 
 Then open the web UI, search for a series (or paste its MangaUpdates or site link), pick what to monitor, and add it. Point Komga or Kavita at the library folder.
 
-The web UI has no login: keep it on your home network.
+The first visit asks you to create a login (also the first visit after updating from 0.x). Scripts and calendar apps use the API key from **Settings › Security**. See [Login and API key](docs/security.md).
 
 ## Documentation
 
@@ -66,6 +69,7 @@ The web UI has no login: keep it on your home network.
 | [Metadata and sites](docs/metadata-and-sites.md) | MangaUpdates, how series are found on the sites, download order, fixing wrong matches, upgrading from 0.3 |
 | [Import lists](docs/import-lists.md) | Adding your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, the schedule, how entries are matched, writing a list provider |
 | [Web UI](docs/ui.md) | Every page of the UI: library views, series pages, adding, queue, wanted, settings |
+| [Login and API key](docs/security.md) | The first-run login, updating from 0.x, home network access, the API key, a forgotten password, reverse proxies |
 | [Usage](docs/usage.md) | Monitor modes, chapter states, the queue and retries, library layout and `ComicInfo.xml`, Komga / Kavita, deleting, the command line |
 | [HTTP API](docs/api.md) | Every endpoint, for scripts and automations |
 | [Writing a source](docs/writing-a-source.md) | Adding a new site, as a built-in module or a separate plugin package |
@@ -90,7 +94,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The tests run offline in a few seconds, using recorded real responses from the sites in `tests/fixtures/`. See [Development](docs/development.md).
+The tests run offline in about a minute, using recorded real responses from the sites in `tests/fixtures/`; the browser tests need `pip install playwright` and a Chromium. See [Development](docs/development.md).
 
 ## Disclaimer
 

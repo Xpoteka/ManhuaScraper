@@ -1,7 +1,7 @@
 """Tests for the web UI: static files, the SPA fallback, the /api/wanted endpoint, and a browser smoke test.
 
-The browser test needs the optional `playwright` package and a Chromium build. It is skipped when either is
-missing (CI does not install them). Run it locally with:
+The browser tests need the optional `playwright` package and a Chromium build (CI installs both). They are
+skipped when either is missing. Run them locally with:
 
     pip install playwright && playwright install chromium
     pytest tests/test_ui.py
@@ -77,7 +77,7 @@ def ui_lib(tmp_path, demo_indexer):
 
 @pytest.fixture
 def client(ui_lib):
-    return TestClient(create_app(ui_lib, start_background=False))
+    return TestClient(create_app(ui_lib, start_background=False, auth=False))
 
 
 # ---------------------------------------------------------------------- static files and routing
@@ -198,23 +198,41 @@ def _chromium(p):
     pytest.skip("no Chromium available for Playwright")
 
 
-@pytest.fixture
-def live_server(ui_lib):
+def _serve(app):
     import uvicorn
 
-    ui_lib.add_series(source="uifake", series_id="one", monitor=MonitorMode.FUTURE)
-    ui_lib.add_series(source="uifake", series_id="two", monitor=MonitorMode.ALL)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(create_app(ui_lib, start_background=False), host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     for _ in range(100):
         if server.started:
             break
         time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}"
+    return server, thread, f"http://127.0.0.1:{port}"
+
+
+@pytest.fixture
+def live_server(ui_lib):
+    ui_lib.add_series(source="uifake", series_id="one", monitor=MonitorMode.FUTURE)
+    ui_lib.add_series(source="uifake", series_id="two", monitor=MonitorMode.ALL)
+    server, thread, url = _serve(create_app(ui_lib, start_background=False, auth=False))
+    yield url
+    server.should_exit = True
+    thread.join(5)
+
+
+@pytest.fixture
+def live_server_auth(ui_lib, monkeypatch):
+    """Like live_server, but with logins on and no login made yet (a fresh install or an update from 0.x)."""
+    from manhuascraper import auth
+
+    monkeypatch.setattr(auth, "ITERATIONS", 1000)
+    ui_lib.add_series(source="uifake", series_id="one", monitor=MonitorMode.FUTURE)
+    server, thread, url = _serve(create_app(ui_lib, start_background=False, auth=True))
+    yield url
     server.should_exit = True
     thread.join(5)
 
@@ -611,3 +629,79 @@ def test_browser_import_lists(live_server, ui_lib, viewport):
             browser.close()
     finally:
         lists._registry.pop("uilist", None)
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_login(live_server_auth, viewport):
+    """First visit after the update: create the login, use the app, log out, log in again."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    url = live_server_auth
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        # A deep link goes to the setup page first, and comes back to the same page afterwards.
+        page.goto(url + "/#/calendar")
+        page.wait_for_selector("#form:not([hidden])")
+        assert page.url.startswith(url + "/login")
+        assert page.locator("h1").inner_text() == "Create your login"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "login page scrolls sideways"
+        shot(page, viewport, "setup")
+        page.fill("#username", "reader")
+        page.fill("#password", "correct horse")
+        page.fill("#confirm", "something else")
+        page.click("#submit")
+        page.wait_for_selector("#error:not([hidden])")
+        assert "not the same" in page.inner_text("#error")
+        page.fill("#confirm", "correct horse")
+        page.click("#submit")
+        page.wait_for_url(url + "/#/calendar")
+        page.wait_for_selector(".cal-cell, .cal-group, .cal-agenda", state="attached")
+
+        # The calendar feed address carries the API key, which Settings > Security shows.
+        page.click("#calIcal")
+        page.wait_for_selector("#icalUrl")
+        feed = page.input_value("#icalUrl")
+        key = re.search(r"apikey=([0-9a-f]{32})", feed).group(1)
+        page.check("#icalUnmon")
+        assert page.input_value("#icalUrl").endswith(f"?apikey={key}&unmonitored=true")
+        page.keyboard.press("Escape")
+        page.goto(url + "/#/settings/security")
+        page.wait_for_selector("#apiKey")
+        assert page.input_value("#apiKey") == key
+        assert "reader" in page.inner_text("#whoami")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "security page scrolls sideways"
+        shot(page, viewport, "security")
+
+        # Change the password: needs the current one, and keeps this browser logged in.
+        page.fill("#credForm [name=password]", "a new password")
+        page.fill("#credForm [name=confirm]", "a new password")
+        page.click("#saveCred")
+        page.wait_for_selector(".toast.error")
+        page.fill("#credForm [name=current]", "correct horse")
+        page.click("#saveCred")
+        page.wait_for_selector(".toast.success")
+        page.goto(url + "/#/")
+        page.wait_for_selector(".poster")
+
+        # Log out with the header button, then log in again.
+        assert page.is_visible("#logoutBtn")
+        page.click("#logoutBtn")
+        page.wait_for_url(url + "/login")
+        page.wait_for_selector("#form:not([hidden])")
+        assert page.locator("h1").inner_text() == "Log in"
+        shot(page, viewport, "login")
+        page.fill("#username", "reader")
+        page.fill("#password", "correct horse")  # the old password
+        page.click("#submit")
+        page.wait_for_selector("#error:not([hidden])")
+        assert "Wrong" in page.inner_text("#error")
+        page.fill("#password", "a new password")
+        page.click("#submit")
+        page.wait_for_url(url + "/")
+        page.wait_for_selector(".poster")
+
+        assert not errors, errors
+        browser.close()

@@ -11,7 +11,7 @@ from manhuascraper.web import create_app
 
 @pytest.fixture
 def client(library):
-    return TestClient(create_app(library, start_background=False))
+    return TestClient(create_app(library, start_background=False, auth=False))
 
 
 def add(client, monitor="all", series_id="tower"):

@@ -49,6 +49,7 @@ const ICONS = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   week: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M9 9v11M15 9v11"/>',
   day: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M5 9h14M9 13h6M9 16.5h4"/>',
+  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 const hydrateIcons = (root = document) => $$("[data-icon]", root).forEach(el => { el.outerHTML = icon(el.dataset.icon); });
@@ -57,6 +58,11 @@ async function api(path, opts = {}) {
   const init = { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } };
   if (init.body && typeof init.body !== "string") init.body = JSON.stringify(init.body);
   const res = await fetch("/api" + path, init);
+  if (res.status === 401) {
+    // Logged out (session ended, password changed elsewhere, or a login was just required): back to the login page.
+    location.href = "/login" + location.hash;
+    throw Object.assign(new Error("Log in first"), { status: 401 });
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -199,10 +205,12 @@ const routes = [
   [/^\/wanted\/?(missing)?$/, p => wantedPage("missing", p), "missing"],
   [/^\/wanted\/failed$/, () => wantedPage("failed"), "failed"],
   [/^\/settings$/, settingsPage, "settings"],
+  [/^\/settings\/security$/, securityPage, "settings"],
   [/^\/settings\/lists$/, importListsPage, "lists"],
   [/^\/settings\/lists\/(\d+)$/, importListPage, "lists"],
   [/^\/system$/, systemPage, "system"],
   [/^\/statistics$/, () => statsPage(), "stats"],
+  [/^\/logout$/, logOut, ""],
 ];
 
 function setNav(nav) {
@@ -1400,9 +1408,91 @@ async function settingsPage() {
   segPick("#psize", "psize", v => { ui.posterSize = v; });
 }
 
+// ================================================================== security: login and API key
+
+let authCache = null;
+async function getAuth(fresh = false) {
+  if (!authCache || fresh) authCache = await api("/auth/settings");
+  return authCache;
+}
+
+async function logOut() {
+  await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+  authCache = null;
+  location.href = "/login";
+}
+
+async function securityPage() {
+  const a = await getAuth(true);
+  const row = (name, ctl, help = "") => `<div class="setting"><div class="name">${name}</div><div class="ctl">${ctl}</div>${help ? `<div class="help">${help}</div>` : ""}</div>`;
+  const pw = (name, label, auto) => row(label, `<input class="input" type="password" name="${name}" autocomplete="${auto}" style="width:min(100%,260px)">`);
+  view.innerHTML = `
+    <div class="toolbar"><div class="spacer"></div>${settingsTabs("security")}</div>
+    <div class="page page-narrow">
+      ${a.enabled ? `
+      <div class="card"><div class="card-head"><h3>Authentication</h3><span class="muted small" id="whoami">Logged in as <b>${esc(a.username || "")}</b></span></div><div class="card-body">
+        ${row("Ask for the login", `<div class="seg" id="required">${[["enabled", "Always"], ["disabled_for_local", "Not on my home network"]].map(([k, l]) => `<button type="button" data-req="${k}" class="${a.required === k ? "on" : ""}">${l}</button>`).join("")}</div>`,
+          "“Not on my home network” lets devices with a private address (192.168.x.x, 10.x.x.x, 172.16-31.x.x) in without a password. Behind a reverse proxy every visitor looks local, so keep “Always” there.")}
+        ${row("Sessions", `<button class="btn" id="logout">${icon("x")} Log out</button> <button class="btn" id="logoutAll">Log out other devices</button>`)}
+      </div></div>
+      <form class="card" id="credForm"><div class="card-head"><h3>User name and password</h3></div><div class="card-body">
+        ${row("User name", `<input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(a.username || "")}" style="width:min(100%,260px)">`)}
+        ${pw("password", "New password", "new-password")}
+        ${pw("confirm", "Repeat new password", "new-password")}
+        ${pw("current", "Current password", "current-password")}
+        <div class="setting"><div class="name"></div><div class="ctl"><button class="btn primary" id="saveCred" type="submit">${icon("save")} Change login</button></div>
+          <div class="help">Leave the new password empty to change only the user name. At least ${a.min_password} characters. Other devices are logged out when the password changes.</div></div>
+      </div></form>` : `
+      <div class="card"><div class="card-head"><h3>Authentication</h3></div><div class="card-body">
+        ${row("Login", "Handled by your reverse proxy", "MANHUASCRAPER_AUTH is set to <code>external</code>, so ManhuaScraper does not ask for a password itself. Never expose it to the internet like this without a proxy that does.")}
+      </div></div>`}
+      <div class="card"><div class="card-head"><h3>API key</h3></div><div class="card-body">
+        ${row("API key", `<div class="apikey-row"><input class="input" id="apiKey" readonly value="${esc(a.api_key)}" aria-label="API key"><button class="btn" id="copyKey">Copy</button><button class="btn" id="newKey">${icon("refresh")} New key</button></div>`,
+          "For scripts and other apps: send it as the <code>X-Api-Key</code> header or <code>?apikey=</code>. The calendar feed address already includes it. A new key stops the old one at once, so calendar subscriptions must be added again.")}
+      </div></div>
+    </div>`;
+  $("#copyKey").onclick = async () => {
+    try { await navigator.clipboard.writeText($("#apiKey").value); } catch { $("#apiKey").select(); document.execCommand("copy"); }
+    toast("API key copied", "success");
+  };
+  $("#newKey").onclick = async () => {
+    if (!await confirmDialog({ title: "Make a new API key?", text: "The current key stops working right away. Scripts and calendar subscriptions that use it need the new one.", ok: "New key", danger: true })) return;
+    try { authCache = await api("/auth/apikey", { method: "POST" }); $("#apiKey").value = authCache.api_key; toast("New API key made", "success"); }
+    catch (e) { toast(e.message, "error"); }
+  };
+  if (!a.enabled) return;
+  $("#required").onclick = async e => {
+    const b = e.target.closest("[data-req]");
+    if (!b || b.classList.contains("on")) return;
+    try {
+      authCache = await api("/auth/settings", { method: "PUT", body: { required: b.dataset.req } });
+      $$("[data-req]").forEach(x => x.classList.toggle("on", x === b));
+      toast("Saved", "success");
+    } catch (e) { toast(e.message, "error"); }
+  };
+  $("#logout").onclick = () => logOut();
+  $("#logoutAll").onclick = async () => {
+    try { await api("/auth/logout-everywhere", { method: "POST" }); toast("Every other device is logged out", "success"); }
+    catch (e) { toast(e.message, "error"); }
+  };
+  const f = $("#credForm");
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const username = f.username.value.trim(), password = f.password.value;
+    if (password && password !== f.confirm.value) return toast("The two new passwords are not the same", "error");
+    if (!f.current.value) return toast("Enter your current password", "error");
+    try {
+      authCache = await api("/auth/settings", { method: "PUT", body: { username, password: password || null, current_password: f.current.value } });
+      f.password.value = f.confirm.value = f.current.value = "";
+      toast(password ? "Password changed" : "User name changed", "success");
+      $("#whoami b").textContent = authCache.username;
+    } catch (e) { toast(e.message, "error"); }
+  };
+}
+
 // ================================================================== import lists
 
-const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/lists", "Import Lists", "lists"], ["#/system", "System", "system"], ["#/statistics", "Statistics", "stats"]]
+const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/security", "Security", "security"], ["#/settings/lists", "Import Lists", "lists"], ["#/system", "System", "system"], ["#/statistics", "Statistics", "stats"]]
   .map(([h, l, k]) => `<a href="${h}" class="${k === on ? "on" : ""}">${l}</a>`).join("")}</div>`;
 
 let listMeta = null;
@@ -2209,17 +2299,20 @@ async function calendarPage() {
   every(5 * 60000, () => location.hash === hash && load());
 }
 
-function icalDialog() {
-  const base = `${location.origin}/api/calendar.ics`;
+async function icalDialog() {
+  let key = "";
+  try { const a = await getAuth(); key = a.enabled ? a.api_key : ""; } catch { /* shown without a key */ }
+  const base = `${location.origin}/api/calendar.ics${key ? `?apikey=${encodeURIComponent(key)}` : ""}`;
   modal({
     title: "Subscribe in your calendar app",
     body: `<p style="margin-top:0">Add this address as a calendar subscription (Apple Calendar: File › New Calendar Subscription; Google Calendar: Other calendars › From URL). Known dates are timed events; estimates are all-day events marked “estimate”.</p>
       <div class="add-form compact"><input class="input" id="icalUrl" readonly value="${esc(base)}"><button class="btn primary" id="icalCopy">Copy</button></div>
       <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="icalUnmon"> Include series that are not monitored</label>
-      <p class="small muted">Your calendar app has to reach ManhuaScraper at this address, so this works on your home network (or over a VPN).</p>`,
+      <p class="small muted">Your calendar app has to reach ManhuaScraper at this address, so this works on your home network (or over a VPN).
+        The address includes your API key; anyone who has it can read the feed. Settings › Security can make a new key.</p>`,
     onMount: bg => {
       const url = $("#icalUrl", bg);
-      $("#icalUnmon", bg).onchange = e => { url.value = e.target.checked ? `${base}?unmonitored=true` : base; };
+      $("#icalUnmon", bg).onchange = e => { url.value = e.target.checked ? `${base}${key ? "&" : "?"}unmonitored=true` : base; };
       $("#icalCopy", bg).onclick = async () => {
         try { await navigator.clipboard.writeText(url.value); toast("Calendar address copied", "success"); }
         catch { url.select(); document.execCommand("copy"); toast("Calendar address copied", "success"); }
@@ -2317,6 +2410,9 @@ hydrateIcons();
 $("#menuToggle").innerHTML = icon("menu");
 $(".search-ico").innerHTML = icon("search");
 applyTheme();
+$("#logoutBtn").innerHTML = icon("logout");
+// The log-out button only makes sense with a password session (not with logins off, or on the home network when that needs none).
+fetch("/api/auth/status").then(r => r.json()).then(st => { $("#logoutBtn").hidden = !st.username; }).catch(() => {});
 setInterval(pollStatus, 3000);
 pollStatus();
 route();

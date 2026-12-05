@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#16181d">
+  <meta name="color-scheme" content="dark light">
+  <title>Log in · ManhuaScraper</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script>
+    try {
+      const t = (JSON.parse(localStorage.getItem("ms.ui") || "{}").theme) || "dark";
+      const dark = t === "auto" ? matchMedia("(prefers-color-scheme: dark)").matches : t === "dark";
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    } catch (e) {}
+  </script>
+</head>
+<body class="auth-page">
+  <main class="auth-box">
+    <div class="auth-logo"><img src="/favicon.svg" alt=""><span>ManhuaScraper</span></div>
+    <form class="card auth-card" id="form" novalidate hidden>
+      <div class="card-body">
+        <h1 id="title">Log in</h1>
+        <p class="muted small" id="intro" hidden>ManhuaScraper now asks for a login, so nobody else on your network (or the internet) can change your library.
+          Choose a user name and a password. Downloads keep running in the meantime.</p>
+        <label class="auth-field"><span>User name</span>
+          <input class="input" name="username" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+        <label class="auth-field"><span>Password</span>
+          <input class="input" type="password" name="password" id="password" autocomplete="current-password" required></label>
+        <div id="setupFields" hidden>
+          <label class="auth-field"><span>Repeat password</span>
+            <input class="input" type="password" name="confirm" id="confirm" autocomplete="new-password"></label>
+          <label class="auth-field"><span>Ask for the login</span>
+            <select class="input" name="required" id="required">
+              <option value="enabled">Always</option>
+              <option value="disabled_for_local">Only from outside my home network</option>
+            </select></label>
+          <p class="muted small" style="margin:4px 0 0">You can change this, the password and the API key later in Settings › Security.</p>
+        </div>
+        <label class="auth-remember" id="rememberRow"><input type="checkbox" name="remember" id="remember" checked> Keep me logged in for 30 days</label>
+        <div class="auth-error" id="error" role="alert" hidden></div>
+        <button class="btn primary auth-submit" id="submit" type="submit">Log in</button>
+      </div>
+    </form>
+    <p class="muted small auth-foot" id="foot" hidden>Forgot the password? Run <code>manhuascraper auth reset</code> in the app's shell
+      (or delete <code>auth.json</code> in the config folder) and restart; the next visit asks for a new login.</p>
+  </main>
+  <script>
+    (async () => {
+      const $ = id => document.getElementById(id);
+      const next = "/" + (location.hash || "");
+      const status = await fetch("/api/auth/status").then(r => r.json()).catch(() => null);
+      if (status && (!status.enabled || (status.configured && status.authenticated))) { location.replace(next); return; }
+      const setup = !!status && !status.configured;
+      if (setup) {
+        document.title = "Create your login · ManhuaScraper";
+        $("title").textContent = "Create your login";
+        $("intro").hidden = false;
+        $("setupFields").hidden = false;
+        $("rememberRow").hidden = true;
+        $("password").autocomplete = "new-password";
+        $("submit").textContent = "Create login";
+      } else {
+        $("foot").hidden = false;
+      }
+      $("form").hidden = false;
+      $("username").focus();
+      const fail = msg => { $("error").textContent = msg; $("error").hidden = false; $("submit").disabled = false; };
+      $("form").onsubmit = async e => {
+        e.preventDefault();
+        $("error").hidden = true;
+        const username = $("username").value.trim(), password = $("password").value;
+        if (!username || !password) return fail("Enter a user name and a password.");
+        if (setup && password !== $("confirm").value) return fail("The two passwords are not the same.");
+        $("submit").disabled = true;
+        const body = setup ? { username, password, required: $("required").value } : { username, password, remember: $("remember").checked };
+        try {
+          const r = await fetch(setup ? "/api/auth/setup" : "/api/auth/login",
+            { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+          const data = await r.json().catch(() => ({}));
+          if (r.ok) { location.replace(next); return; }
+          if (r.status === 409 && setup) { location.reload(); return; }
+          const d = data.detail;
+          fail((typeof d === "string" ? d : d && d.message) || `Something went wrong (HTTP ${r.status}).`);
+          if (!setup) { $("password").value = ""; $("password").focus(); }
+        } catch (err) { fail("ManhuaScraper did not answer. Is it running?"); }
+      };
+    })();
+  </script>
+</body>
+</html>
