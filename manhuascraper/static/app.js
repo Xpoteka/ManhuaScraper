@@ -26,6 +26,7 @@ const ICONS = {
   chart: '<path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -187,16 +188,26 @@ function seriesStats(s) {
   return { avail, have, pct, cls, missing: s.missing_count };
 }
 
-/** Can this chapter be on disk? Not locked or ignored, and downloaded already or offered by a site. */
-const chapterAvailable = c => !c.locked && !c.ignored && (c.state === "downloaded" || c.releases.length > 0);
+/** Can this chapter be on disk? Downloaded already, or not locked or ignored and offered by a site ("available" on the server). */
+const chapterAvailable = c => chOnDisk(c) || (!c.ignored && !chLocked(c) && c.releases.length > 0);
 
-/** Library filters. Which series match is decided by the server (manhuascraper/filters.py, the "filters" field). */
-const LIBRARY_FILTERS = [
-  ["all", "All"], ["monitored", "Monitored"], ["unmonitored", "Unmonitored"],
-  ["ongoing", "Ongoing"], ["completed", "Completed"], ["hiatus", "On hiatus"], ["cancelled", "Cancelled"],
-  ["missing", "Missing chapters"], ["queued", "Downloading"], ["failed", "Has failures"], ["downloaded", "All downloaded"],
-  ["review", "Needs a metadata match"], ["nosite", "Not on any site"],
-];
+/** Library filters, the Sonarr way: predefined filters plus custom filters built from conditions.
+ *  Which series match is decided by the server (manhuascraper/filters.py): every series carries the keys of the
+ *  predefined filters and the ids of the custom filters it is in ("filters"), and /api/filters describes them. */
+let filterCache = null;
+async function getFilters(force = false) {
+  if (force || !filterCache) filterCache = await api("/filters");
+  return filterCache;
+}
+/** The selected filter as stored ("all", "missing", or a custom filter id), or "all" if it no longer exists. */
+function selectedFilter(info) {
+  const k = ui.filter;
+  if (info.predefined.some(f => f.key === k) || info.custom.some(f => f.id === k)) return k;
+  return "all";
+}
+const filterLabel = (info, k) => (info.predefined.find(f => f.key === k) || info.custom.find(f => f.id === k) || {}).label || "All";
+const inFilter = k => s => k === "all" || (s.filters || []).includes(k);
+
 const progressBar = (have, total, cls, extra = "") =>
   `<div class="progress ${cls} ${extra}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${have}"><span style="width:${total ? Math.min(100, (100 * have) / total) : 0}%"></span><b>${have} / ${total}</b></div>`;
 
@@ -261,24 +272,20 @@ const stillOn = hash => location.hash === hash || (hash === "#/" && location.has
 
 // ================================================================== library
 
-async function libraryPage() {
+/** The library. ``fresh`` = false redraws from the data already loaded (after a sort or view change). */
+let libRefresh = null;
+async function libraryPage(fresh = true) {
+  const token = routeToken;
   await getSources();
-  const series = await getLibrary(true);
+  let [series, finfo] = await Promise.all([getLibrary(fresh), getFilters(fresh)]);
+  // The user may have moved on while the data loaded (a redraw is not a route change, so check here).
+  if (token !== routeToken) return;
 
-  const filters = Object.fromEntries(LIBRARY_FILTERS.map(([k, label]) =>
-    [k, [label, k === "all" ? () => true : s => (s.filters || []).includes(k)]]));
-  // [label, value to sort by, direction used when the option is first picked]
   const sorts = LIBRARY_SORTS;
-  if (!filters[ui.filter]) ui.filter = "all";
   if (!sorts[ui.sort]) ui.sort = "title";
   if (ui.sortDir !== "asc" && ui.sortDir !== "desc") ui.sortDir = sorts[ui.sort][2];
   let text = $("#searchInput").value.trim().toLowerCase();
 
-  const menu = (id, ico, label, items, current) => `
-    <details class="menu" id="${id}"><summary class="tbtn ${current !== "all" && id === "filterMenu" ? "on" : ""}">${icon(ico)}${label}</summary>
-      <div class="menu-pop"><div class="label">${label}</div>${items}</div></details>`;
-  const menuItems = (obj, current, attr) => Object.entries(obj).map(([k, [label]]) =>
-    `<button data-${attr}="${k}"><span class="check">${k === current ? icon("check") : ""}</span>${esc(label)}</button>`).join("");
   // Sonarr-style: the active sort option carries an arrow; picking it again flips the direction.
   const sortItems = () => Object.entries(sorts).map(([k, [label]]) => {
     const on = k === ui.sort;
@@ -287,10 +294,22 @@ async function libraryPage() {
       ${on ? `<span class="dir muted small">${ui.sortDir === "asc" ? "ascending" : "descending"}</span>` : ""}</button>`;
   }).join("") + `<hr><div class="label">Order</div>${[["asc", "up", "Ascending"], ["desc", "down", "Descending"]].map(([d, ic, l]) =>
     `<button data-sortdir="${d}" class="${ui.sortDir === d ? "on" : ""}" aria-pressed="${ui.sortDir === d}"><span class="check">${icon(ic)}</span>${l}</button>`).join("")}`;
+  // Sonarr's filter menu: the predefined filters, then the custom ones by name, then "Custom Filters" to manage them.
+  const filterItems = () => {
+    const cur = selectedFilter(finfo);
+    const item = (k, label) => `<button data-filter="${esc(String(k))}" class="${k === cur ? "on" : ""}" aria-pressed="${k === cur}">
+      <span class="check">${k === cur ? icon("check") : ""}</span><span class="grow">${esc(label)}</span>
+      <span class="count muted small">${series.filter(inFilter(k)).length}</span></button>`;
+    const custom = [...finfo.custom].sort((a, b) => a.label.localeCompare(b.label));
+    return finfo.predefined.map(f => item(f.key, f.label)).join("")
+      + (custom.length ? `<hr><div class="label">Custom filters</div>${custom.map(f => item(f.id, f.label)).join("")}` : "")
+      + `<hr><button data-custom-filters><span class="check">${icon("settings")}</span>Custom Filters</button>`;
+  };
+  const filterOn = () => selectedFilter(finfo) !== "all";
 
   view.innerHTML = `
     <div class="toolbar">
-      <button class="tbtn" id="checkAll">${icon("refresh")}Update All</button>
+      <button class="tbtn" id="checkAll">${icon("refresh")}<span id="checkLabel">Update All</span></button>
       <a class="tbtn" href="#/add">${icon("plus")}Add New</a>
       <div class="spacer"></div>
       <div class="seg hide-sm" role="group" aria-label="View">
@@ -299,8 +318,10 @@ async function libraryPage() {
       </div>
       <div class="sep"></div>
       <button class="tbtn" id="viewCycle" style="display:none">${icon("grid")}View</button>
-      ${menu("sortMenu", "sort", "Sort", sortItems(), ui.sort)}
-      ${menu("filterMenu", "filter", "Filter", menuItems(filters, ui.filter, "filter"), ui.filter)}
+      <details class="menu" id="sortMenu"><summary class="tbtn">${icon("sort")}Sort</summary>
+        <div class="menu-pop"><div class="label">Sort</div>${sortItems()}</div></details>
+      <details class="menu" id="filterMenu"><summary class="tbtn" id="filterBtn">${icon("filter")}<span>Filter</span></summary>
+        <div class="menu-pop"><div class="label">Filter</div><div id="filterItems"></div></div></details>
       <details class="menu" id="optMenu"><summary class="tbtn">${icon("settings")}Options</summary>
         <div class="menu-pop">
           <div class="label">Poster size</div>
@@ -309,28 +330,43 @@ async function libraryPage() {
         </div></details>
     </div>
     <div class="page">
+      <div id="activeFilter"></div>
       <div id="grid"></div>
       <div class="lib-footer" id="libFooter"></div>
     </div>`;
 
+  const matchesText = s => !text || s.title.toLowerCase().includes(text) || (s.library_title || "").toLowerCase().includes(text)
+    || (s.alt_titles || []).some(a => a.toLowerCase().includes(text));
+  let shown = [];
+
   const render = () => {
-    const [, f] = filters[ui.filter];
-    let list = series.filter(f).filter(s => !text || s.title.toLowerCase().includes(text) || (s.library_title || "").toLowerCase().includes(text) || (s.alt_titles || []).some(a => a.toLowerCase().includes(text)));
-    list = sortSeries(list, ui.sort, ui.sortDir);
+    const key = selectedFilter(finfo);
+    // The filter menu and its button: redrawn with every render so counts and custom filters stay current.
+    if (!$("#filterMenu").open) $("#filterItems").innerHTML = filterItems();
+    $("#filterBtn").classList.toggle("on", filterOn());
+    $("#filterBtn").title = filterOn() ? `Filter: ${filterLabel(finfo, key)}` : "";
+    $("#checkLabel").textContent = filterOn() || text ? "Update Filtered" : "Update All";
+    $("#activeFilter").innerHTML = filterOn() ? `<div class="filter-chip">${icon("filter")}<span>${esc(filterLabel(finfo, key))}</span>
+      <button class="icon-btn" id="clearChip" aria-label="Clear filter" title="Clear filter">${icon("x")}</button></div>` : "";
+
+    shown = sortSeries(series.filter(inFilter(key)).filter(matchesText), ui.sort, ui.sortDir);
     const grid = $("#grid");
     if (!series.length) {
       grid.innerHTML = emptyState("library", "Your library is empty", "Add a series to index its chapters and start downloading them as CBZ files.", `<a class="btn primary" href="#/add">${icon("plus")} Add New Series</a>`);
-    } else if (!list.length) {
-      grid.innerHTML = emptyState("filter", "No series match", "Try another filter or search.", `<button class="btn" id="clearFilter">Clear filter</button>`);
-      $("#clearFilter").onclick = () => { ui.filter = "all"; saveUi(); $("#searchInput").value = ""; text = ""; libraryPage(); };
+    } else if (!shown.length) {
+      // Sonarr: "All series are hidden due to the applied filter."
+      const why = filterOn() && text ? "the applied filter and search" : filterOn() ? "the applied filter" : "the search";
+      grid.innerHTML = emptyState("filter", "No series match", `All ${series.length} series are hidden by ${why}.`,
+        `${filterOn() ? `<button class="btn" id="clearFilter">Clear filter</button>` : ""} ${text ? `<button class="btn ghost" id="clearSearch">Clear search</button>` : ""}`);
     } else if (ui.libView === "overview") {
-      grid.innerHTML = `<div class="overview-list">${list.map(overviewRow).join("")}</div>`;
+      grid.innerHTML = `<div class="overview-list">${shown.map(overviewRow).join("")}</div>`;
     } else if (ui.libView === "table") {
-      grid.innerHTML = libraryTable(list);
+      grid.innerHTML = libraryTable(shown);
     } else {
-      grid.innerHTML = `<div class="posters size-${ui.posterSize} ${ui.showDetail ? "" : "no-detail"}">${list.map(posterCard).join("")}</div>`;
+      grid.innerHTML = `<div class="posters size-${ui.posterSize} ${ui.showDetail ? "" : "no-detail"}">${shown.map(posterCard).join("")}</div>`;
     }
-    const totals = series.reduce((a, s) => {
+    // Like Sonarr's footer, the totals are for the series on screen (the filtered list).
+    const totals = shown.reduce((a, s) => {
       const st = seriesStats(s);
       a.mon += s.monitored ? 1 : 0; a.ongoing += s.status === "ongoing" ? 1 : 0;
       a.ch += st.avail; a.have += s.downloaded_count; a.missing += s.monitored ? st.missing : 0;
@@ -343,27 +379,45 @@ async function libraryPage() {
         <span><i class="failed"></i>Failed downloads</span><span><i class="unmonitored"></i>Unmonitored</span>
       </div>
       <div class="stats">
-        <span><b>${list.length}</b>${list.length !== series.length ? ` of ${series.length}` : ""} series</span>
+        <span><b>${shown.length}</b>${shown.length !== series.length ? ` of ${series.length}` : ""} series</span>
         <span><b>${totals.mon}</b> monitored</span><span><b>${totals.ongoing}</b> ongoing</span>
         <span><b>${totals.have}</b> / ${totals.ch} chapters</span><span><b>${totals.missing}</b> missing</span>
       </div>` : "";
+  };
+  const setFilter = k => { ui.filter = k; saveUi(); $("#filterMenu").open = false; render(); };
+  // After a custom filter changed: the filters and which series are in them. Every 30 s: just the series.
+  const reload = async (withFilters = true) => {
+    [series, finfo] = await Promise.all([getLibrary(true), withFilters ? getFilters(true) : finfo]);
+    if (token === routeToken) render();
   };
 
   view.onclick = e => {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.view) { ui.libView = b.dataset.view; saveUi(); $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); render(); }
-    else if (b.dataset.sort) { pickSort(b.dataset.sort); libraryPage(); }
-    else if (b.dataset.sortdir) { ui.sortDir = b.dataset.sortdir; saveUi(); libraryPage(); }
-    else if (b.dataset.filter) { ui.filter = b.dataset.filter; saveUi(); libraryPage(); }
-    else if (b.dataset.size) { ui.posterSize = b.dataset.size; ui.libView = "posters"; saveUi(); libraryPage(); }
-    else if (b.hasAttribute("data-detail")) { ui.showDetail = !ui.showDetail; saveUi(); libraryPage(); }
+    else if (b.dataset.sort) { pickSort(b.dataset.sort); libraryPage(false); }
+    else if (b.dataset.sortdir) { ui.sortDir = b.dataset.sortdir; saveUi(); libraryPage(false); }
+    else if (b.dataset.filter) setFilter(/^\d+$/.test(b.dataset.filter) ? Number(b.dataset.filter) : b.dataset.filter);
+    else if (b.hasAttribute("data-custom-filters")) { $("#filterMenu").open = false; customFiltersModal(finfo, { onChange: reload, onSelect: setFilter }); }
+    else if (b.id === "clearFilter" || b.id === "clearChip") setFilter("all");
+    else if (b.id === "clearSearch") { $("#searchInput").value = ""; text = ""; render(); }
+    else if (b.dataset.size) { ui.posterSize = b.dataset.size; ui.libView = "posters"; saveUi(); libraryPage(false); }
+    else if (b.hasAttribute("data-detail")) { ui.showDetail = !ui.showDetail; saveUi(); libraryPage(false); }
   };
+  // Update All checks the whole library; with a filter or search on, Sonarr's "Update Filtered" checks what is shown.
   $("#checkAll").onclick = async e => {
-    e.currentTarget.classList.add("spin");
-    await api("/system/check-now", { method: "POST" });
-    toast("Checking all monitored series for new chapters");
-    setTimeout(() => stillOn("#/") && libraryPage(), 6000);
+    const btn = e.currentTarget;
+    btn.classList.add("spin");
+    try {
+      if (filterOn() || text) {
+        await api("/series/refresh", { method: "POST", body: { series_ids: shown.map(s => s.id) } });
+        toast(`Checking ${plural(shown.length, "series")} for new chapters`);
+      } else {
+        await api("/system/check-now", { method: "POST" });
+        toast("Checking all monitored series for new chapters");
+      }
+    } finally { setTimeout(() => btn.classList.remove("spin"), 1500); }
+    setTimeout(() => stillOn("#/") && reload(false), 6000);
   };
   // On phones the segmented view switch is hidden: one button cycles through the views.
   const cycle = $("#viewCycle");
@@ -373,9 +427,157 @@ async function libraryPage() {
   }
   libFilterHook = v => { text = v.trim().toLowerCase(); render(); };
   render();
-  every(30000, async () => { if (stillOn("#/")) { await getLibrary(true); } });
+  // Keep the library current (progress, counts, which filters a series is in) while it is open.
+  if (libRefresh) { clearInterval(libRefresh); timers = timers.filter(t => t !== libRefresh); }  // one timer per page
+  every(30000, () => { if (token === routeToken && !document.querySelector(".modal-bg")) reload(false).catch(() => {}); });
+  libRefresh = timers[timers.length - 1];
 }
 let libFilterHook = null;
+
+// ================================================================== custom filters (Sonarr's filter builder)
+
+/** The "Custom Filters" dialog: lists the saved filters (edit, delete) and opens the builder. Sonarr opens
+ *  the builder straight away when there are none yet. */
+function customFiltersModal(info, { onChange, onSelect }) {
+  if (!info.custom.length) return filterBuilderModal(info, null, { onChange, onSelect });
+  const list = () => [...info.custom].sort((a, b) => a.label.localeCompare(b.label)).map(f => `
+    <div class="cf-row" data-id="${f.id}">
+      <span class="grow">${esc(f.label)}<span class="faint small"> · ${plural(f.filters.length, "condition")}</span></span>
+      <button class="btn small ghost" data-edit="${f.id}" aria-label="Edit ${esc(f.label)}">${icon("edit")} Edit</button>
+      <button class="btn small ghost" data-del="${f.id}" aria-label="Delete ${esc(f.label)}">${icon("trash")}</button>
+    </div>`).join("");
+  modal({
+    title: "Custom Filters",
+    body: `<div class="cf-list">${list()}</div>`,
+    foot: `<button class="btn" id="cfAdd">${icon("plus")} Add Custom Filter</button><span class="spacer"></span><button class="btn ghost" data-close>Close</button>`,
+    onMount: (bg, close) => {
+      $("#cfAdd", bg).onclick = () => { close(); filterBuilderModal(info, null, { onChange, onSelect }); };
+      bg.addEventListener("click", async e => {
+        const ed = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]");
+        if (ed) { close(); filterBuilderModal(info, info.custom.find(f => f.id === Number(ed.dataset.edit)), { onChange, onSelect }); }
+        if (del) {
+          const id = Number(del.dataset.del);
+          const f = info.custom.find(x => x.id === id);
+          close();
+          if (!await confirmDialog({ title: "Delete custom filter", text: `Delete the filter <b>${esc(f.label)}</b>?`, ok: "Delete", danger: true })) return;
+          await api(`/customfilter/${id}`, { method: "DELETE" });
+          if (ui.filter === id) onSelect("all");  // Sonarr: deleting the filter in use goes back to All
+          toast(`Deleted ${f.label}`, "success");
+          await onChange();
+        }
+      });
+    },
+  });
+}
+
+/** The filter builder: a label and conditions (field, test, value). Saving selects the filter, like Sonarr. */
+function filterBuilderModal(info, existing, { onChange, onSelect }) {
+  const fields = Object.fromEntries(info.fields.map(f => [f.key, f]));
+  const blank = () => { const f = info.fields[0]; return { key: f.key, type: info.operators[f.type][0].key, value: defaultValue(f.type, info.operators[f.type][0].key) }; };
+  const rows = existing ? existing.filters.map(c => ({ ...c, value: Array.isArray(c.value) ? [...c.value] : c.value })) : [blank()];
+  let label = existing ? existing.label : "";
+
+  function defaultValue(type, op) {
+    if (type === "bool") return [true];
+    if (type === "number") return 0;
+    if (type === "date") return ["lessThan", "greaterThan"].includes(op) ? new Date().toISOString().slice(0, 10) : { time: "days", value: 7 };
+    return [];
+  }
+  const optName = (key, v) => ((info.options[key] || []).find(o => String(o.id).toLowerCase() === String(v).toLowerCase()) || {}).name || v;
+
+  const valueInput = (r, i) => {
+    const f = fields[r.key];
+    if (!f) return "";
+    if (f.type === "bool") {
+      const v = Array.isArray(r.value) ? r.value[0] : r.value;
+      return `<select class="input" data-bool="${i}" aria-label="Value"><option value="true" ${v !== false ? "selected" : ""}>Yes</option><option value="false" ${v === false ? "selected" : ""}>No</option></select>`;
+    }
+    if (f.type === "number") return `<input class="input" type="number" step="any" data-num="${i}" value="${esc(r.value ?? "")}" aria-label="Value">`;
+    if (f.type === "date") {
+      if (["lessThan", "greaterThan"].includes(r.type)) return `<input class="input" type="date" data-date="${i}" value="${esc(typeof r.value === "string" ? r.value : "")}" aria-label="Date">`;
+      const v = typeof r.value === "object" && !Array.isArray(r.value) && r.value ? r.value : { time: "days", value: 7 };
+      return `<span class="cf-rel"><input class="input" type="number" min="0" step="any" data-reln="${i}" value="${esc(v.value)}" aria-label="How many">
+        <select class="input" data-relu="${i}" aria-label="Unit">${info.time_units.map(u => `<option ${u === v.time ? "selected" : ""}>${u}</option>`).join("")}</select></span>`;
+    }
+    // exact, array and string: tags. Several tags match when any of them matches (for "is not" and "does not
+    // contain": when none of them does).
+    const vals = Array.isArray(r.value) ? r.value : r.value != null && r.value !== "" ? [r.value] : [];
+    const chips = vals.map((v, j) => `<span class="tag">${esc(optName(r.key, v))}<button data-untag="${i}:${j}" aria-label="Remove ${esc(optName(r.key, v))}">${icon("x")}</button></span>`).join("");
+    const opts = (info.options[r.key] || []).filter(o => !vals.some(v => String(v).toLowerCase() === String(o.id).toLowerCase()));
+    const adder = f.type === "string"
+      ? `<input class="input" data-text="${i}" placeholder="Type and press Enter" aria-label="Value">`
+      : `<select class="input" data-pick="${i}" aria-label="Add a value"><option value="">${opts.length ? "Add…" : "Nothing else to add"}</option>${opts.map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join("")}</select>`;
+    return `<div class="tags">${chips}${adder}</div>`;
+  };
+  const rowHtml = (r, i) => {
+    const f = fields[r.key] || info.fields[0];
+    return `<div class="cf-cond" data-row="${i}">
+      <select class="input" data-field="${i}" aria-label="Field">${info.fields.map(x => `<option value="${x.key}" ${x.key === r.key ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select>
+      <select class="input" data-op="${i}" aria-label="Test">${info.operators[f.type].map(o => `<option value="${o.key}" ${o.key === r.type ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>
+      <div class="cf-value">${valueInput(r, i)}</div>
+      <span class="cf-btns"><button class="btn icon ghost" data-addrow="${i}" title="Add a condition" aria-label="Add a condition">${icon("plus")}</button>
+      <button class="btn icon ghost" data-delrow="${i}" title="Remove this condition" aria-label="Remove this condition" ${rows.length < 2 ? "disabled" : ""}>${icon("x")}</button></span>
+    </div>`;
+  };
+
+  modal({
+    title: existing ? "Edit Custom Filter" : "Add Custom Filter",
+    body: `<label class="field"><span>Label</span><input class="input" id="cfLabel" value="${esc(label)}" maxlength="200" placeholder="For example: Ongoing manhwa with missing chapters"></label>
+      <div class="field"><span>Filters</span><small class="muted">A series has to match every condition.</small></div>
+      <div id="cfRows"></div><div class="cf-error err-text" id="cfError" role="alert"></div>`,
+    foot: `<button class="btn ghost" id="cfCancel">Cancel</button><button class="btn primary" id="cfSave">Save</button>`,
+    onMount: (bg, close) => {
+      const draw = () => { $("#cfRows", bg).innerHTML = rows.map(rowHtml).join(""); };
+      const commitText = () => $$("[data-text]", bg).forEach(inp => {
+        const t = inp.value.trim();
+        if (t) { const r = rows[Number(inp.dataset.text)]; r.value = [...(Array.isArray(r.value) ? r.value : []), t]; inp.value = ""; }
+      });
+      draw();
+      $("#cfLabel", bg).oninput = e => { label = e.target.value; $("#cfError", bg).textContent = ""; };
+      $("#cfCancel", bg).onclick = () => { close(); if (info.custom.length) customFiltersModal(info, { onChange, onSelect }); };
+      bg.addEventListener("change", e => {
+        const t = e.target, d = t.dataset;
+        if (d.field != null) { const r = rows[d.field]; const f = fields[t.value]; r.key = f.key; r.type = info.operators[f.type][0].key; r.value = defaultValue(f.type, r.type); draw(); }
+        else if (d.op != null) {
+          const r = rows[d.op]; const wasAbs = ["lessThan", "greaterThan"].includes(r.type); r.type = t.value;
+          if (fields[r.key].type === "date" && wasAbs !== ["lessThan", "greaterThan"].includes(r.type)) r.value = defaultValue("date", r.type);
+          draw();
+        }
+        else if (d.bool != null) rows[d.bool].value = [t.value === "true"];
+        else if (d.num != null) rows[d.num].value = t.value === "" ? "" : Number(t.value);
+        else if (d.date != null) rows[d.date].value = t.value;
+        else if (d.reln != null) rows[d.reln].value = { ...rows[d.reln].value, value: t.value === "" ? "" : Number(t.value) };
+        else if (d.relu != null) rows[d.relu].value = { ...rows[d.relu].value, time: t.value };
+        else if (d.pick != null && t.value) { const r = rows[d.pick]; r.value = [...(Array.isArray(r.value) ? r.value : []), t.value]; draw(); }
+      });
+      bg.addEventListener("keydown", e => {
+        if (e.target.dataset.text != null && (e.key === "Enter" || e.key === ",")) { e.preventDefault(); commitText(); draw(); $(`[data-text="${e.target.dataset.text}"]`, bg)?.focus(); }
+      });
+      bg.addEventListener("click", e => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        if (b.dataset.addrow != null) { rows.splice(Number(b.dataset.addrow) + 1, 0, blank()); draw(); }
+        else if (b.dataset.delrow != null && rows.length > 1) { rows.splice(Number(b.dataset.delrow), 1); draw(); }
+        else if (b.dataset.untag) { const [i, j] = b.dataset.untag.split(":").map(Number); rows[i].value.splice(j, 1); draw(); }
+      });
+      $("#cfSave", bg).onclick = async () => {
+        commitText();
+        const err = $("#cfError", bg);
+        if (!label.trim()) { err.textContent = "Give the filter a label."; $("#cfLabel", bg).focus(); return; }
+        const btn = $("#cfSave", bg);
+        btn.disabled = true;
+        try {
+          const body = { type: "series", label: label.trim(), filters: rows };
+          const saved = existing ? await api(`/customfilter/${existing.id}`, { method: "PUT", body }) : await api("/customfilter", { method: "POST", body });
+          close();
+          await onChange();
+          onSelect(saved.id);
+          toast(`Showing ${saved.label}`, "success");
+        } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+      };
+    },
+  });
+}
 
 function posterCard(s) {
   const st = seriesStats(s);
@@ -613,15 +815,22 @@ function chapterGroups(chapters) {
   }));
 }
 
+/** Chapter filters on the series page. They sort chapters the same way the server counts them
+ *  (manhuascraper/filters.py chapter_counts), so a tab's number matches the library's numbers for the series. */
+const chOnDisk = c => c.state === "downloaded";
+const chIgnored = c => !chOnDisk(c) && c.ignored;
+const chLocked = c => !chOnDisk(c) && !c.ignored && (c.locked || c.state === "skipped");
+const chNoSite = c => !chOnDisk(c) && !c.ignored && !chLocked(c) && !c.releases.length;
 const chFilters = {
   all: ["All", () => true],
-  missing: ["Missing", c => c.state === "missing" && c.releases.length > 0],
-  downloaded: ["Downloaded", c => c.state === "downloaded"],
+  missing: ["Missing", c => c.state === "missing" && !c.ignored && !chLocked(c) && c.releases.length > 0],
+  downloaded: ["Downloaded", chOnDisk],
   queued: ["Queued", c => c.state === "queued" || c.state === "downloading"],
-  failed: ["Failed", c => c.state === "failed"],
-  locked: ["Locked", c => c.locked && !c.ignored],
-  ignored: ["Ignored", c => c.ignored],
-  nosite: ["Not on a site", c => !c.releases.length],
+  // Like "Has failures" in the library: failed for good, or failed once and waiting for another try.
+  failed: ["Failed", c => c.state === "failed" || (c.state === "queued" && !!c.error)],
+  locked: ["Locked", chLocked],
+  ignored: ["Ignored", chIgnored],
+  nosite: ["Not on a site", chNoSite],
 };
 
 const INDEX_STATE = {
@@ -645,11 +854,8 @@ async function seriesPage(id) {
   if (!chFilters[ui.chFilter]) ui.chFilter = "all";
 
   const header = () => {
-    const downloadable = s.chapters.filter(chapterAvailable);
-    const have = downloadable.filter(c => c.state === "downloaded").length;
-    const st = seriesStats({ ...s, available_count: downloadable.length, downloaded_count: have,
-      missing_count: downloadable.filter(c => c.state === "missing").length,
-      queued_count: s.chapters.filter(c => c.state === "queued" || c.state === "downloading").length, failed_count: s.chapters.filter(c => c.state === "failed").length });
+    // The counts come from the server, the same ones the library and its filters use.
+    const st = seriesStats(s);
     const latest = s.chapters.find(c => c.published_at);
     const locked = s.chapters.filter(c => c.locked).length;
     const [icls, ilabel] = INDEX_STATE[s.index_state] || ["", s.index_state];
@@ -668,7 +874,7 @@ async function seriesPage(id) {
               ${s.monitored ? `<span class="pill ok plain">Monitored</span>` : `<span class="pill plain">Unmonitored</span>`}
               ${s.forecast?.status === "delayed" ? `<a class="pill warning" href="#/calendar" title="${esc(s.forecast.note || "")}">Delayed</a>` : ""}
               ${s.forecast?.status === "hiatus" && s.forecast.hiatus_source === "detected" && s.status !== "hiatus" ? `<a class="pill hiatus" href="#/calendar" title="${esc(s.forecast.note || "")}">Probably on hiatus</a>` : ""}</div>
-            ${progressBar(have, downloadable.length, st.cls)}
+            ${progressBar(st.have, st.avail, st.cls)}
           </div>
           ${s.index_state === "review" ? `<div class="notice warning">${icon("alert")}<span>ManhuaScraper could not tell which ${esc(indexerNames(indexer).join(" or "))} entry this is. <button class="link-btn" id="pickIndex2">Pick the right one</button>, or <button class="link-btn" id="useSite">keep the details from ${esc(sitesLabel(s))}</button> if it is not listed there.</span></div>` : ""}
           <div class="facts">
