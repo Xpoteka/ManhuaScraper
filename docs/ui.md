@@ -28,7 +28,9 @@ Every series you added, in one of three views (buttons on the right of the toolb
 | Overview | Cover, status, author, description and progress in a list. |
 | Table | One compact row per series, with its sites, status, progress, latest chapter and date added. |
 
-**Sort** orders by title, latest chapter, date added, status, missing chapters, progress or chapter count. The active option has an arrow showing the direction; pick it again to reverse it (A to Z becomes Z to A, newest first becomes oldest first). A new option starts in its natural direction: A to Z for titles, newest or most first for the rest. In the table view, click a column header to sort by it, and click it again to reverse. **Filter** narrows to:
+**Sort** orders by title, latest chapter, date added, status, missing chapters, progress or chapter count. The active option has an arrow showing the direction; pick it again to reverse it (A to Z becomes Z to A, newest first becomes oldest first). A new option starts in its natural direction: A to Z for titles, newest or most first for the rest. In the table view, click a column header to sort by it, and click it again to reverse.
+
+**Filter** works like Sonarr's. The menu lists the built-in filters, each with how many series it shows, then your custom filters, then **Custom Filters** to make and manage them. The built-in ones:
 
 - **Monitored** / **Unmonitored**, and by status: **Ongoing**, **Completed**, **On hiatus**, **Cancelled**.
 - **Missing chapters**: monitored series with chapters a site offers that are not downloaded and not in the download queue (the same chapters as *Wanted → Missing*). Locked and ignored chapters, and chapters no site offers any more, never count as missing.
@@ -37,6 +39,29 @@ Every series you added, in one of three views (buttons on the right of the toolb
 - **All downloaded**: every chapter you can get is on disk.
 - **Needs a metadata match**: series ManhuaScraper could not match on its own (also flagged *Match?* on the poster). Series it is still matching are not listed.
 - **Not on any site**: series not linked to any download site.
+
+While a filter is on, its name shows above the library (click × to go back to All), the Filter button is highlighted, **Update All** becomes **Update Filtered** (it checks only the series on screen, including unmonitored ones), and the totals at the bottom are for the series on screen. If nothing matches you get a note saying the series are hidden by the filter, with a button to clear it. The library refreshes every 30 seconds while it is open, so a series moves in or out of a filter as its downloads finish.
+
+### Custom filters
+
+**Filter → Custom Filters → Add Custom Filter** opens the filter builder. Give the filter a label and add conditions; a series has to match all of them. Each condition is a field, a test and a value:
+
+| Field type | Fields | Tests |
+| --- | --- | --- |
+| Yes / no | Monitored, Missing chapters (monitored), Downloading, Has failures, All downloaded, Adult (18+) | is, is not |
+| Choice | Status, Type, Metadata | is, is not |
+| List | Genres, Authors, Artists, Sites | contains, does not contain |
+| Text | Title | contains, does not contain, equals, does not equal, starts with, does not start with, ends with, does not end with |
+| Number | Year, Number of sites, Chapter progress (%), Chapters, Downloaded / Missing / Queued / Failed / Locked / Ignored chapters, Chapters on no site | equals, not equal, greater than, greater than or equal, less than, less than or equal |
+| Date | Added, Latest chapter out, Last checked | is before, is after, in the last, not in the last, in the next, not in the next (hours, days, weeks, months, years) |
+
+Choices and lists take several values: a series matches when *any* of them matches, and for **is not** and **does not contain** when *none* does. So "Status is not Completed, Cancelled" leaves out both. The values offered (genres, sites, types) come from your library. A series without a date or year never matches a date test, and never "equals" a year.
+
+Saving a filter switches the library to it. Custom filters are saved on the server, so they show on every device; which filter is on is remembered per browser. Edit or delete them under **Custom Filters**; deleting the filter in use goes back to All. Examples:
+
+- *Ongoing manhwa with chapters to get*: Status is Ongoing, Type is manhwa, Missing chapters greater than 0.
+- *Stuck*: Has failures is Yes, Last checked not in the last 2 days.
+- *Nearly done*: Chapter progress (%) greater than or equal 90, All downloaded is No.
 
 The progress bars and the totals under the library count the same way: locked, ignored and no-longer-offered chapters are left out of the total. Your choices are remembered in this browser.
 
@@ -68,7 +93,7 @@ Toolbar:
 
 Under the header, the **Sites** box lists every enabled site: which series on that site is linked, how many chapters it has, and whether it was found automatically or set by hand. **Change** searches the site (or takes a pasted link) to pick another series, **✕** stops using the site for this series, and *Preferred* picks the site tried first for this series.
 
-Chapters are listed newest first. Long series are split into blocks of 100 chapters (like seasons in Sonarr). Click a block to open or close it; each block has its own progress bar and a button that downloads what is missing in that block. The filter above the list (All, Missing, Downloaded, Queued, Failed, Locked, Ignored, Not on a site) shows how many chapters are in each state. The *Sites* column shows which sites have each chapter; the green one is where it was downloaded from, struck through means locked there, ✎ means set by hand.
+Chapters are listed newest first. Long series are split into blocks of 100 chapters (like seasons in Sonarr). Click a block to open or close it; each block has its own progress bar and a button that downloads what is missing in that block. The filter above the list (All, Missing, Downloaded, Queued, Failed, Locked, Ignored, Not on a site) shows how many chapters are in each state, counted the same way as the library: *Failed* includes chapters waiting for another try, and ignored or locked chapters are never *Missing*. The *Sites* column shows which sites have each chapter; the green one is where it was downloaded from, struck through means locked there, ✎ means set by hand.
 
 Each chapter row has a download button (or *download again* for downloaded ones, or remove-from-queue for queued ones) and **⋯** (or click the title) for the chapter's options:
 

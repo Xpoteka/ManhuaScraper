@@ -156,6 +156,8 @@ class Library:
         self._stop = threading.Event()
         self._wake_worker = threading.Event()
         self._wake_monitor = threading.Event()
+        self._monitor_only: list[int] | None = None  # Update Filtered: check just these series once
+        self._last_full_run: datetime | None = None
         self._threads: list[threading.Thread] = []
         #: Chapters downloading right now, by chapter id.
         self.active: dict[int, Progress] = {}
@@ -1274,10 +1276,15 @@ class Library:
 
     # ------------------------------------------------------------ monitor
 
-    def refresh_all(self) -> int:
+    def refresh_all(self, series_ids: list[int] | None = None) -> int:
+        """Check series for new chapters: the given ones, or every monitored (or not yet matched) one."""
         with self.Session() as session:
-            ids = session.scalars(select(Series.id).where(
-                (Series.monitored.is_(True)) | (Series.index_state == IndexState.PENDING)).order_by(Series.id)).all()
+            q = select(Series.id).order_by(Series.id)
+            if series_ids is None:
+                q = q.where((Series.monitored.is_(True)) | (Series.index_state == IndexState.PENDING))
+            else:
+                q = q.where(Series.id.in_(series_ids))
+            ids = session.scalars(q).all()
         total = 0
         for i, sid in enumerate(ids):
             if self._stop.is_set():
@@ -1292,7 +1299,8 @@ class Library:
                     self._event(session, "failed", f"Could not check {s.title if s else sid} for new chapters: {exc}",
                                 "warning", s)
         self.monitor_progress = None
-        self.last_monitor_run = datetime.now(timezone.utc)
+        # A check of a few series (Update Filtered) does not push back the next check of the whole library.
+        self.last_monitor_run = datetime.now(timezone.utc) if series_ids is None else self._last_full_run
         return total
 
     def _monitor_loop(self) -> None:
@@ -1307,12 +1315,21 @@ class Library:
                 continue  # settings changed or a manual run was asked: recompute
             if self._stop.is_set():
                 break
+            only, self._monitor_only = self._monitor_only, None
             try:
-                self.refresh_all()
+                self.refresh_all(only)
             except Exception:
                 log.exception("Monitor error")
 
-    def run_monitor_now(self) -> None:
+    def run_monitor_now(self, series_ids: list[int] | None = None) -> None:
+        """Run the monitor now: for the given series only (Update Filtered), or for the whole library."""
+        if series_ids is None:
+            self._monitor_only = None
+        elif self._monitor_only is None:
+            self._monitor_only = list(series_ids)
+            self._last_full_run = self.last_monitor_run
+        else:  # asked again before the first one started: check both lists
+            self._monitor_only = sorted(set(self._monitor_only) | set(series_ids))
         self.last_monitor_run = datetime.now(timezone.utc) - timedelta(days=1)
         self._wake_monitor.set()
 
