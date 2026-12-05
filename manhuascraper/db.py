@@ -343,8 +343,23 @@ class ReadProgress(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class ShelfEntry(Base):
+    """A series a reader added to their own library in ManhuaReader ("My library").
+
+    The server library is every series ManhuaScraper has; the shelf is the part
+    a user follows. ``user_id`` is the reader's account id (1 = the owner).
+    """
+
+    __tablename__ = "reader_shelf"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), primary_key=True, index=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 #: Bumped whenever existing tables change; see :mod:`manhuascraper.migrations`.
-#: New tables (import lists in 0.8.0, reading progress in 2.1.0, series extras in 2.2.0) are created at start-up and need no bump.
+#: New tables (import lists in 0.8.0, reading progress in 2.1.0, series extras in 2.2.0, the reader shelf in 2.4.0)
+#: are created at start-up and need no bump.
 SCHEMA_VERSION = 1
 
 

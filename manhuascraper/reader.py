@@ -13,6 +13,8 @@ Everything lives under ``/api/reader``:
   user's devices. Each user signs in with their own name and password;
   ``/me`` tells the app who that is, and lets them choose whether to see
   18+ series (when an admin allows it) and change their password.
+* The user's own library (their "shelf", 2.4.0): the series they added, as
+  opposed to the server library, which is every series ManhuaScraper has.
 * Rich metadata (2.2.0): a sharp poster, a banner, characters and staff with
   pictures, ranked tags, related series, links, chapter names and volumes
   (see :mod:`manhuascraper.extras`). Pictures come from
@@ -46,7 +48,7 @@ from sqlalchemy import func, select
 from . import __version__
 from . import auth as authmod
 from .auth import DEVICE_SECONDS, Auth, AuthError
-from .db import Chapter, DownloadState, Event, ReadProgress, Series, SeriesExtra
+from .db import Chapter, DownloadState, Event, ReadProgress, Series, SeriesExtra, ShelfEntry
 from .extras import anilist_url, art_version, mal_url, mangadex_url, number_key
 from .matching import chapter_name
 
@@ -230,6 +232,9 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
     def visible():
         return [Series.adult.is_not(True)] if hide_adult() else []
 
+    def shelf_ids(session) -> set[int]:
+        return set(session.scalars(select(ShelfEntry.series_id).where(ShelfEntry.user_id == user_id())))
+
     def series_or_404(session, series_id: int) -> Series:
         s = session.get(Series, series_id)
         if s is None or (s.adult and hide_adult()):
@@ -285,7 +290,7 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
         return {sid: art_path(sid, "poster", url) for sid, url in session.execute(q)}
 
     def series_card(s: Series, chapters: list[Chapter], progress: dict[int, ReadProgress],
-                    poster: str | None = None, names: dict | None = None) -> dict:
+                    poster: str | None = None, names: dict | None = None, shelf: set[int] | None = None) -> dict:
         read = sum(1 for c in chapters if progress.get(c.id) and progress[c.id].completed)
         touched = [progress[c.id].updated_at for c in chapters if c.id in progress]
         return {
@@ -295,6 +300,7 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             "last_read_at": _iso(max(touched)) if touched else None,
             "latest_chapter": chapters[-1].number if chapters else None,
             "next": brief(next_up(chapters, progress), progress, names),
+            "in_library": s.id in (shelf or set()),
         }
 
     # ------------------------------------------------------------------ server and login
@@ -357,8 +363,11 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
     # ------------------------------------------------------------------ library
 
     @api.get("/library")
-    def library(all: bool = False):
-        """Series with downloaded chapters (``all=true``: every series), A to Z, with read counts."""
+    def library(all: bool = False, scope: str = Query("server", pattern="^(server|mine)$")):
+        """The server library: series with downloaded chapters (``all=true``: every series), A to Z.
+
+        ``scope=mine``: the user's own library instead, every series they added, downloaded or not.
+        """
         with lib.Session() as session:
             by_series: dict[int, list[Chapter]] = {}
             for c in downloaded(session):
@@ -366,9 +375,34 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             progress = progress_map(session)
             art = posters(session)
             names = chapter_names(session, by_series)
+            shelf = shelf_ids(session)
             q = select(Series).where(*visible()).order_by(func.lower(Series.title))
-            return [series_card(s, by_series.get(s.id, []), progress, art.get(s.id), names.get(s.id))
+            if scope == "mine":
+                return [series_card(s, by_series.get(s.id, []), progress, art.get(s.id), names.get(s.id), shelf)
+                        for s in session.scalars(q) if s.id in shelf]
+            return [series_card(s, by_series.get(s.id, []), progress, art.get(s.id), names.get(s.id), shelf)
                     for s in session.scalars(q) if all or s.id in by_series]
+
+    @api.put("/shelf/{series_id}")
+    def add_to_shelf(series_id: int):
+        """Adds a series to the user's own library. Adding it twice is fine."""
+        with lib.Session.begin() as session:
+            series_or_404(session, series_id)
+            entry = session.get(ShelfEntry, (user_id(), series_id))
+            if entry is None:
+                entry = ShelfEntry(user_id=user_id(), series_id=series_id, added_at=datetime.now(timezone.utc))
+                session.add(entry)
+            return {"series_id": series_id, "in_library": True, "added_at": _iso(entry.added_at)}
+
+    @api.delete("/shelf/{series_id}")
+    def remove_from_shelf(series_id: int):
+        """Takes a series out of the user's own library (it stays on the server, with its progress)."""
+        with lib.Session.begin() as session:
+            series_or_404(session, series_id)
+            entry = session.get(ShelfEntry, (user_id(), series_id))
+            if entry is not None:
+                session.delete(entry)
+            return {"series_id": series_id, "in_library": False, "added_at": None}
 
     @api.get("/continue")
     def continue_reading(limit: int = Query(20, ge=1, le=100)):
@@ -386,10 +420,11 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             progress = progress_map(session, ids)
             art = posters(session, ids)
             names = chapter_names(session, ids)
+            shelf = shelf_ids(session)
             out = []
             for sid in ids:
                 card = series_card(session.get(Series, sid), chapters.get(sid, []), progress, art.get(sid),
-                                   names.get(sid))
+                                   names.get(sid), shelf)
                 if card["next"]:
                     out.append(card)
                 if len(out) >= limit:
@@ -397,13 +432,17 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             return out
 
     @api.get("/updates")
-    def updates(limit: int = Query(50, ge=1, le=200)):
-        """Chapters downloaded most recently, newest first (still downloaded, newest copy only)."""
+    def updates(limit: int = Query(50, ge=1, le=200), scope: str = Query("server", pattern="^(server|mine)$")):
+        """Chapters downloaded most recently, newest first (still downloaded, newest copy only).
+
+        ``scope=mine``: only chapters of series in the user's own library.
+        """
         with lib.Session() as session:
+            mine = [Chapter.series_id.in_(shelf_ids(session))] if scope == "mine" else []
             rows = session.execute(
                 select(Event.chapter_id, func.max(Event.at)).join(Chapter, Chapter.id == Event.chapter_id)
                 .join(Series, Series.id == Chapter.series_id)
-                .where(Event.kind == "downloaded", Chapter.state == DownloadState.DOWNLOADED, *visible())
+                .where(Event.kind == "downloaded", Chapter.state == DownloadState.DOWNLOADED, *visible(), *mine)
                 .group_by(Event.chapter_id).order_by(func.max(Event.at).desc()).limit(limit)).all()
             ids = [cid for cid, _ in rows]
             chapters = {c.id: c for c in session.scalars(select(Chapter).where(Chapter.id.in_(ids)))}
@@ -411,10 +450,12 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             progress = progress_map(session, sids)
             art = posters(session, sids)
             names = chapter_names(session, sids)
+            shelf = shelf_ids(session)
             return [{**brief(chapters[cid], progress, names.get(chapters[cid].series_id)),
                      "series_id": chapters[cid].series_id, "series_title": chapters[cid].series.title,
                      "cover": f"/api/reader/series/{chapters[cid].series_id}/cover",
-                     "poster": art.get(chapters[cid].series_id), "downloaded_at": _iso(at)}
+                     "poster": art.get(chapters[cid].series_id), "downloaded_at": _iso(at),
+                     "in_library": chapters[cid].series_id in shelf}
                     for cid, at in rows if cid in chapters]
 
     @api.get("/series/{series_id}")
@@ -427,7 +468,7 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             extra = session.get(SeriesExtra, series_id)
             names = (extra.chapter_names if extra else None) or {}
             card = series_card(s, chapters, progress, art_path(series_id, "poster", extra and extra.poster_url),
-                               names)
+                               names, shelf_ids(session))
             if extra is None and lib.app_settings.extra_metadata:
                 lib.extras.refresh_async(series_id)  # first visit: look it up now, not at the next check
             return {**card, "description": s.description, "authors": s.authors or [], "artists": s.artists or [],

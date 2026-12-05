@@ -55,7 +55,7 @@ From the shell: `manhuascraper auth users` lists the users, `manhuascraper auth 
 
 ## Always a login
 
-Every browser needs the login, also on your home network. Before 2.3.1 there was a choice to skip it for devices with a private address (**Not on my home network**); it was removed because, with several users, it let anyone on the network in as admin. After updating, an install that used it asks for the login again: log in with your admin user name and password (forgotten: see [below](#forgot-the-password)). **Keep me logged in for 30 days** keeps you from typing it often.
+Every browser needs the login, also on your home network. Before 2.4.1 there was a choice to skip it for devices with a private address (**Not on my home network**); it was removed because, with several users, it let anyone on the network in as admin. After updating, an install that used it asks for the login again: log in with your admin user name and password (forgotten: see [below](#forgot-the-password)). **Keep me logged in for 30 days** keeps you from typing it often.
 
 ## API key
 
@@ -104,7 +104,7 @@ If Authelia, Authentik or a similar proxy already asks for a login in front of M
 | `next_user_id` | The id the next user gets. |
 | `api_key` | 32 hex characters. |
 | `secret` | Signs the session cookies and device tokens. A new one (a reset) ends every session of every user. |
-| `required` | Always `enabled`. (`disabled_for_local` from before 2.3.1 is switched to `enabled` on start.) |
+| `required` | Always `enabled`. (`disabled_for_local` from before 2.4.1 is switched to `enabled` on start.) |
 
 The session cookie (`ms_session`) is `HttpOnly` and `SameSite=Lax`, and `Secure` when the page is served over HTTPS (also when a proxy sends `X-Forwarded-Proto: https`). It holds an expiry time, the user's id and a fingerprint of their login, signed with `secret`, so a new password or user name ends that user's old sessions.
 

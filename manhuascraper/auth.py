@@ -11,7 +11,7 @@ Everything lives in ``auth.json`` in the data folder, next to the database:
 * the API key, for scripts and the iCal feed (``X-Api-Key`` header or
   ``?apikey=``),
 * a random secret that signs the session cookie, and
-* ``required``: always ``enabled``. Before 2.3.1 it could be
+* ``required``: always ``enabled``. Before 2.4.1 it could be
   ``disabled_for_local`` (no password from the home network); that choice
   is gone and such a file is switched to ``enabled`` when it is read.
 
@@ -40,7 +40,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-#: Where a login is needed: everywhere. "disabled_for_local" (no login from the home network) was removed in 2.3.1.
+#: Where a login is needed: everywhere. "disabled_for_local" (no login from the home network) was removed in 2.4.1.
 REQUIRED_ALWAYS = "enabled"
 REQUIRED_CHOICES = (REQUIRED_ALWAYS,)
 
@@ -207,7 +207,7 @@ class Auth:
             cfg = AuthConfig(**{k: v for k, v in data.items() if k in AuthConfig.__dataclass_fields__})
             repair = False
             if cfg.required not in REQUIRED_CHOICES:
-                cfg.required = REQUIRED_ALWAYS  # also "disabled_for_local" from before 2.3.1
+                cfg.required = REQUIRED_ALWAYS  # also "disabled_for_local" from before 2.4.1
                 repair = True
             if not cfg.api_key or not cfg.secret:
                 cfg.api_key = cfg.api_key or new_api_key()

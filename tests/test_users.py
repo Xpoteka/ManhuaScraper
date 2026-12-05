@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 from manhuascraper import auth as authmod
 from manhuascraper.auth import ADMIN, READER, Auth, AuthError
 from manhuascraper.cli import app as cli_app
-from manhuascraper.db import ReadProgress
+from manhuascraper.db import ReadProgress, ShelfEntry
 from manhuascraper.web import create_app
 
 PASSWORD = "correct horse"
@@ -344,3 +344,17 @@ def test_cli_users_and_passwd(tmp_path, monkeypatch):
     assert g.verify("alice", "fresh password")
     assert runner.invoke(cli_app, ["auth", "passwd", "nobody", "--password", PASSWORD]).exit_code == 1
     assert runner.invoke(cli_app, ["auth", "passwd", "alice", "--password", "short"]).exit_code == 1
+
+
+def test_own_library_is_per_user(admin, app, series, library):
+    admin.post("/api/users", json={"username": "alice", "password": PASSWORD})
+    owner, alice = reader_client(app, "owner"), reader_client(app, "alice")
+    assert alice.put(f"/api/reader/shelf/{series}").json()["in_library"] is True
+    assert [s["id"] for s in alice.get("/api/reader/library?scope=mine").json()] == [series]
+    assert owner.get("/api/reader/library?scope=mine").json() == []
+    assert owner.get("/api/reader/library").json()[0]["in_library"] is False
+    owner.put(f"/api/reader/shelf/{series}")
+    alice_id = {u["username"]: u["id"] for u in admin.get("/api/users").json()}["alice"]
+    admin.delete(f"/api/users/{alice_id}")
+    with library.Session() as session:
+        assert {e.user_id for e in session.query(ShelfEntry)} == {1}  # Alice's library went with her

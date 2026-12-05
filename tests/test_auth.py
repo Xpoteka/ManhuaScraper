@@ -308,7 +308,7 @@ def test_security_settings(ready, library):
     assert ready.get("/api/series").status_code == 200  # this browser got a new cookie
     assert other.get("/api/series").status_code == 401  # the other one is logged out
     assert ready.put("/api/auth/settings", json={"required": "maybe"}).status_code == 400
-    # "no login on the home network" was removed in 2.3.1
+    # "no login on the home network" was removed in 2.4.1
     assert ready.put("/api/auth/settings", json={"required": "disabled_for_local"}).status_code == 400
     assert ready.put("/api/auth/settings", json={"required": "enabled"}).json()["required"] == "enabled"
 
@@ -322,7 +322,7 @@ def test_log_out_other_devices(ready, library):
 
 
 def test_the_home_network_needs_the_login_too(ready, library):
-    """2.3.1 removed "no login on the home network": a private address is no different from any other."""
+    """2.4.1 removed "no login on the home network": a private address is no different from any other."""
     home = make_client(library, host="192.168.1.30")
     assert home.get("/api/series").status_code == 401
     assert home.get("/").status_code == 303
