@@ -1,6 +1,7 @@
 /* ManhuaScraper web UI. Plain CSS, no build step. Dark theme by default, light theme via [data-theme=light]. */
 
 :root {
+  --spin-speed: 1s;
   --bg: #14161b;
   --surface: #1c1f26;
   --surface-2: #242832;
@@ -177,7 +178,8 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .tbtn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); text-decoration: none; }
 .tbtn.on { color: var(--accent); }
 .tbtn:disabled { opacity: .4; cursor: default; }
-.tbtn.spin svg { animation: spin 1s linear infinite; }
+/* Every spinner (the .spinner ring and a spinning toolbar icon) turns at the same speed, set once here. */
+.tbtn.spin svg { animation: spin var(--spin-speed) linear infinite; }
 
 .page { padding: 20px 24px 32px; }
 .page-narrow { max-width: 980px; }
@@ -432,7 +434,7 @@ table.list tr.selected td { background: var(--accent-soft); }
 .empty h2 { color: var(--text); font-size: 18px; margin: 0 0 6px; }
 .empty p { margin: 0 auto 18px; max-width: 420px; }
 .loading { display: grid; place-items: center; padding: 80px 0; }
-.spinner { display: inline-block; width: 18px; height: 18px; border: 2px solid var(--surface-3); border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; }
+.spinner { display: inline-block; width: 18px; height: 18px; border: 2px solid var(--surface-3); border-top-color: var(--accent); border-radius: 50%; animation: spin var(--spin-speed) linear infinite; vertical-align: middle; }
 .loading .spinner { width: 30px; height: 30px; border-width: 3px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .skeleton { background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.2s infinite; }

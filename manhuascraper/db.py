@@ -69,6 +69,14 @@ class Series(Base):
     artists: Mapped[list[str]] = mapped_column(JSON, default=list)
     genres: Mapped[list[str]] = mapped_column(JSON, default=list)
     alt_titles: Mapped[list[str]] = mapped_column(JSON, default=list)
+    #: Finer tags than genres ("Strong Male Lead", "Long Strip" ...), best voted first (2.2.0).
+    tags: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    #: The indexer's average rating out of 10 (MangaUpdates' Bayesian rating).
+    rating: Mapped[float | None] = mapped_column(Float)
+    #: Publishers: ``[{"name": "Daum", "type": "Original"}]``.
+    publishers: Mapped[list[dict] | None] = mapped_column(JSON, default=list)
+    #: Related series at the indexer: ``[{"relation": "Sequel", "indexer_id": "...", "title": "...", "url": ...}]``.
+    related: Mapped[list[dict] | None] = mapped_column(JSON, default=list)
     status: Mapped[SeriesStatus] = mapped_column(Enum(SeriesStatus), default=SeriesStatus.UNKNOWN)
     series_type: Mapped[str | None] = mapped_column(String(32))
     year: Mapped[str | None] = mapped_column(String(16))
@@ -94,6 +102,43 @@ class Series(Base):
     @property
     def file_title(self) -> str:
         return self.library_title or self.title
+
+
+class SeriesExtra(Base):
+    """Artwork, cast, tags and chapter names from AniList and MangaDex (see :mod:`manhuascraper.extras`).
+
+    One row per series, filled in the background. The lists are stored as the
+    API serves them (see ``extras.parse_anilist``); image URLs point at the
+    other sites and are fetched and cached by the reader API.
+    """
+
+    __tablename__ = "series_extras"
+
+    series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), primary_key=True)
+    anilist_id: Mapped[str | None] = mapped_column(String(32))
+    mal_id: Mapped[str | None] = mapped_column(String(32))
+    mangadex_id: Mapped[str | None] = mapped_column(String(64))
+    #: The user picked the AniList / MangaDex entry (or "none"): never matched again automatically.
+    manual: Mapped[bool] = mapped_column(Boolean, default=False)
+    banner_url: Mapped[str | None] = mapped_column(String(1000))
+    poster_url: Mapped[str | None] = mapped_column(String(1000))  # a sharper cover than the indexer's
+    color: Mapped[str | None] = mapped_column(String(16))  # main colour of the cover, "#e4a15d"
+    score: Mapped[int | None] = mapped_column(Integer)  # AniList average score, 0 to 100
+    popularity: Mapped[int | None] = mapped_column(Integer)  # AniList users with it on their list
+    favourites: Mapped[int | None] = mapped_column(Integer)
+    start_date: Mapped[str | None] = mapped_column(String(16))  # "2018-03-04", "2018-03" or "2018"
+    end_date: Mapped[str | None] = mapped_column(String(16))
+    volumes: Mapped[int | None] = mapped_column(Integer)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    characters: Mapped[list] = mapped_column(JSON, default=list)
+    staff: Mapped[list] = mapped_column(JSON, default=list)
+    relations: Mapped[list] = mapped_column(JSON, default=list)
+    links: Mapped[list] = mapped_column(JSON, default=list)
+    #: Chapter names and volumes from MangaDex, by chapter number: ``{"12": {"title": "...", "volume": "3"}}``.
+    chapter_names: Mapped[dict] = mapped_column(JSON, default=dict)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    chapters_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class SeriesSource(Base):
@@ -299,7 +344,7 @@ class ReadProgress(Base):
 
 
 #: Bumped whenever existing tables change; see :mod:`manhuascraper.migrations`.
-#: New tables (import lists in 0.8.0, reading progress in 2.1.0) are created at start-up and need no bump.
+#: New tables (import lists in 0.8.0, reading progress in 2.1.0, series extras in 2.2.0) are created at start-up and need no bump.
 SCHEMA_VERSION = 1
 
 

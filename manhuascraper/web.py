@@ -14,9 +14,9 @@ from pydantic import BaseModel
 from sqlalchemy import delete as sa_delete, exists, func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, auth as authmod, filters, forecast, indexers, lists, reader, sources, stats
+from . import __version__, auth as authmod, filters, forecast, indexers, lists, extras, reader, sources, stats
 from .auth import Auth, AuthError
-from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, ReadProgress, Series, SeriesSource
+from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, ReadProgress, Series, SeriesExtra, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
@@ -84,6 +84,9 @@ def series_json(s: Series, stats: dict | None = None, links: bool = True) -> dic
         "authors": s.authors or [],
         "artists": s.artists or [],
         "genres": s.genres or [],
+        "tags": s.tags or [],
+        "rating": s.rating,
+        "publishers": s.publishers or [],
         "alt_titles": s.alt_titles or [],
         "status": s.status.value,
         "type": s.series_type,
@@ -99,6 +102,19 @@ def series_json(s: Series, stats: dict | None = None, links: bool = True) -> dic
         "sources": [lk.source for lk in s.links if lk.source_series_id],
         **({"links": [link_json(lk) for lk in s.links]} if links else {}),
         **(stats or {}),
+    }
+
+
+def extras_json(e: SeriesExtra | None) -> dict | None:
+    """Which AniList and MangaDex entries a series' artwork, cast and chapter names come from."""
+    if e is None:
+        return None
+    return {
+        "anilist_id": e.anilist_id, "anilist_url": extras.anilist_url(e.anilist_id),
+        "mangadex_id": e.mangadex_id, "mangadex_url": extras.mangadex_url(e.mangadex_id),
+        "mal_id": e.mal_id, "manual": bool(e.manual), "checked_at": e.checked_at, "error": e.error,
+        "characters": len(e.characters or []), "tags": len(e.tags or []), "chapter_names": len(e.chapter_names or {}),
+        "banner": bool(e.banner_url), "poster": bool(e.poster_url),
     }
 
 
@@ -270,6 +286,14 @@ class SettingsIn(BaseModel):
     download_limits: dict[str, dict[str, float]] | None = None
     import_lists_interval_hours: int | None = None
     show_adult: bool | None = None
+    extra_metadata: bool | None = None
+
+
+class ExtrasIn(BaseModel):
+    """AniList and MangaDex entries of a series: an id or a link each; empty = none."""
+
+    anilist: str | None = None
+    mangadex: str | None = None
 
 
 class LoginIn(BaseModel):
@@ -850,7 +874,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 raise HTTPException(404, "Series not found")
             _hidden_404(s)
             counts = filters.chapter_counts(session, series_id).get(series_id, filters.EMPTY_COUNTS)
-            out = {**series_json(s, counts), "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
+            out = {**series_json(s, counts), "extras": extras_json(session.get(SeriesExtra, series_id)),
+                   "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
         out["forecast"] = forecast.series_forecast(lib, series_id)
         return out
 
@@ -870,6 +895,23 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     def refresh_series(series_id: int):
         new = _run(lib.refresh_series, series_id, search_sources=True, force_metadata=True)
         return {"new_chapters": new}
+
+    @app.put("/api/series/{series_id}/extras")
+    def set_extras(series_id: int, body: ExtrasIn):
+        """Use these AniList / MangaDex entries for the artwork, cast, tags and chapter names (empty: none)."""
+        with lib.Session() as session:
+            _hidden_404(_series_or_404(session, series_id))
+        _run(lib.extras.set_ids, series_id, body.anilist, body.mangadex)
+        return get_series(series_id)
+
+    @app.delete("/api/series/{series_id}/extras")
+    def reset_extras(series_id: int):
+        """Forget the AniList / MangaDex entries and find them again automatically."""
+        with lib.Session() as session:
+            _hidden_404(_series_or_404(session, series_id))
+        lib.extras.reset(series_id)
+        _run(lib.extras.refresh, series_id, True)
+        return get_series(series_id)
 
     @app.put("/api/series/{series_id}/indexer")
     def link_indexer(series_id: int, body: LinkIndexer):

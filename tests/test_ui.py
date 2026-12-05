@@ -134,6 +134,26 @@ def test_every_nav_link_has_a_route():
         assert any(p.match(link) for p in patterns), f"no route for {link}"
 
 
+def test_settings_tabs_match_the_sidebar():
+    """The tab switcher on the Settings pages lists the pages of the sidebar's Settings group, in the same order."""
+    html = (STATIC / "index.html").read_text()
+    js = (STATIC / "app.js").read_text()
+    group = html[html.index('<a href="#/settings"'):]
+    group = group[: group.index("</div>")]
+    sidebar = re.findall(r'href="#(/[^"]*)"', group)
+    tabs_src = js[js.index("const settingsTabs"):]
+    tabs = re.findall(r'\["#(/[^"]*)", "', tabs_src[: tabs_src.index(".map")])
+    assert sidebar == tabs == ["/settings", "/settings/security", "/settings/users", "/statistics", "/system"]
+    # Import lists live under Library, so their pages do not show the Settings tabs.
+    assert 'settingsTabs("lists")' not in js
+
+
+def test_every_spinner_turns_at_one_speed():
+    css = (STATIC / "app.css").read_text()
+    spins = re.findall(r"animation:\s*spin\s+([^\s;]+)", css)
+    assert spins and set(spins) == {"var(--spin-speed)"}
+
+
 def test_responsive_breakpoints_exist():
     css = (STATIC / "app.css").read_text()
     assert "@media (max-width: 720px)" in css and "@media (max-width: 1024px)" in css

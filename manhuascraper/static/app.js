@@ -14,6 +14,7 @@ function esc(s) {
 const ICONS = {
   library: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5A2.5 2.5 0 0 1 4 21.5z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
   settings: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
@@ -228,8 +229,8 @@ const routes = [
   [/^\/wanted\/?(missing)?$/, p => wantedPage("missing", p), "missing"],
   [/^\/wanted\/failed$/, () => wantedPage("failed"), "failed"],
   [/^\/settings$/, settingsPage, "settings"],
-  [/^\/settings\/security$/, securityPage, "settings"],
-  [/^\/settings\/users$/, usersPage, "settings"],
+  [/^\/settings\/security$/, securityPage, "security"],
+  [/^\/settings\/users$/, usersPage, "users"],
   [/^\/settings\/lists$/, importListsPage, "lists"],
   [/^\/settings\/lists\/(\d+)$/, importListPage, "lists"],
   [/^\/system$/, systemPage, "system"],
@@ -890,12 +891,15 @@ async function seriesPage(id) {
             ${latest ? `<div><b>Latest</b><span>Ch. ${num(latest.number)} · ${ago(latest.published_at)}</span></div>` : ""}
             ${s.forecast && s.forecast.status !== "ended" ? `<div><b>Next</b><span title="${esc(s.forecast.note || (s.forecast.rhythm ? `Usually ${s.forecast.rhythm}, from ${s.forecast.releases} releases` : ""))}">${forecastText(s.forecast)}</span></div>` : ""}
             ${s.forecast?.rhythm ? `<div><b>Releases</b><span>${esc(s.forecast.rhythm[0].toUpperCase() + s.forecast.rhythm.slice(1))}</span></div>` : ""}
+            ${s.rating ? `<div><b>Rating</b><span>${num(s.rating)} / 10 <span class="muted">· ${esc(s.indexer_name || indexer.name)}</span></span></div>` : ""}
+            <div><b>Artwork &amp; cast</b><span>${extrasLabel(s)} <button class="link-btn" id="pickExtras">Change</button></span></div>
             <div><b>Sites</b><span>${esc(sitesLabel(s))}</span></div>
             <div><b>Last checked</b><span>${ago(s.last_checked_at)}</span></div>
             <div><b>Folder</b><span>${esc(s.folder || "")}</span></div>
           </div>
           ${s.description ? `<div class="desc clamp" id="desc">${esc(s.description)}</div><button class="link-btn desc-more" id="descMore" hidden>Show more</button>` : ""}
           ${s.genres.length ? `<div class="tags" style="margin-top:12px">${s.genres.map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
+          ${s.tags?.length ? `<div class="tags" style="margin-top:6px;opacity:.75">${s.tags.slice(0, 12).map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
         </div>
       </div>`;
   };
@@ -958,6 +962,7 @@ async function seriesPage(id) {
     $("#mon").onclick = toggleMonitor;
     $("#adultMark").onclick = toggleAdult;
     $("#pickIndex").onclick = () => indexerDialog(s, reload);
+    $("#pickExtras").onclick = () => extrasDialog(s, reload);
     if ($("#pickIndex2")) $("#pickIndex2").onclick = () => indexerDialog(s, reload);
     if ($("#useSite")) $("#useSite").onclick = async e => {
       e.target.disabled = true;
@@ -1256,6 +1261,43 @@ async function indexerDialog(s, done) {
 }
 
 /** Point a series at the right entry on one site. */
+/** Where the reader's artwork, cast, tags and chapter names come from (AniList, MangaDex). */
+function extrasLabel(s) {
+  const e = s.extras;
+  if (!e) return `<span class="muted">Not looked up yet</span>`;
+  const parts = [e.anilist_id ? `<a href="${esc(e.anilist_url)}" target="_blank" rel="noopener">AniList</a>` : "",
+    e.mangadex_id ? `<a href="${esc(e.mangadex_url)}" target="_blank" rel="noopener">MangaDex</a>` : ""].filter(Boolean);
+  const what = [e.characters ? plural(e.characters, "character") : "", e.chapter_names ? plural(e.chapter_names, "chapter name") : ""].filter(Boolean);
+  return parts.length ? `${parts.join(" · ")}${what.length ? ` <span class="muted">· ${esc(what.join(", "))}</span>` : ""}${e.manual ? ` <span class="muted">(picked by you)</span>` : ""}`
+    : `<span class="muted">${e.error ? esc(e.error.slice(0, 120)) : "Not found on AniList or MangaDex"}</span>`;
+}
+
+function extrasDialog(s, done) {
+  const e = s.extras || {};
+  modal({
+    title: `Artwork and cast for ${s.title}`,
+    body: `
+      <p class="small" style="margin-top:0">ManhuaReader shows the banner, characters, staff and tags from AniList, and chapter names from MangaDex. Paste the right pages if the ones found are wrong, or leave a box empty to use none.</p>
+      <form id="exForm">
+        <div class="field"><span>AniList page</span><input class="input" id="exAl" placeholder="https://anilist.co/manga/…" value="${esc(e.anilist_url || "")}"></div>
+        <div class="field"><span>MangaDex page</span><input class="input" id="exMd" placeholder="https://mangadex.org/title/…" value="${esc(e.mangadex_url || "")}"></div>
+        <button hidden></button>
+      </form>`,
+    foot: `<button class="btn ghost" id="exAuto">Find automatically</button><div class="spacer"></div><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="exSave">Save</button>`,
+    onMount: (bg, close) => {
+      const run = async (fn, msg) => {
+        $$("button", bg).forEach(b => { b.disabled = true; });
+        try { await fn(); close(); toast(msg, "success"); done(); }
+        catch (err) { toast(err.message, "error"); $$("button", bg).forEach(b => { b.disabled = false; }); }
+      };
+      $("#exSave", bg).onclick = () => run(() => api(`/series/${s.id}/extras`, { method: "PUT",
+        body: { anilist: $("#exAl", bg).value.trim(), mangadex: $("#exMd", bg).value.trim() } }), "Artwork and cast updated");
+      $("#exForm", bg).onsubmit = ev => { ev.preventDefault(); $("#exSave", bg).click(); };
+      $("#exAuto", bg).onclick = () => run(() => api(`/series/${s.id}/extras`, { method: "DELETE" }), "Looked up again");
+    },
+  });
+}
+
 function linkDialog(s, key, done) {
   const lk = (s.links || []).find(l => l.source === key) || {};
   modal({
@@ -1560,6 +1602,8 @@ async function settingsPage() {
           `For series that ${esc(indexer.name)} does not list, such as new Western webtoons. A series on neither keeps the details from its download site.`) : ""}
         ${row("Refresh metadata every", `<input class="input" type="number" name="metadata_refresh_hours" min="1" value="${s.metadata_refresh_hours}" style="width:110px"> <span class="muted">hours</span>`,
           "Also how often to look again for a series on sites where it was not found.")}
+        ${row("Artwork, cast and chapter names", `<label class="switch"><input type="checkbox" name="extra_metadata" ${s.extra_metadata !== false ? "checked" : ""}><span></span></label>`,
+          "Looks up a banner, a sharper cover, characters, staff, tags and related series on AniList, and chapter names on MangaDex, for ManhuaReader. Pick the entries by hand on a series page if one is wrong.")}
       </div></div>
       <div class="card"><div class="card-head"><h3>18+ content</h3></div><div class="card-body">
         ${row("Show 18+ content", `<label class="switch"><input type="checkbox" name="show_adult" ${s.show_adult ? "checked" : ""}><span></span></label>`,
@@ -1620,7 +1664,7 @@ async function settingsPage() {
       await api("/settings", { method: "PUT", body: {
         check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
         metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
-        show_adult: form.show_adult.checked,
+        show_adult: form.show_adult.checked, extra_metadata: form.extra_metadata.checked,
         download_limits: Object.fromEntries($$("[data-limits]").map(tr => [tr.dataset.limits,
           Object.fromEntries($$("[data-limit]", tr).map(i => [i.dataset.limit, +i.value]))])),
         ...(form.use_mangadex ? { fallback_indexers: form.use_mangadex.checked ? ["mangadex"] : [] } : {}) } });
@@ -1820,7 +1864,8 @@ function userDialog(u, a, done) {
 
 // ================================================================== import lists
 
-const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/security", "Security", "security"], ["#/settings/users", "Users", "users"], ["#/settings/lists", "Import Lists", "lists"], ["#/system", "System", "system"], ["#/statistics", "Statistics", "stats"]]
+// The tab switcher of the Settings section: the same pages, in the same order, as that group of the sidebar.
+const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/security", "Security", "security"], ["#/settings/users", "Users", "users"], ["#/statistics", "Statistics", "stats"], ["#/system", "System", "system"]]
   .map(([h, l, k]) => `<a href="${h}" class="${k === on ? "on" : ""}">${l}</a>`).join("")}</div>`;
 
 let listMeta = null;
@@ -1845,8 +1890,7 @@ function listSyncLine(data, l) {
 async function importListsPage() {
   const hash = location.hash;
   view.innerHTML = `
-    <div class="toolbar"><button class="tbtn" id="addList">${icon("plus")}Add List</button><button class="tbtn" id="syncAll">${icon("refresh")}Sync All Now</button>
-      <div class="spacer"></div>${settingsTabs("lists")}</div>
+    <div class="toolbar"><button class="tbtn" id="addList">${icon("plus")}Add List</button><button class="tbtn" id="syncAll">${icon("refresh")}Sync All Now</button></div>
     <div class="page page-narrow" id="lists"></div>`;
   const draw = async () => {
     const [data, meta] = await Promise.all([api("/importlists"), getListMeta()]);
@@ -1978,8 +2022,7 @@ async function importListPage(id) {
   const meta = await getListMeta();
   view.innerHTML = `
     <div class="toolbar"><a class="tbtn" href="#/settings/lists">${icon("chevron", "flip")}Import Lists</a><div class="sep"></div>
-      <button class="tbtn" id="sync">${icon("refresh")}Sync Now</button><button class="tbtn" id="edit">${icon("settings")}Edit</button><button class="tbtn" id="del">${icon("trash")}Delete</button>
-      <div class="spacer"></div>${settingsTabs("lists")}</div>
+      <button class="tbtn" id="sync">${icon("refresh")}Sync Now</button><button class="tbtn" id="edit">${icon("settings")}Edit</button><button class="tbtn" id="del">${icon("trash")}Delete</button></div>
     <div class="page" id="lp"></div>`;
   let l, items = [];
   const draw = async () => {
@@ -2650,6 +2693,19 @@ async function icalDialog() {
 }
 
 // ================================================================== chrome: sidebar, search, status
+
+// Keep every spinner on one shared clock. A spinner that is drawn again (the queue redraws every few
+// seconds) then carries on where it was instead of jumping back to the start, and all spinners on a
+// page turn together.
+if (document.getAnimations) {
+  let spinSync = 0;
+  const syncSpinners = () => {
+    spinSync = 0;
+    document.getAnimations().forEach(a => { if (a.animationName === "spin" && a.startTime !== 0) a.startTime = 0; });
+  };
+  new MutationObserver(() => { spinSync ||= requestAnimationFrame(syncSpinners); })
+    .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+}
 
 function closeSidebar() {
   $("#sidebar").classList.remove("open");

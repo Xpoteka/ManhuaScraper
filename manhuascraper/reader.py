@@ -13,6 +13,11 @@ Everything lives under ``/api/reader``:
   user's devices. Each user signs in with their own name and password;
   ``/me`` tells the app who that is, and lets them choose whether to see
   18+ series (when an admin allows it) and change their password.
+* Rich metadata (2.2.0): a sharp poster, a banner, characters and staff with
+  pictures, ranked tags, related series, links, chapter names and volumes
+  (see :mod:`manhuascraper.extras`). Pictures come from
+  ``/series/{id}/art/{name}``, fetched once from AniList or MangaDex and then
+  served from ManhuaScraper's own cache.
 
 The reader's web app runs on its own address, so these paths answer CORS
 requests from any origin. That is safe because a request from another web
@@ -41,7 +46,9 @@ from sqlalchemy import func, select
 from . import __version__
 from . import auth as authmod
 from .auth import DEVICE_SECONDS, Auth, AuthError
-from .db import Chapter, DownloadState, Event, ReadProgress, Series
+from .db import Chapter, DownloadState, Event, ReadProgress, Series, SeriesExtra
+from .extras import anilist_url, art_version, mal_url, mangadex_url, number_key
+from .matching import chapter_name
 
 PREFIX = "/api/reader/"
 OPEN_PATHS = {"/api/reader/server", "/api/reader/login"}
@@ -174,6 +181,29 @@ def chapter_label(c: Chapter) -> str:
     return f"Chapter {c.number:g}"
 
 
+def chapter_names(session, series_ids) -> dict[int, dict]:
+    """MangaDex chapter names and volumes of these series, by series id."""
+    ids = list(series_ids)
+    if not ids:
+        return {}
+    return {sid: names or {} for sid, names in session.execute(
+        select(SeriesExtra.series_id, SeriesExtra.chapter_names).where(SeriesExtra.series_id.in_(ids)))}
+
+
+def chapter_title(c: Chapter, names: dict | None) -> str | None:
+    """The chapter's name: from its sites, else from MangaDex. Never just "Chapter 12"."""
+    entry = (names or {}).get(number_key(c.number)) or {}
+    return chapter_name(c.title, c.number) or entry.get("title")
+
+
+def chapter_volume(c: Chapter, names: dict | None) -> str | None:
+    return ((names or {}).get(number_key(c.number)) or {}).get("volume")
+
+
+def art_path(series_id: int, name: str, url: str | None) -> str | None:
+    return f"/api/reader/series/{series_id}/art/{name}?v={art_version(url)}" if url else None
+
+
 def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -> APIRouter:
     """The reader endpoints, bound to one library."""
     api = APIRouter(prefix="/api/reader", tags=["reader"])
@@ -242,22 +272,29 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
                      None)
         return later
 
-    def brief(c: Chapter | None, progress: dict[int, ReadProgress]) -> dict | None:
+    def brief(c: Chapter | None, progress: dict[int, ReadProgress], names: dict | None = None) -> dict | None:
         if c is None:
             return None
-        return {"id": c.id, "number": c.number, "title": c.title, "label": chapter_label(c),
-                "progress": progress_json(progress.get(c.id))}
+        return {"id": c.id, "number": c.number, "title": chapter_title(c, names), "volume": chapter_volume(c, names),
+                "label": chapter_label(c), "progress": progress_json(progress.get(c.id))}
 
-    def series_card(s: Series, chapters: list[Chapter], progress: dict[int, ReadProgress]) -> dict:
+    def posters(session, series_ids=None) -> dict[int, str]:
+        q = select(SeriesExtra.series_id, SeriesExtra.poster_url).where(SeriesExtra.poster_url.is_not(None))
+        if series_ids is not None:
+            q = q.where(SeriesExtra.series_id.in_(list(series_ids)))
+        return {sid: art_path(sid, "poster", url) for sid, url in session.execute(q)}
+
+    def series_card(s: Series, chapters: list[Chapter], progress: dict[int, ReadProgress],
+                    poster: str | None = None, names: dict | None = None) -> dict:
         read = sum(1 for c in chapters if progress.get(c.id) and progress[c.id].completed)
         touched = [progress[c.id].updated_at for c in chapters if c.id in progress]
         return {
-            "id": s.id, "title": s.title, "cover": f"/api/reader/series/{s.id}/cover",
+            "id": s.id, "title": s.title, "cover": f"/api/reader/series/{s.id}/cover", "poster": poster,
             "type": s.series_type, "status": s.status.value, "year": s.year, "genres": s.genres or [],
             "adult": bool(s.adult), "chapters": len(chapters), "read": read, "unread": len(chapters) - read,
             "last_read_at": _iso(max(touched)) if touched else None,
             "latest_chapter": chapters[-1].number if chapters else None,
-            "next": brief(next_up(chapters, progress), progress),
+            "next": brief(next_up(chapters, progress), progress, names),
         }
 
     # ------------------------------------------------------------------ server and login
@@ -327,9 +364,11 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             for c in downloaded(session):
                 by_series.setdefault(c.series_id, []).append(c)
             progress = progress_map(session)
+            art = posters(session)
+            names = chapter_names(session, by_series)
             q = select(Series).where(*visible()).order_by(func.lower(Series.title))
-            return [series_card(s, by_series.get(s.id, []), progress) for s in session.scalars(q)
-                    if all or s.id in by_series]
+            return [series_card(s, by_series.get(s.id, []), progress, art.get(s.id), names.get(s.id))
+                    for s in session.scalars(q) if all or s.id in by_series]
 
     @api.get("/continue")
     def continue_reading(limit: int = Query(20, ge=1, le=100)):
@@ -345,9 +384,12 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             for c in downloaded(session, Chapter.series_id.in_(ids)):
                 chapters.setdefault(c.series_id, []).append(c)
             progress = progress_map(session, ids)
+            art = posters(session, ids)
+            names = chapter_names(session, ids)
             out = []
             for sid in ids:
-                card = series_card(session.get(Series, sid), chapters.get(sid, []), progress)
+                card = series_card(session.get(Series, sid), chapters.get(sid, []), progress, art.get(sid),
+                                   names.get(sid))
                 if card["next"]:
                     out.append(card)
                 if len(out) >= limit:
@@ -365,27 +407,107 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
                 .group_by(Event.chapter_id).order_by(func.max(Event.at).desc()).limit(limit)).all()
             ids = [cid for cid, _ in rows]
             chapters = {c.id: c for c in session.scalars(select(Chapter).where(Chapter.id.in_(ids)))}
-            progress = progress_map(session, {c.series_id for c in chapters.values()})
-            return [{**brief(chapters[cid], progress), "series_id": chapters[cid].series_id,
-                     "series_title": chapters[cid].series.title,
-                     "cover": f"/api/reader/series/{chapters[cid].series_id}/cover", "downloaded_at": _iso(at)}
+            sids = {c.series_id for c in chapters.values()}
+            progress = progress_map(session, sids)
+            art = posters(session, sids)
+            names = chapter_names(session, sids)
+            return [{**brief(chapters[cid], progress, names.get(chapters[cid].series_id)),
+                     "series_id": chapters[cid].series_id, "series_title": chapters[cid].series.title,
+                     "cover": f"/api/reader/series/{chapters[cid].series_id}/cover",
+                     "poster": art.get(chapters[cid].series_id), "downloaded_at": _iso(at)}
                     for cid, at in rows if cid in chapters]
 
     @api.get("/series/{series_id}")
     def series(series_id: int):
-        """A series and its downloaded chapters (oldest first), each with its reading progress."""
+        """A series, everything known about it, and its downloaded chapters (oldest first) with reading progress."""
         with lib.Session() as session:
             s = series_or_404(session, series_id)
             chapters = list(downloaded(session, Chapter.series_id == series_id))
             progress = progress_map(session, [series_id])
-            card = series_card(s, chapters, progress)
+            extra = session.get(SeriesExtra, series_id)
+            names = (extra.chapter_names if extra else None) or {}
+            card = series_card(s, chapters, progress, art_path(series_id, "poster", extra and extra.poster_url),
+                               names)
+            if extra is None and lib.app_settings.extra_metadata:
+                lib.extras.refresh_async(series_id)  # first visit: look it up now, not at the next check
             return {**card, "description": s.description, "authors": s.authors or [], "artists": s.artists or [],
                     "alt_titles": s.alt_titles or [], "url": s.url,
+                    **details(session, s, extra),
                     "total_chapters": session.scalar(select(func.count()).select_from(Chapter)
                                                      .where(Chapter.series_id == series_id)),
-                    "chapter_list": [{"id": c.id, "number": c.number, "title": c.title, "label": chapter_label(c),
+                    "chapter_list": [{"id": c.id, "number": c.number, "title": chapter_title(c, names),
+                                      "volume": chapter_volume(c, names), "label": chapter_label(c),
                                       "pages": c.page_count, "published_at": _iso(c.published_at),
                                       "progress": progress_json(progress.get(c.id))} for c in chapters]}
+
+    def details(session, s: Series, extra: SeriesExtra | None) -> dict:
+        """The rich part of a series page: artwork, tags, cast, related series and links."""
+        hide = hide_adult()
+        sid = s.id
+        if extra and extra.tags:
+            tags = [{k: t.get(k) for k in ("name", "rank", "category", "spoiler", "description")}
+                    for t in extra.tags if not (hide and t.get("adult"))]
+        else:
+            tags = [{"name": t, "rank": None, "category": None, "spoiler": False, "description": None}
+                    for t in s.tags or []]
+
+        def people(kind: str, items: list[dict]) -> list[dict]:
+            return [{"name": p.get("name"), "native": p.get("native"), "role": p.get("role"),
+                     "image": art_path(sid, f"{kind}-{i}", p.get("image")), "url": p.get("url")}
+                    for i, p in enumerate(items)]
+
+        staff = people("staff", extra.staff) if extra and extra.staff else (
+            [{"name": n, "native": None, "role": "Story", "image": None, "url": None} for n in s.authors or []]
+            + [{"name": n, "native": None, "role": "Art", "image": None, "url": None} for n in s.artists or []])
+
+        # Related series, pointing at the library when they are in it.
+        relations: list[dict] = []
+        if extra and extra.relations:
+            ids = [r["anilist_id"] for r in extra.relations if r.get("anilist_id")]
+            in_library = {a: b for a, b in session.execute(
+                select(SeriesExtra.anilist_id, SeriesExtra.series_id).join(Series, Series.id == SeriesExtra.series_id)
+                .where(SeriesExtra.anilist_id.in_(ids), *visible()))} if ids else {}
+            for i, r in enumerate(extra.relations):
+                if hide and r.get("adult"):
+                    continue
+                relations.append({"relation": r.get("relation"), "title": r.get("title"), "type": r.get("type"),
+                                  "format": r.get("format"), "image": art_path(sid, f"relation-{i}", r.get("image")),
+                                  "url": r.get("url"), "series_id": in_library.get(r.get("anilist_id"))})
+        elif s.related:
+            ids = [r["indexer_id"] for r in s.related if r.get("indexer_id")]
+            in_library = {a: b for a, b in session.execute(select(Series.indexer_id, Series.id).where(
+                Series.indexer == s.indexer, Series.indexer_id.in_(ids), *visible()))} if ids else {}
+            relations = [{"relation": r.get("relation"), "title": r.get("title"), "type": None, "format": None,
+                          "image": None, "url": r.get("url"), "series_id": in_library.get(r.get("indexer_id"))}
+                         for r in s.related]
+
+        links = [{"site": name, "url": url, "type": "info"} for name, url in (
+            ("AniList", anilist_url(extra.anilist_id) if extra else None),
+            ("MyAnimeList", mal_url(extra.mal_id) if extra else None),
+            ("MangaDex", mangadex_url(extra.mangadex_id) if extra else None),
+            ("MangaUpdates", s.url if s.indexer == "mangaupdates" else None),
+        ) if url]
+        links += [{"site": x.get("site"), "url": x.get("url"), "type": x.get("type")}
+                  for x in (extra.links if extra else None) or []]
+        return {
+            "banner": art_path(sid, "banner", extra and extra.banner_url),
+            "color": extra.color if extra else None,
+            "score": extra.score if extra else None,
+            "rating": s.rating,
+            "popularity": extra.popularity if extra else None,
+            "favourites": extra.favourites if extra else None,
+            "start_date": extra.start_date if extra else None,
+            "end_date": extra.end_date if extra else None,
+            "volumes": extra.volumes if extra else None,
+            "publishers": s.publishers or [],
+            "tags": tags,
+            "characters": people("character", extra.characters) if extra and extra.characters else [],
+            "staff": staff,
+            "relations": relations,
+            "links": links,
+            "metadata": "off" if not lib.app_settings.extra_metadata else (
+                "pending" if extra is None or extra.checked_at is None else "ready"),
+        }
 
     @api.get("/series/{series_id}/cover")
     def cover(series_id: int):
@@ -395,6 +517,21 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             if path:
                 return FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
         raise HTTPException(404, "No cover yet")
+
+    @api.get("/series/{series_id}/art/{name}")
+    def art(series_id: int, name: str):
+        """A picture of a series: banner, poster, character-N, staff-N or relation-N (fetched once, then cached)."""
+        if not re.fullmatch(r"banner|poster|(?:character|staff|relation)-\d{1,3}", name):
+            raise HTTPException(404, "No such picture")
+        with lib.Session() as session:
+            series_or_404(session, series_id)
+        try:
+            path = lib.extras.image(series_id, name)
+        except Exception as exc:
+            raise HTTPException(502, f"Could not fetch the picture: {exc}") from exc
+        if path is None:
+            raise HTTPException(404, "No such picture")
+        return FileResponse(path, headers={"Cache-Control": PAGE_CACHE})
 
     # ------------------------------------------------------------------ chapters and pages
 
@@ -411,14 +548,16 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
             siblings = list(downloaded(session, Chapter.series_id == c.series_id))
             i = next(k for k, x in enumerate(siblings) if x.id == c.id)
             progress = progress_map(session, [c.series_id])
+            names = chapter_names(session, [c.series_id]).get(c.series_id)
             return {
                 "id": c.id, "series_id": c.series_id, "series_title": c.series.title, "number": c.number,
-                "title": c.title, "label": chapter_label(c), "version": version,
+                "title": chapter_title(c, names), "volume": chapter_volume(c, names), "label": chapter_label(c),
+                "version": version,
                 "pages": [{"index": k, "width": w, "height": h,
                            "url": f"/api/reader/chapters/{c.id}/pages/{k}?v={version}"}
                           for k, (_, w, h) in enumerate(pages)],
-                "prev": brief(siblings[i - 1], progress) if i > 0 else None,
-                "next": brief(siblings[i + 1], progress) if i + 1 < len(siblings) else None,
+                "prev": brief(siblings[i - 1], progress, names) if i > 0 else None,
+                "next": brief(siblings[i + 1], progress, names) if i + 1 < len(siblings) else None,
                 "progress": progress_json(progress.get(c.id)),
             }
 
