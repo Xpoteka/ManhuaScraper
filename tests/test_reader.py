@@ -327,3 +327,51 @@ def test_hidden_adult_series_are_hidden_from_the_reader(client, series, library)
     assert client.put(f"/api/reader/progress/{ids[1.0]}", json={"page": 0}).status_code == 404
     assert client.post("/api/reader/progress", json={"chapter_ids": [ids[1.0]]}).json() == {"changed": 0}
     assert client.get("/api/reader/me").json()["show_adult"] is False
+
+
+# ------------------------------------------------------------------ the user's own library (2.4.0)
+
+
+def test_own_library_is_separate_from_the_server_library(client, series):
+    server = client.get("/api/reader/library").json()
+    assert [s["id"] for s in server] == [series] and server[0]["in_library"] is False
+    assert client.get("/api/reader/library?scope=mine").json() == []
+    assert client.get("/api/reader/library?scope=nope").status_code == 422
+
+    r = client.put(f"/api/reader/shelf/{series}")
+    assert r.status_code == 200 and r.json()["in_library"] is True and r.json()["added_at"]
+    assert client.put(f"/api/reader/shelf/{series}").json()["added_at"] == r.json()["added_at"]  # adding twice is fine
+    mine = client.get("/api/reader/library?scope=mine").json()
+    assert [s["id"] for s in mine] == [series] and mine[0]["in_library"] is True
+    assert client.get("/api/reader/library").json()[0]["in_library"] is True
+    assert client.get(f"/api/reader/series/{series}").json()["in_library"] is True
+
+    assert client.delete(f"/api/reader/shelf/{series}").json()["in_library"] is False
+    assert client.get("/api/reader/library?scope=mine").json() == []
+    assert client.get(f"/api/reader/series/{series}").json()["in_library"] is False
+    assert client.put("/api/reader/shelf/9999").status_code == 404
+
+
+def test_own_library_keeps_series_without_downloads(client, series, library):
+    r = client.post("/api/series", json={"source": "demo", "series_id": "lotus", "monitor": "none"})
+    assert r.status_code == 201, r.text
+    other = r.json()["id"]
+    client.put(f"/api/reader/shelf/{other}")
+    assert other not in [s["id"] for s in client.get("/api/reader/library").json()]
+    mine = client.get("/api/reader/library?scope=mine").json()
+    assert [s["id"] for s in mine] == [other] and mine[0]["chapters"] == 0
+
+
+def test_updates_for_the_own_library_only(client, series):
+    everything = client.get("/api/reader/updates").json()
+    assert everything and all(u["in_library"] is False for u in everything)
+    assert client.get("/api/reader/updates?scope=mine").json() == []
+    client.put(f"/api/reader/shelf/{series}")
+    mine = client.get("/api/reader/updates?scope=mine").json()
+    assert [u["id"] for u in mine] == [u["id"] for u in everything] and mine[0]["in_library"] is True
+
+
+def test_deleting_a_series_empties_its_shelf_entry(client, series, library):
+    client.put(f"/api/reader/shelf/{series}")
+    assert client.delete(f"/api/series/{series}").status_code in (200, 204)
+    assert client.get("/api/reader/library?scope=mine").json() == []
