@@ -11,6 +11,7 @@ Features:
 - Per-chapter actions: download again, delete the file, ignore
 - Downloads chapters as CBZ with a `ComicInfo.xml`, in a folder layout Komga and Kavita read directly
 - Monitors series and downloads new chapters automatically (default: every 60 minutes)
+- Import lists: adds the series on your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, and keeps checking the list for new ones (default: every 6 hours)
 - Retries failed downloads, skips premium / early-access chapters until they unlock
 - Each site is a plugin, so new sites are one module
 
@@ -62,6 +63,7 @@ The web UI has no login: keep it on your home network.
 | [Installing](docs/install.md) | TrueNAS SCALE, Docker Compose, `docker run`, Python, updates, backups, troubleshooting |
 | [Configuration](docs/configuration.md) | Environment variables, settings, files in the data folder |
 | [Metadata and sites](docs/metadata-and-sites.md) | MangaUpdates, how series are found on the sites, download order, fixing wrong matches, upgrading from 0.3 |
+| [Import lists](docs/import-lists.md) | Adding your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, the schedule, how entries are matched, writing a list provider |
 | [Web UI](docs/ui.md) | Every page of the UI: library views, series pages, adding, queue, wanted, settings |
 | [Usage](docs/usage.md) | Monitor modes, chapter states, the queue and retries, library layout and `ComicInfo.xml`, Komga / Kavita, deleting, the command line |
 | [HTTP API](docs/api.md) | Every endpoint, for scripts and automations |

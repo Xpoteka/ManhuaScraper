@@ -29,6 +29,7 @@ Set these on the container or in your shell. They are read at start-up.
 | `metadata_refresh_hours` | `24` | How often metadata is re-read from MangaUpdates, and how often a series is searched again on sites where it was not found. |
 | `fallback_indexers` | `["mangadex"]` | Indexers tried, in order, for series MangaUpdates does not list. `[]` turns the fallback off (Settings, *Also look on MangaDex*). |
 | `download_limits` | each site's defaults | Per site download speed (Settings, *Download speed*). See [Download speed](#download-speed). |
+| `import_lists_interval_hours` | `6` | How often every import list is read again for new series. Minimum 1. See [Import lists](import-lists.md). |
 
 `settings.json` looks like this, and you may edit it while the app is stopped:
 
@@ -41,7 +42,8 @@ Set these on the container or in your shell. They are read at start-up.
   "disabled_sources": [],
   "metadata_refresh_hours": 24,
   "fallback_indexers": ["mangadex"],
-  "download_limits": {"mangahub": {"chapters": 3, "pages": 4, "images_per_second": 10}}
+  "download_limits": {"mangahub": {"chapters": 3, "pages": 4, "images_per_second": 10}},
+  "import_lists_interval_hours": 6
 }
 ```
 
@@ -49,7 +51,7 @@ Set these on the container or in your shell. They are read at start-up.
 
 | File | What it is |
 | --- | --- |
-| `manhuascraper.db` | SQLite database (series, site links, chapters and where each site has them, download states, history). Runs in WAL mode, so you may also see `-wal` and `-shm` files next to it. |
+| `manhuascraper.db` | SQLite database (series, site links, chapters and where each site has them, download states, history, import lists and their entries). Runs in WAL mode, so you may also see `-wal` and `-shm` files next to it. |
 | `settings.json` | The settings above. |
 | `manhuascraper.db.pre-0.4.bak` | Copy of a 0.3 database, made once by the upgrade to 0.4. Delete it when you're happy with 0.4. |
 

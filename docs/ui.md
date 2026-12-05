@@ -92,7 +92,9 @@ Download single chapters, a selection, or everything in the list at once.
 
 **Settings** has the check interval, the **Sites** download order (move a site up or down, switch a site off), the metadata refresh interval, retry behaviour, and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
 
-**System** shows the version, folders, how many series are matched on MangaUpdates (and a link to the ones that need a match), the progress of a running check, what is downloading, the scheduled check with **Run now**, the installed sources with how many series use each, and a link to the interactive API docs at `/docs`.
+**Import Lists** (also under **Library** in the sidebar, and on the Add New page) lists your AniList, MyAnimeList, MangaUpdates, Kitsu and MangaDex lists with how many series each added, found already in the library or could not find, and when it was last read. **Add List** opens a dialog: pick the site, fill in your user name, tick the reading states and types to import, choose how new series are monitored, and press **Test** to see how many series the list has before adding it. A list's page shows every entry and what happened to it, with **Find** for entries that were not found. See [Import lists](import-lists.md).
+
+**System** shows the version, folders, how many series are matched on MangaUpdates (and a link to the ones that need a match), the progress of a running check, what is downloading, the scheduled tasks (the check for new chapters, and the import list sync) with **Run now**, the installed sources with how many series use each, and a link to the interactive API docs at `/docs`.
 
 ## Statistics
 

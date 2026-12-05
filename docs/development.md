@@ -20,6 +20,8 @@ Python 3.11 or newer. CI runs 3.12.
 | `manhuascraper/indexers/` | Metadata indexer plugins (MangaUpdates). Same pattern as the sources. |
 | `manhuascraper/db.py` | SQLAlchemy models: `Series` (indexer metadata), `SeriesSource` (the series on one site), `Chapter` (one per number), `ChapterRelease` (a chapter on one site), `Event`. |
 | `manhuascraper/migrations.py` | Database upgrades, keyed on `PRAGMA user_version` (0.3 to 0.4 splits series and chapters per site). |
+| `manhuascraper/lists/` | Import list providers (AniList, MyAnimeList, MangaUpdates, Kitsu, MangaDex). Same plugin pattern; entry point group `manhuascraper.lists`. |
+| `manhuascraper/importlists.py` | `ImportLists`: reading lists, matching their entries, adding series, the sync schedule. |
 | `manhuascraper/matching.py` | Title normalization and fuzzy matching (indexer to sites). |
 | `manhuascraper/downloader.py` | Pages to CBZ: file names, image checks, tile unscrambling, `ComicInfo.xml`. |
 | `manhuascraper/service.py` | `Library`: adding, matching, merging the sites' chapter lists, manual fixes, the download queue with site fallback, retries, and the monitor thread. |
@@ -47,6 +49,8 @@ Nothing touches the network. The pieces:
 | `test_sources_offline.py`, `test_sources_more.py` | Parsing edge cases, MangaHub key refresh and decryption, Asura locks and tiles, the plugin registry and entry points. |
 | `test_http.py` | Retries, backoff, `Retry-After`, rate limiting, cookies. |
 | `test_downloader.py` | File names, image detection, `ComicInfo.xml`, CBZ writing, covers, no partial files. |
+| `test_importlists.py` | Import list syncs: matching, filters, series already in the library, deleted series not coming back, manual matches, the schedule and the API. |
+| `test_list_providers.py` | Each list provider against answers saved from the real sites (`tests/fixtures/lists`). |
 | `test_service.py` | Monitor modes, the queue, retries, early-access unlocks, monitoring, and that deleting files never touches files ManhuaScraper didn't create. |
 | `test_multisource.py` | Matching on the indexer and sites, merged chapter lists, download order and fallback, manual links and chapter fixes, ignore, delete, merge. |
 | `test_migration.py` | Upgrading a 0.3 database keeps series, chapters, states, files and history. |
