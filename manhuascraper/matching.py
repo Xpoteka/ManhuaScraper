@@ -69,3 +69,40 @@ def search_terms(title: str, alt_titles: Iterable[str], limit: int = 3) -> list[
         if alt and alt.isascii() and normalize(alt) not in {normalize(t) for t in terms}:
             terms.append(alt)
     return terms
+
+
+# "Chapter 12", "Ch. 12.5", "Episode 3", "Ep.3", "#12", "Vol. 2 Ch. 12", "Season 2 Episode 3", "第12话" ...
+_CHAPTER_PREFIX = re.compile(
+    r"^\s*(?:(?:vol(?:ume)?\.?|v\.?)\s*\d+[\s,.:\-–—]*)?(?:(?:season|s)\s*\d+[\s,.:\-–—]*)?"
+    r"(?:(?:chapter|chap|ch|episode|ep|eps|#|第)\.?\s*)?(\d+(?:[.,]\d+)?)\s*(?:话|話|화|회|章)?"
+    r"(?:\s*(?:\(end\)|\[end\]))?\s*(?:[:\-–—.|/]\s*|\s+|$)",
+    re.I,
+)
+_BARE_LABEL = re.compile(r"^\s*(?:chapter|chap|ch|episode|ep)\.?\s*$", re.I)
+
+
+def chapter_name(title: str | None, number: float | None = None) -> str | None:
+    """The name of a chapter without its number: "Chapter 12 - The Return" -> "The Return".
+
+    ``None`` when nothing but the number is left ("Chapter 12", "Ep. 12", "12").
+    The number is only cut when it is the chapter's own number, so a name such
+    as "100 Days Later" survives.
+    """
+    if not title:
+        return None
+    text = " ".join(str(title).split())
+    m = _CHAPTER_PREFIX.match(text)
+    if m:
+        try:
+            n = float(m.group(1).replace(",", "."))
+        except ValueError:
+            n = None
+        has_word = bool(re.match(r"^\s*(?:vol|v\.|season|s\s*\d|chapter|chap|ch|episode|ep|#|第)", text, re.I))
+        # A bare number only counts when punctuation or nothing follows: "12 - Name", not "2 Years Later".
+        bare_ok = not has_word and re.match(r"[\d.,\s]*(?:[:\-–—.|/]|$)", text[m.start(1):]) is not None
+        if (has_word and (number is None or n is not None)) or (bare_ok and (number is None or n == number)):
+            text = text[m.end():]
+    text = text.strip(" :-–—.|/")
+    if not text or _BARE_LABEL.match(text) or re.fullmatch(r"[\d.,\s]+", text):
+        return None
+    return text

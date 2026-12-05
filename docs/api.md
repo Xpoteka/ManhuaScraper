@@ -52,6 +52,8 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | `POST` | `/api/series/{id}/sources/{source}/research` | Forget the link and search the site again. |
 | `POST` | `/api/series/{id}/download-missing` | Queue every `missing` and `failed` chapter. Returns `{"queued": 5}`. |
 | `GET` | `/api/series/{id}/cover` | The saved cover image, or a redirect to the cover URL until it is saved. |
+| `PUT` | `/api/series/{id}/extras` | Pick the AniList and MangaDex entries the reader's artwork, cast, tags and chapter names come from: `{"anilist": "https://anilist.co/manga/105398", "mangadex": "<uuid or link>"}`. An empty value means none. Kept across refreshes. Returns the series. |
+| `DELETE` | `/api/series/{id}/extras` | Forget those entries and find them again automatically. Returns the series. |
 
 A series looks like this:
 
@@ -161,16 +163,42 @@ The endpoints the [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) apps u
 | `GET` | `/api/reader/server` | Open. `{"app": "ManhuaScraper", "version", "auth", "configured", "authenticated"}`: lets an app check an address before signing in. |
 | `POST` | `/api/reader/login` | Open. `{"username", "password", "device"}` returns `{"token", "username", "expires_in", "version"}`. `401` wrong password, `429` after 10 wrong ones, `409` while no login exists. `token` is `null` when the app's logins are off (`MANHUASCRAPER_AUTH=external`). |
 | `GET` | `/api/reader/me` | Checks the token: `{"username", "version", "via", "show_adult"}`, or `401`. |
-| `GET` | `/api/reader/library?all=false` | Series with downloaded chapters, A to Z (`all=true`: every series). Each: `{"id", "title", "cover", "type", "status", "year", "genres", "adult", "chapters", "read", "unread", "last_read_at", "latest_chapter", "next"}`. `next` is where to continue: `{"id", "number", "title", "label", "progress"}`, or `null` when everything is read. |
+| `GET` | `/api/reader/library?all=false` | Series with downloaded chapters, A to Z (`all=true`: every series). Each: `{"id", "title", "cover", "poster", "type", "status", "year", "genres", "adult", "chapters", "read", "unread", "last_read_at", "latest_chapter", "next"}`. `poster` (2.2.0) is a sharper cover (`/art/poster`), or `null`: use `cover` then. `next` is where to continue: `{"id", "number", "title", "volume", "label", "progress"}`, or `null` when everything is read. `title` is the chapter's name ("The Weakest Hunter"), never just "Chapter 12"; `null` when no site names it. |
 | `GET` | `/api/reader/continue?limit=20` | Series read most recently that still have something to read, same shape. |
-| `GET` | `/api/reader/updates?limit=50` | Chapters downloaded most recently: `{"id", "number", "label", "progress", "series_id", "series_title", "cover", "downloaded_at"}`. |
-| `GET` | `/api/reader/series/{id}` | The library entry plus `description`, `authors`, `artists`, `alt_titles`, `url`, `total_chapters` and `chapter_list` (downloaded chapters, oldest first, each with `pages`, `published_at` and `progress`). |
+| `GET` | `/api/reader/updates?limit=50` | Chapters downloaded most recently: `{"id", "number", "title", "volume", "label", "progress", "series_id", "series_title", "cover", "poster", "downloaded_at"}`. |
+| `GET` | `/api/reader/series/{id}` | The library entry plus `description`, `authors`, `artists`, `alt_titles`, `url`, `total_chapters`, the rich metadata below, and `chapter_list` (downloaded chapters, oldest first, each with `title`, `volume`, `pages`, `published_at` and `progress`). |
 | `GET` | `/api/reader/series/{id}/cover` | The saved cover, `404` until there is one. |
+| `GET` | `/api/reader/series/{id}/art/{name}?v=` | A picture of the series: `banner`, `poster`, `character-N`, `staff-N`, `relation-N`. Use the paths the series gives; `v` changes with the picture. Fetched from AniList or MangaDex on first use, then served from `<data>/artwork`. Cached 30 days (`immutable`). |
 | `GET` | `/api/reader/chapters/{id}` | `{"id", "series_id", "series_title", "number", "label", "version", "pages", "prev", "next", "progress"}`. `pages` is `[{"index", "width", "height", "url"}]` in reading order (natural sort of the CBZ's images); sizes let the reader lay out pages before they load. `404` when the chapter isn't downloaded, `500` when its CBZ is damaged. |
 | `GET` | `/api/reader/chapters/{id}/pages/{index}?v=<version>` | One page image, straight from the CBZ. Cached for 30 days (`immutable`, with an `ETag`); the `v` changes when the chapter is downloaded again. |
 | `GET` | `/api/reader/chapters/{id}/file` | The CBZ file. |
 | `PUT` | `/api/reader/progress/{chapter_id}` | `{"page": 4, "pages": 30, "completed": null}` saves where the reader is (`page` counts from 0). Reaching the last page marks the chapter read; opening it again later keeps it read. Returns `{"page", "pages", "completed", "updated_at"}`. |
 | `POST` | `/api/reader/progress` | Mark read or unread: `{"chapter_ids": [1, 2], "read": true}`, or a series' downloaded chapters `{"series_id": 3, "up_to": 25}` (`up_to` left out: all of them). Unread deletes the progress. Returns `{"changed": 2}`. |
+
+### Rich metadata (2.2.0)
+
+`GET /api/reader/series/{id}` also returns what ManhuaScraper found on AniList, MangaDex and MangaUpdates (see [Artwork, cast and chapter names](metadata-and-sites.md#artwork-cast-and-chapter-names-220)). Every field can be `null` or empty: the apps must cope with series nobody describes.
+
+```json
+{
+  "poster": "/api/reader/series/1/art/poster?v=3f2a…", "banner": "/api/reader/series/1/art/banner?v=9c1d…",
+  "color": "#e4a15d", "score": 84, "rating": 8.47, "popularity": 290471, "favourites": 33246,
+  "start_date": "2018-03-04", "end_date": "2023-05-31", "volumes": 15,
+  "publishers": [{"name": "Daum", "type": "Original"}],
+  "tags": [{"name": "Dungeon", "rank": 95, "category": "Setting-Scene", "spoiler": false, "description": "…"}],
+  "characters": [{"name": "Jin-U Seong", "native": "성진우", "role": "Main", "image": "/api/reader/series/1/art/character-0?v=…", "url": "https://anilist.co/character/129928"}],
+  "staff": [{"name": "Seong-Rak Jang", "native": "장성락", "role": "Art (chs 1-179)", "image": "/api/reader/series/1/art/staff-2?v=…", "url": "…"}],
+  "relations": [{"relation": "Sequel", "title": "Solo Leveling: Ragnarok", "type": "Manga", "format": "MANGA", "image": "…", "url": "…", "series_id": 12}],
+  "links": [{"site": "AniList", "url": "https://anilist.co/manga/105398", "type": "info"}, {"site": "Tappytoon", "url": "…", "type": "streaming"}],
+  "metadata": "ready"
+}
+```
+
+- `score` is AniList's average (0 to 100); `rating` is MangaUpdates' rating out of 10.
+- `tags` are AniList's, best ranked first, with `spoiler` set on spoilers (hide them until asked). Without an AniList entry they are MangaUpdates' categories, with `rank` `null`. 18+ tags and 18+ related series are left out while `show_adult` is off.
+- `staff` falls back to `authors` (role `Story`) and `artists` (role `Art`) without AniList. `characters` needs AniList.
+- `relations[].series_id` is set when the related series is in the library.
+- `metadata` is `ready`, `pending` (the first look-up is running: ask again in a minute) or `off` (switched off in Settings).
 
 ## System
 

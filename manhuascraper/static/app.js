@@ -889,12 +889,15 @@ async function seriesPage(id) {
             ${latest ? `<div><b>Latest</b><span>Ch. ${num(latest.number)} · ${ago(latest.published_at)}</span></div>` : ""}
             ${s.forecast && s.forecast.status !== "ended" ? `<div><b>Next</b><span title="${esc(s.forecast.note || (s.forecast.rhythm ? `Usually ${s.forecast.rhythm}, from ${s.forecast.releases} releases` : ""))}">${forecastText(s.forecast)}</span></div>` : ""}
             ${s.forecast?.rhythm ? `<div><b>Releases</b><span>${esc(s.forecast.rhythm[0].toUpperCase() + s.forecast.rhythm.slice(1))}</span></div>` : ""}
+            ${s.rating ? `<div><b>Rating</b><span>${num(s.rating)} / 10 <span class="muted">· ${esc(s.indexer_name || indexer.name)}</span></span></div>` : ""}
+            <div><b>Artwork &amp; cast</b><span>${extrasLabel(s)} <button class="link-btn" id="pickExtras">Change</button></span></div>
             <div><b>Sites</b><span>${esc(sitesLabel(s))}</span></div>
             <div><b>Last checked</b><span>${ago(s.last_checked_at)}</span></div>
             <div><b>Folder</b><span>${esc(s.folder || "")}</span></div>
           </div>
           ${s.description ? `<div class="desc clamp" id="desc">${esc(s.description)}</div><button class="link-btn desc-more" id="descMore" hidden>Show more</button>` : ""}
           ${s.genres.length ? `<div class="tags" style="margin-top:12px">${s.genres.map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
+          ${s.tags?.length ? `<div class="tags" style="margin-top:6px;opacity:.75">${s.tags.slice(0, 12).map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
         </div>
       </div>`;
   };
@@ -957,6 +960,7 @@ async function seriesPage(id) {
     $("#mon").onclick = toggleMonitor;
     $("#adultMark").onclick = toggleAdult;
     $("#pickIndex").onclick = () => indexerDialog(s, reload);
+    $("#pickExtras").onclick = () => extrasDialog(s, reload);
     if ($("#pickIndex2")) $("#pickIndex2").onclick = () => indexerDialog(s, reload);
     if ($("#useSite")) $("#useSite").onclick = async e => {
       e.target.disabled = true;
@@ -1255,6 +1259,43 @@ async function indexerDialog(s, done) {
 }
 
 /** Point a series at the right entry on one site. */
+/** Where the reader's artwork, cast, tags and chapter names come from (AniList, MangaDex). */
+function extrasLabel(s) {
+  const e = s.extras;
+  if (!e) return `<span class="muted">Not looked up yet</span>`;
+  const parts = [e.anilist_id ? `<a href="${esc(e.anilist_url)}" target="_blank" rel="noopener">AniList</a>` : "",
+    e.mangadex_id ? `<a href="${esc(e.mangadex_url)}" target="_blank" rel="noopener">MangaDex</a>` : ""].filter(Boolean);
+  const what = [e.characters ? plural(e.characters, "character") : "", e.chapter_names ? plural(e.chapter_names, "chapter name") : ""].filter(Boolean);
+  return parts.length ? `${parts.join(" · ")}${what.length ? ` <span class="muted">· ${esc(what.join(", "))}</span>` : ""}${e.manual ? ` <span class="muted">(picked by you)</span>` : ""}`
+    : `<span class="muted">${e.error ? esc(e.error.slice(0, 120)) : "Not found on AniList or MangaDex"}</span>`;
+}
+
+function extrasDialog(s, done) {
+  const e = s.extras || {};
+  modal({
+    title: `Artwork and cast for ${s.title}`,
+    body: `
+      <p class="small" style="margin-top:0">ManhuaReader shows the banner, characters, staff and tags from AniList, and chapter names from MangaDex. Paste the right pages if the ones found are wrong, or leave a box empty to use none.</p>
+      <form id="exForm">
+        <div class="field"><span>AniList page</span><input class="input" id="exAl" placeholder="https://anilist.co/manga/…" value="${esc(e.anilist_url || "")}"></div>
+        <div class="field"><span>MangaDex page</span><input class="input" id="exMd" placeholder="https://mangadex.org/title/…" value="${esc(e.mangadex_url || "")}"></div>
+        <button hidden></button>
+      </form>`,
+    foot: `<button class="btn ghost" id="exAuto">Find automatically</button><div class="spacer"></div><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="exSave">Save</button>`,
+    onMount: (bg, close) => {
+      const run = async (fn, msg) => {
+        $$("button", bg).forEach(b => { b.disabled = true; });
+        try { await fn(); close(); toast(msg, "success"); done(); }
+        catch (err) { toast(err.message, "error"); $$("button", bg).forEach(b => { b.disabled = false; }); }
+      };
+      $("#exSave", bg).onclick = () => run(() => api(`/series/${s.id}/extras`, { method: "PUT",
+        body: { anilist: $("#exAl", bg).value.trim(), mangadex: $("#exMd", bg).value.trim() } }), "Artwork and cast updated");
+      $("#exForm", bg).onsubmit = ev => { ev.preventDefault(); $("#exSave", bg).click(); };
+      $("#exAuto", bg).onclick = () => run(() => api(`/series/${s.id}/extras`, { method: "DELETE" }), "Looked up again");
+    },
+  });
+}
+
 function linkDialog(s, key, done) {
   const lk = (s.links || []).find(l => l.source === key) || {};
   modal({
@@ -1559,6 +1600,8 @@ async function settingsPage() {
           `For series that ${esc(indexer.name)} does not list, such as new Western webtoons. A series on neither keeps the details from its download site.`) : ""}
         ${row("Refresh metadata every", `<input class="input" type="number" name="metadata_refresh_hours" min="1" value="${s.metadata_refresh_hours}" style="width:110px"> <span class="muted">hours</span>`,
           "Also how often to look again for a series on sites where it was not found.")}
+        ${row("Artwork, cast and chapter names", `<label class="switch"><input type="checkbox" name="extra_metadata" ${s.extra_metadata !== false ? "checked" : ""}><span></span></label>`,
+          "Looks up a banner, a sharper cover, characters, staff, tags and related series on AniList, and chapter names on MangaDex, for ManhuaReader. Pick the entries by hand on a series page if one is wrong.")}
       </div></div>
       <div class="card"><div class="card-head"><h3>18+ content</h3></div><div class="card-body">
         ${row("Show 18+ content", `<label class="switch"><input type="checkbox" name="show_adult" ${s.show_adult ? "checked" : ""}><span></span></label>`,
@@ -1619,7 +1662,7 @@ async function settingsPage() {
       await api("/settings", { method: "PUT", body: {
         check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
         metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
-        show_adult: form.show_adult.checked,
+        show_adult: form.show_adult.checked, extra_metadata: form.extra_metadata.checked,
         download_limits: Object.fromEntries($$("[data-limits]").map(tr => [tr.dataset.limits,
           Object.fromEntries($$("[data-limit]", tr).map(i => [i.dataset.limit, +i.value]))])),
         ...(form.use_mangadex ? { fallback_indexers: form.use_mangadex.checked ? ["mangadex"] : [] } : {}) } });

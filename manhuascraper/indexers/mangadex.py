@@ -132,6 +132,12 @@ class MangaDex(Indexer):
                 people[rel["type"]].append(name)
         genres = [_localized((t.get("attributes") or {}).get("name")) for t in attrs.get("tags") or []
                   if (t.get("attributes") or {}).get("group") in ("genre", "theme")]
+        # Themes, formats ("Long Strip", "Full Color") and content warnings as tags.
+        tags = [_localized((t.get("attributes") or {}).get("name")) for t in attrs.get("tags") or []
+                if (t.get("attributes") or {}).get("group") in ("theme", "format", "content")]
+        related = [{"relation": (r.get("related") or "related").replace("_", " ").capitalize(),
+                    "indexer_id": r["id"], "title": None, "url": f"{self.base_url}/title/{r['id']}"}
+                   for r in m.get("relationships") or [] if r.get("type") == "manga" and r.get("id")]
         return IndexerSeries(
             indexer=self.key,
             indexer_id=s.indexer_id,
@@ -148,6 +154,8 @@ class MangaDex(Indexer):
             year=s.year,
             latest_chapter=s.latest_chapter,
             adult=s.adult,
+            tags=[t for t in dict.fromkeys(tags) if t],
+            related=related,
         )
 
     # ------------------------------------------------------------ API

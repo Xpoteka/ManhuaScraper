@@ -67,6 +67,26 @@ def _latest(rec: dict[str, Any]) -> float | None:
     return n or None
 
 
+#: Categories (MangaUpdates' tags) kept per series, best voted first.
+MAX_TAGS = 25
+
+
+def parse_tags(categories: list[dict[str, Any]] | None) -> list[str]:
+    """Categories voted up by readers, best first. Without votes, the first few as listed."""
+    cats = [c for c in categories or [] if c.get("category")]
+    voted = sorted((c for c in cats if (c.get("votes") or 0) > 0), key=lambda c: -(c.get("votes") or 0))
+    picked = voted or cats[:10]
+    return list(dict.fromkeys(clean_text(c["category"]) for c in picked if clean_text(c["category"])))[:MAX_TAGS]
+
+
+def _rating(rec: dict[str, Any]) -> float | None:
+    try:
+        r = float(rec.get("bayesian_rating") or 0)
+    except (TypeError, ValueError):
+        return None
+    return round(r, 2) if r and (rec.get("rating_votes") or 0) > 0 else None
+
+
 class MangaUpdates(Indexer):
     key = "mangaupdates"
     name = "MangaUpdates"
@@ -137,6 +157,13 @@ class MangaUpdates(Indexer):
             year=rec.get("year") or None,
             latest_chapter=_latest(rec),
             adult=adult_genres(g.get("genre") for g in rec.get("genres") or []),
+            tags=parse_tags(rec.get("categories")),
+            rating=_rating(rec),
+            publishers=[{"name": p["publisher_name"], "type": p.get("type") or None}
+                        for p in rec.get("publishers") or [] if p.get("publisher_name")],
+            related=[{"relation": r.get("relation_type") or "Related", "indexer_id": str(r["related_series_id"]),
+                      "title": clean_text(r.get("related_series_name")), "url": r.get("related_series_url")}
+                     for r in rec.get("related_series") or [] if r.get("related_series_id")],
         )
 
     def id_from_url(self, url: str) -> str | None:
