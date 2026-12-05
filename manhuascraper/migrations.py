@@ -64,7 +64,7 @@ def _add_new_columns(con: sqlite3.Connection) -> bool:
     """Add columns that newer versions added to an existing table.
 
     Only for new nullable columns (such as ``chapter_releases.free_at`` in
-    0.8.0): SQLite adds those in place, and older versions simply ignore them.
+    0.9.0): SQLite adds those in place, and older versions simply ignore them.
     """
     from sqlalchemy.dialects import sqlite
 
