@@ -86,6 +86,15 @@ A chapter:
 | `GET` | `/api/wanted?kind=missing&page=1&page_size=50&monitored_only=true` | Chapters not downloaded yet (`kind=missing`) or failed after every retry (`kind=failed`), across the library, newest release first. Locked chapters are left out; `monitored_only=false` includes unmonitored series. `page_size` up to 500. Returns `{"total", "page", "page_size", "items"}`; items are chapters with `series_id` and `series_title`. |
 | `GET` | `/api/history?limit=100&series_id=` | Activity, newest first (`limit` up to 1000): `[{"id", "at", "level", "kind", "series_id", "message"}]`. `kind` is `added`, `refreshed`, `linked`, `review`, `fixed`, `merged`, `downloaded`, `failed` or `deleted`; `level` is `info`, `success`, `warning` or `error`. |
 
+## Calendar
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/calendar?start=2026-12-01&end=2027-01-05` | Calendar entries between `start` (inclusive) and `end` (exclusive), at most 120 days; dates (`YYYY-MM-DD`, midnight UTC) or ISO times. Default: a week back to four weeks ahead. Returns `{"start", "end", "now", "entries", "watch", "counts"}`. Each entry has `series_id`, `title`, `monitored`, `status`, `kind`, `at` and `numbers` (chapter numbers). `kind` is `released` (with `downloaded`, `locked`, `ignored` counts), `known` (a locked chapter's free date, with `source`), `estimate` (with `confidence` `high`/`medium`/`low`, and `due: true` when the day has come) or `late` (with `overdue_days`). `watch` lists delayed and on-hiatus series as forecasts (below); `counts` counts series per status. |
+| `GET` | `/api/calendar.ics?days=60&unmonitored=false` | iCal feed of known and estimated releases for the next `days` days, monitored series only unless `unmonitored=true`. |
+
+`GET /api/series/{id}` includes `forecast`: `status` (`on_schedule`, `delayed`, `hiatus`, `ended`, `unknown`), `hiatus_source` (`indexer` or `detected`), `note`, `last_release_at`, `last_chapter`, `next_chapter`, `next_at`, `next_kind` (`known` or `estimate`), `next_source`, `confidence`, `interval_days`, `rhythm` ("every week"), `releases` (how many it is based on), `expected_at` and `overdue_days`. Chapter releases carry `free_at` when a locked chapter has a known free date.
+
 ## Import lists
 
 See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`, `unmatched`, `filtered`, `ignored`, or `removed` (added, then deleted from the library).

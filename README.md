@@ -11,6 +11,7 @@ Features:
 - Per-chapter actions: download again, delete the file, ignore
 - Downloads chapters as CBZ with a `ComicInfo.xml`, in a folder layout Komga and Kavita read directly
 - Monitors series and downloads new chapters automatically (default: every 60 minutes)
+- Release calendar: what came out, known dates (early access ending) and estimates of the next chapter from each series' release rhythm, with a confidence; spots delayed series and hiatuses; iCal feed for your calendar app
 - Import lists: adds the series on your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, and keeps checking the list for new ones (default: every 6 hours)
 - Retries failed downloads, skips premium / early-access chapters until they unlock
 - Each site is a plugin, so new sites are one module
