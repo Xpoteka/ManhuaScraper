@@ -17,6 +17,7 @@ Features:
 - Retries failed downloads, skips premium / early-access chapters until they unlock
 - Statistics: library size, downloads per day, chapters per state, disk space
 - Login with a user name and password (created on the first visit), optionally not needed on your home network; an API key for scripts and the calendar feed
+- Read your library in [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) (web, Android, iOS) with reading progress synced through ManhuaScraper's reader API
 - Each site is a plugin, so new sites are one module
 
 ## Web UI

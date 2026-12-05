@@ -278,8 +278,25 @@ class ImportListItem(Base):
     import_list: Mapped[ImportList] = relationship(back_populates="items")
 
 
+class ReadProgress(Base):
+    """How far the reader (ManhuaReader) got in one chapter. One user, so one row per chapter.
+
+    ``page`` is the last page seen (0 = first). ``completed`` stays set when a
+    finished chapter is opened again; only "mark as unread" clears it.
+    """
+
+    __tablename__ = "read_progress"
+
+    chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
+    series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
+    page: Mapped[int] = mapped_column(Integer, default=0)
+    pages: Mapped[int | None] = mapped_column(Integer)
+    completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 #: Bumped whenever existing tables change; see :mod:`manhuascraper.migrations`.
-#: New tables (import lists in 0.8.0) are created at start-up and need no bump.
+#: New tables (import lists in 0.8.0, reading progress in 2.1.0) are created at start-up and need no bump.
 SCHEMA_VERSION = 1
 
 

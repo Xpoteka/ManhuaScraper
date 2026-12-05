@@ -50,6 +50,12 @@ curl "http://nas:8787/api/calendar.ics?apikey=<key>"
 
 The key is created on first start and kept in `auth.json`. See it in **Settings › Security**, or on the server with `manhuascraper auth show`.
 
+## Reader apps (ManhuaReader)
+
+[ManhuaReader](https://github.com/Xpoteka/ManhuaReader) signs in with the same user name and password. Each device gets its own token, kept by the app and valid for a year; the password itself is never stored on the device. A new password or **Log out other devices** signs every reader app out. With `MANHUASCRAPER_AUTH=external` the apps can sign in with the API key instead.
+
+The reader's web app runs on another address, so `/api/reader/*` accepts requests from other web sites (CORS), but only with a token or the API key. Those requests never get in through your browser's ManhuaScraper cookie or the "not on the home network" setting, so a page you happen to visit can't read your library.
+
 ## Forgot the password
 
 Remove the login, then open the web UI and create a new one. The API key stays the same.
@@ -80,4 +86,4 @@ If Authelia, Authentik or a similar proxy already asks for a login in front of M
 
 The session cookie (`ms_session`) is `HttpOnly` and `SameSite=Lax`, and `Secure` when the page is served over HTTPS (also when a proxy sends `X-Forwarded-Proto: https`). It holds an expiry time and a fingerprint of the current login, signed with `secret`, so a new password or user name ends old sessions.
 
-Without a login: the login page and the files it needs (`/login`, `/app.css`, `/favicon.svg`), `/api/auth/status`, `/api/auth/login`, `/api/auth/setup` (only while there is no login), `/api/auth/logout`, and `/api/health` for the container health check. Everything else, including `/docs` and the app's JavaScript, needs a login or the API key.
+Without a login: the login page and the files it needs (`/login`, `/app.css`, `/favicon.svg`), `/api/auth/status`, `/api/auth/login`, `/api/auth/setup` (only while there is no login), `/api/auth/logout`, `/api/reader/server` and `/api/reader/login` (for the reader apps), and `/api/health` for the container health check. Everything else, including `/docs` and the app's JavaScript, needs a login or the API key.

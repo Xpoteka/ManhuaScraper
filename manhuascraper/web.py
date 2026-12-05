@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, auth as authmod, filters, forecast, indexers, lists, sources, stats
+from . import __version__, auth as authmod, filters, forecast, indexers, lists, reader, sources, stats
 from .auth import Auth, AuthError
 from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
@@ -293,7 +293,7 @@ class AuthSettingsIn(BaseModel):
 
 #: Reachable without logging in: the login page and what it needs, and the Docker health check.
 OPEN_PATHS = {"/login", "/favicon.svg", "/app.css", "/api/health", "/api/auth/status", "/api/auth/login",
-              "/api/auth/setup", "/api/auth/logout"}
+              "/api/auth/setup", "/api/auth/logout", *reader.OPEN_PATHS}
 
 
 def _client_host(request: Request) -> str | None:
@@ -390,22 +390,35 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.middleware("http")
     async def require_login(request: Request, call_next):
         path = request.url.path
+        for_reader = path.startswith(reader.PREFIX)
+        if for_reader and request.method == "OPTIONS":  # CORS preflight of the ManhuaReader web app
+            return Response(status_code=204, headers=reader.cors_headers(request))
+        # Another web site (the reader's own origin, or a hostile page) only gets in with a token or the
+        # API key, never with this browser's cookie or the home-network bypass.
+        cross = for_reader and reader.is_cross_origin(request)
         key = request.headers.get("x-api-key") or request.query_params.get("apikey")
+        token = reader.request_token(request)
         if not enforce or path in OPEN_PATHS:
             via = "open"
         elif guard.check_api_key(key):
             via = "apikey"
-        elif guard.check_session(request.cookies.get(authmod.COOKIE)):
+        elif token and guard.check_token(token):
+            via = "token"
+        elif not cross and guard.check_session(request.cookies.get(authmod.COOKIE)):
             via = "session"
-        elif guard.local_bypass(_client_host(request)):
+        elif not cross and guard.local_bypass(_client_host(request)):
             via = "local"
         elif path.startswith("/api/") or request.method not in ("GET", "HEAD"):
             return JSONResponse({"detail": "Log in first, or send the API key (X-Api-Key header or ?apikey=)",
-                                 "setup_required": not guard.configured}, status_code=401)
+                                 "setup_required": not guard.configured}, status_code=401,
+                                headers=reader.cors_headers(request) if for_reader else None)
         else:
             return RedirectResponse("/login", status_code=303)
         request.state.auth_via = via
-        return await call_next(request)
+        response = await call_next(request)
+        if for_reader:
+            response.headers.update(reader.cors_headers(request))
+        return response
 
     def _set_cookie(request: Request, response: Response, remember: bool) -> None:
         response.set_cookie(authmod.COOKIE, guard.make_session(remember), httponly=True, samesite="lax",
@@ -1139,6 +1152,10 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 "speed": lib.download_speed(), "show_adult": lib.app_settings.show_adult,
                 "slowed_down": {k: sum(getattr(h, "throttled", 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
                                 for k, src in list(lib._sources.items())}}
+
+    # ---------------------------------------------------------------- reader (ManhuaReader apps)
+
+    app.include_router(reader.router(lib, guard, enforce=enforce, hide_adult=_hide_adult))
 
     # ---------------------------------------------------------------- UI
 
