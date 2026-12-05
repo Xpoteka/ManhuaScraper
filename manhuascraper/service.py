@@ -45,14 +45,16 @@ from .db import (
     ImportListItem,
     IndexState,
     Series,
+    SeriesExtra,
     SeriesSource,
     make_sessionmaker,
     utcnow,
 )
 from .downloader import Downloader, chapter_filename, safe_name
+from .extras import Extras
 from .importlists import ImportLists
 from .indexers.base import Indexer, IndexerSeries, IndexerSummary
-from .matching import AUTO_LINK, best_score, raw_score, search_terms
+from .matching import AUTO_LINK, best_score, chapter_name, raw_score, search_terms
 from .sources.base import ChapterInfo, SeriesDetails, SeriesSummary, Source, SourceError
 
 log = logging.getLogger(__name__)
@@ -97,6 +99,8 @@ class AppSettings:
     #: Show 18+ series, covers, search results and sites (see manhuascraper.adult).
     #: On by default, so nothing disappears after an update; hiding is one click.
     show_adult: bool = True
+    #: Look up artwork, characters, staff, tags and chapter names on AniList and MangaDex (2.2.0).
+    extra_metadata: bool = True
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -175,6 +179,7 @@ class Library:
         self.monitor_progress: tuple[int, int] | None = None
         self._retries: dict[int, int] = {}
         self.import_lists = ImportLists(self)
+        self.extras = Extras(self)
 
     # ------------------------------------------------------------ sources and indexer
 
@@ -357,6 +362,10 @@ class Library:
         series.artists = meta.artists
         series.genres = meta.genres
         series.alt_titles = meta.alt_titles
+        series.tags = meta.tags
+        series.rating = meta.rating
+        series.publishers = meta.publishers
+        series.related = meta.related
         series.status = meta.status
         series.series_type = meta.type
         series.year = meta.year
@@ -521,6 +530,9 @@ class Library:
             s.library_title = s.library_title or s.title
             self._apply_metadata(s, meta)
             s.index_state = IndexState.LINKED
+            extra = session.get(SeriesExtra, series_id)
+            if extra is not None and not extra.manual:
+                session.delete(extra)  # found for the old entry: look again
             self._event(session, "linked", f"Linked {s.library_title} to {idx.name}: {meta.title}"
                         + (f" ({event_note})" if event_note else ""), "info", s)
         # A hand-picked entry brings its cover; an automatic match keeps a cover already on disk.
@@ -576,6 +588,17 @@ class Library:
                     self._apply_metadata(session.get(Series, series_id), meta)
             except Exception as exc:
                 log.warning("Metadata refresh failed for series %s: %s", series_id, exc)
+
+        # 1b. Artwork, cast, tags and chapter names (AniList, MangaDex), when due. In the
+        # background when someone waits for this refresh (adding a series, Refresh in the UI).
+        if self.app_settings.extra_metadata:
+            if search_sources or force_metadata:
+                self.extras.refresh_async(series_id, force=force_metadata)
+            else:
+                try:
+                    self.extras.refresh(series_id)
+                except Exception as exc:
+                    log.warning("Extra metadata failed for series %s: %s", series_id, exc)
 
         # 2. Find the series on sites it is not linked to yet.
         with self.Session() as session:
@@ -705,8 +728,10 @@ class Library:
         usable = [r for r in ch.releases if not r.blocked]
         if usable:
             rank = {k: i for i, k in enumerate(order)}
-            best = sorted(usable, key=lambda r: (r.locked, rank.get(r.source, 99)))[0]
-            ch.title = best.title or ch.title
+            ranked = sorted(usable, key=lambda r: (r.locked, rank.get(r.source, 99)))
+            # The best site's name for it, else any site that names it: "Chapter 12" is no name.
+            names = [chapter_name(r.title, ch.number) for r in ranked]
+            ch.title = next((n for n in names if n), None) or chapter_name(ch.title, ch.number)
             dates = [_aware(r.published_at) for r in usable if r.published_at]
             ch.published_at = min(dates) if dates else ch.published_at
         was_locked = ch.locked
@@ -1374,6 +1399,7 @@ class Library:
         for idx in self._indexers.values():
             idx.close()
         self.import_lists.close()
+        self.extras.close()
 
 
 def _release_json(r: ChapterRelease) -> dict:

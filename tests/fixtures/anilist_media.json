@@ -1,0 +1,259 @@
+{
+ "data": {
+  "Media": {
+   "id": 105398,
+   "idMal": 121496,
+   "siteUrl": "https://anilist.co/manga/105398",
+   "isAdult": false,
+   "format": "MANGA",
+   "countryOfOrigin": "KR",
+   "volumes": 15,
+   "title": {
+    "romaji": "Na Honjaman Level Up",
+    "english": "Solo Leveling",
+    "native": "나 혼자만 레벨업"
+   },
+   "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/manga/banner/105398-4UrEhdqZukrg.jpg",
+   "coverImage": {
+    "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx105398-b673Vt5ZSuz3.jpg",
+    "color": null
+   },
+   "averageScore": 84,
+   "popularity": 290471,
+   "favourites": 33246,
+   "startDate": {
+    "year": 2018,
+    "month": 3,
+    "day": 4
+   },
+   "endDate": {
+    "year": 2023,
+    "month": 5,
+    "day": 31
+   },
+   "tags": [
+    {
+     "name": "Dungeon",
+     "rank": 95,
+     "category": "Setting-Scene",
+     "isMediaSpoiler": false,
+     "isGeneralSpoiler": false,
+     "isAdult": false,
+     "description": "Prominently features a dungeon environment."
+    },
+    {
+     "name": "Male Protagonist",
+     "rank": 93,
+     "category": "Cast-Main Cast",
+     "isMediaSpoiler": false,
+     "isGeneralSpoiler": false,
+     "isAdult": false,
+     "description": "Main character is male."
+    },
+    {
+     "name": "Super Power",
+     "rank": 92,
+     "category": "Theme-Fantasy",
+     "isMediaSpoiler": false,
+     "isGeneralSpoiler": false,
+     "isAdult": false,
+     "description": "Prominently features characters with special abilities that allow them to do what would normally be physically or logically impossible."
+    },
+    {
+     "name": "War",
+     "rank": 90,
+     "category": "Theme-Other",
+     "isMediaSpoiler": true,
+     "isGeneralSpoiler": false,
+     "isAdult": false,
+     "description": "Partly or completely set during wartime."
+    },
+    {
+     "name": "Twist ending",
+     "rank": 60,
+     "category": "Plot",
+     "isMediaSpoiler": true,
+     "isGeneralSpoiler": false,
+     "isAdult": false,
+     "description": "x"
+    },
+    {
+     "name": "Nudity",
+     "rank": 30,
+     "category": "Sexual Content",
+     "isMediaSpoiler": false,
+     "isGeneralSpoiler": false,
+     "isAdult": true,
+     "description": "y"
+    }
+   ],
+   "characters": {
+    "edges": [
+     {
+      "role": "MAIN",
+      "node": {
+       "id": 129928,
+       "name": {
+        "full": "Jin-U Seong",
+        "native": "성진우"
+       },
+       "image": {
+        "large": "https://s4.anilist.co/file/anilistcdn/character/large/b129928-BCEjVaP0AQSw.png"
+       },
+       "siteUrl": "https://anilist.co/character/129928"
+      }
+     },
+     {
+      "role": "SUPPORTING",
+      "node": {
+       "id": 138789,
+       "name": {
+        "full": "Hae-In Cha",
+        "native": "차해인"
+       },
+       "image": {
+        "large": "https://s4.anilist.co/file/anilistcdn/character/large/b138789-AhE8m0LWjE7E.png"
+       },
+       "siteUrl": "https://anilist.co/character/138789"
+      }
+     },
+     {
+      "role": "SUPPORTING",
+      "node": {
+       "id": 136073,
+       "name": {
+        "full": "Chi-Yul Song",
+        "native": "송치율"
+       },
+       "image": {
+        "large": "https://s4.anilist.co/file/anilistcdn/character/large/b136073-0hZNgsWB9ZLH.png"
+       },
+       "siteUrl": "https://anilist.co/character/136073"
+      }
+     }
+    ]
+   },
+   "staff": {
+    "edges": [
+     {
+      "role": "Story (chs 1-92)",
+      "node": {
+       "id": 129339,
+       "name": {
+        "full": "So-Ryeong Gi",
+        "native": "기소령"
+       },
+       "image": {
+        "large": "https://s4.anilist.co/file/anilistcdn/staff/large/default.jpg"
+       },
+       "siteUrl": "https://anilist.co/staff/129339"
+      }
+     },
+     {
+      "role": "Story (chs 93-201)",
+      "node": {
+       "id": 213724,
+       "name": {
+        "full": "Hyeon-Gun",
+        "native": "현군"
+       },
+       "image": {
+        "large": "https://s4.anilist.co/file/anilistcdn/staff/large/default.jpg"
+       },
+       "siteUrl": "https://anilist.co/staff/213724"
+      }
+     },
+     {
+      "role": "Art (chs 1-179)",
+      "node": {
+       "id": 120178,
+       "name": {
+        "full": "Seong-Rak Jang",
+        "native": "장성락"
+       },
+       "image": {
+        "large": "https://s4.anilist.co/file/anilistcdn/staff/large/n120178-kU37ZRCp6FQd.jpg"
+       },
+       "siteUrl": "https://anilist.co/staff/120178"
+      }
+     }
+    ]
+   },
+   "relations": {
+    "edges": [
+     {
+      "relationType": "ADAPTATION",
+      "node": {
+       "id": 151807,
+       "type": "ANIME",
+       "format": "TV",
+       "isAdult": false,
+       "siteUrl": "https://anilist.co/anime/151807",
+       "title": {
+        "romaji": "Ore dake Level Up na Ken",
+        "english": "Solo Leveling"
+       },
+       "coverImage": {
+        "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx151807-it355ZgzquUd.png"
+       }
+      }
+     },
+     {
+      "relationType": "ADAPTATION",
+      "node": {
+       "id": 176496,
+       "type": "ANIME",
+       "format": "TV",
+       "isAdult": false,
+       "siteUrl": "https://anilist.co/anime/176496",
+       "title": {
+        "romaji": "Ore dake Level Up na Ken: Season 2 - Arise from the Shadow",
+        "english": "Solo Leveling Season 2 -Arise from the Shadow-"
+       },
+       "coverImage": {
+        "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx176496-9BDMjAZGEbq4.png"
+       }
+      }
+     },
+     {
+      "relationType": "SEQUEL",
+      "node": {
+       "id": 179445,
+       "type": "MANGA",
+       "format": "MANGA",
+       "isAdult": false,
+       "siteUrl": "https://anilist.co/manga/179445",
+       "title": {
+        "romaji": "Na Honjaman Level Up: Ragnarok",
+        "english": "Solo Leveling: Ragnarok"
+       },
+       "coverImage": {
+        "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx179445-ho0nb7baJ1a5.jpg"
+       }
+      }
+     }
+    ]
+   },
+   "externalLinks": [
+    {
+     "site": "KakaoPage",
+     "url": "https://page.kakao.com/content/50866481",
+     "type": "STREAMING",
+     "language": "Korean"
+    },
+    {
+     "site": "Webnovel",
+     "url": "https://www.webnovel.com/comic/15227640605485101",
+     "type": "STREAMING",
+     "language": "English"
+    },
+    {
+     "site": "Tappytoon",
+     "url": "https://www.tappytoon.com/en/book/solo-leveling-official",
+     "type": "STREAMING",
+     "language": "English"
+    }
+   ]
+  }
+ }
+}

@@ -49,6 +49,10 @@ class IndexerSeries:
     year: str | None = None
     latest_chapter: float | None = None
     adult: bool = False  # 18+ (see manhuascraper.adult)
+    tags: list[str] = field(default_factory=list)  # finer than genres, best first
+    rating: float | None = None  # out of 10
+    publishers: list[dict] = field(default_factory=list)  # {"name", "type"}
+    related: list[dict] = field(default_factory=list)  # {"relation", "indexer_id", "title", "url"}
 
 
 class Indexer(abc.ABC):

@@ -222,6 +222,7 @@ def offline_library(tmp_path, only: list[str]) -> Library:
     lib.app_settings.disabled_sources = [k for k in sources.available() if k not in only and not k.startswith("demo")]
     lib.app_settings.source_order = list(only)
     lib.app_settings.fallback_indexers = []  # tests that want one register their own
+    lib.app_settings.extra_metadata = False  # AniList and MangaDex: tests that want them use fakes
     return lib
 
 
