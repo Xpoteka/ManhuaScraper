@@ -228,7 +228,7 @@ const routes = [
   [/^\/wanted\/?(missing)?$/, p => wantedPage("missing", p), "missing"],
   [/^\/wanted\/failed$/, () => wantedPage("failed"), "failed"],
   [/^\/settings$/, settingsPage, "settings"],
-  [/^\/settings\/security$/, securityPage, "settings"],
+  [/^\/settings\/security$/, securityPage, "security"],
   [/^\/settings\/lists$/, importListsPage, "lists"],
   [/^\/settings\/lists\/(\d+)$/, importListPage, "lists"],
   [/^\/system$/, systemPage, "system"],
@@ -1726,7 +1726,8 @@ async function securityPage() {
 
 // ================================================================== import lists
 
-const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/security", "Security", "security"], ["#/settings/lists", "Import Lists", "lists"], ["#/system", "System", "system"], ["#/statistics", "Statistics", "stats"]]
+// The tab switcher of the Settings section: the same pages, in the same order, as that group of the sidebar.
+const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/security", "Security", "security"], ["#/statistics", "Statistics", "stats"], ["#/system", "System", "system"]]
   .map(([h, l, k]) => `<a href="${h}" class="${k === on ? "on" : ""}">${l}</a>`).join("")}</div>`;
 
 let listMeta = null;
@@ -1751,8 +1752,7 @@ function listSyncLine(data, l) {
 async function importListsPage() {
   const hash = location.hash;
   view.innerHTML = `
-    <div class="toolbar"><button class="tbtn" id="addList">${icon("plus")}Add List</button><button class="tbtn" id="syncAll">${icon("refresh")}Sync All Now</button>
-      <div class="spacer"></div>${settingsTabs("lists")}</div>
+    <div class="toolbar"><button class="tbtn" id="addList">${icon("plus")}Add List</button><button class="tbtn" id="syncAll">${icon("refresh")}Sync All Now</button></div>
     <div class="page page-narrow" id="lists"></div>`;
   const draw = async () => {
     const [data, meta] = await Promise.all([api("/importlists"), getListMeta()]);
@@ -1884,8 +1884,7 @@ async function importListPage(id) {
   const meta = await getListMeta();
   view.innerHTML = `
     <div class="toolbar"><a class="tbtn" href="#/settings/lists">${icon("chevron", "flip")}Import Lists</a><div class="sep"></div>
-      <button class="tbtn" id="sync">${icon("refresh")}Sync Now</button><button class="tbtn" id="edit">${icon("settings")}Edit</button><button class="tbtn" id="del">${icon("trash")}Delete</button>
-      <div class="spacer"></div>${settingsTabs("lists")}</div>
+      <button class="tbtn" id="sync">${icon("refresh")}Sync Now</button><button class="tbtn" id="edit">${icon("settings")}Edit</button><button class="tbtn" id="del">${icon("trash")}Delete</button></div>
     <div class="page" id="lp"></div>`;
   let l, items = [];
   const draw = async () => {
@@ -2556,6 +2555,19 @@ async function icalDialog() {
 }
 
 // ================================================================== chrome: sidebar, search, status
+
+// Keep every spinner on one shared clock. A spinner that is drawn again (the queue redraws every few
+// seconds) then carries on where it was instead of jumping back to the start, and all spinners on a
+// page turn together.
+if (document.getAnimations) {
+  let spinSync = 0;
+  const syncSpinners = () => {
+    spinSync = 0;
+    document.getAnimations().forEach(a => { if (a.animationName === "spin" && a.startTime !== 0) a.startTime = 0; });
+  };
+  new MutationObserver(() => { spinSync ||= requestAnimationFrame(syncSpinners); })
+    .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+}
 
 function closeSidebar() {
   $("#sidebar").classList.remove("open");
