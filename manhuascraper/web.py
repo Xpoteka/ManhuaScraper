@@ -15,7 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from . import __version__, indexers, sources, stats
 from .db import Chapter, DownloadState, Event, IndexState, Series, SeriesSource
-from .service import Conflict, Library, MonitorMode
+from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -176,6 +176,8 @@ class SettingsIn(BaseModel):
     metadata_refresh_hours: int | None = None
     disabled_sources: list[str] | None = None
     fallback_indexers: list[str] | None = None
+    #: Per site: {"chapters": int, "pages": int, "images_per_second": float}
+    download_limits: dict[str, dict[str, float]] | None = None
 
 
 def create_app(library: Library | None = None, start_background: bool = True) -> FastAPI:
@@ -431,6 +433,8 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
         cur = lib.current
         return {
             "current": cur.__dict__ if cur else None,
+            "active": _active(),
+            "speed": lib.download_speed(),
             "total": total,
             "items": [{**chapter_json(c), "series_id": c.series_id, "series_title": t} for c, t in rows],
             "failed": [{**chapter_json(c), "series_id": c.series_id, "series_title": t} for c, t in failed],
@@ -473,10 +477,14 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
 
     # ---------------------------------------------------------------- system
 
+    def _active() -> list[dict]:
+        return [p.__dict__ for p in sorted(list(lib.active.values()), key=lambda p: p.started_at)]
+
     @app.get("/api/settings")
     def get_settings():
-        return {**lib.app_settings.__dict__, "library_dir": str(lib.settings.library_dir),
-                "data_dir": str(lib.settings.data_dir)}
+        return {**lib.app_settings.__dict__, "download_limits": lib.download_limits(),
+                "download_limit_ranges": {k: {"min": lo, "max": hi} for k, (lo, hi) in LIMIT_RANGES.items()},
+                "library_dir": str(lib.settings.library_dir), "data_dir": str(lib.settings.data_dir)}
 
     @app.put("/api/settings")
     def put_settings(body: SettingsIn):
@@ -490,6 +498,20 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
                 raise HTTPException(400, f"Unknown site(s): {', '.join(unknown)}")
         for k in body.fallback_indexers or []:
             _check_indexer(k)
+        if body.download_limits is not None:
+            unknown = [k for k in body.download_limits if k not in sources.available()]
+            if unknown:
+                raise HTTPException(400, f"Unknown site(s): {', '.join(unknown)}")
+            for site, lim in body.download_limits.items():
+                for k, v in lim.items():
+                    if k not in LIMIT_RANGES:
+                        raise HTTPException(400, f"Unknown download limit: {k}")
+                    lo, hi = LIMIT_RANGES[k]
+                    if not lo <= v <= hi:
+                        raise HTTPException(400, f"{sources.available()[site].name}: {k.replace('_', ' ')} must be "
+                                                 f"between {lo:g} and {hi:g}")
+            body.download_limits = {site: {k: (int(v) if k != "images_per_second" else float(v))
+                                           for k, v in lim.items()} for site, lim in body.download_limits.items()}
         lib.save_app_settings(**body.model_dump())
         return get_settings()
 
@@ -514,7 +536,10 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
         return {"version": __version__, "last_check": lib.last_monitor_run, "next_check": lib.next_monitor_run,
                 "checking": {"done": prog[0], "total": prog[1]} if prog else None,
                 "needs_review": review, "pending_match": pending,
-                "downloading": lib.current.__dict__ if lib.current else None}
+                "downloading": lib.current.__dict__ if lib.current else None,
+                "downloads": _active(), "speed": lib.download_speed(),
+                "slowed_down": {k: sum(getattr(h, "throttled", 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
+                                for k, src in list(lib._sources.items())}}
 
     # ---------------------------------------------------------------- UI
 

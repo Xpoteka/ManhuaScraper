@@ -187,7 +187,7 @@ def test_download_writes_pages_in_reading_order(tmp_path):
     dl, series, ch = rows(tmp_path)
     progress = []
 
-    path, count = dl.download_chapter(src, series, ch, info(ch), lambda d, t: progress.append((d, t)))
+    path, count = dl.download_chapter(src, series, ch, info(ch), lambda d, t, b: progress.append((d, t)))
 
     assert path == tmp_path / "My Series" / "My Series - Ch. 0001.cbz"
     assert count == 3

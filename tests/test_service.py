@@ -141,13 +141,10 @@ def test_queue_runs_oldest_first(library):
     for n in (3.0, 1.0, 2.0):
         library.set_chapters_state([ids[n]], True)
     order = []
-    while True:
-        with library.Session() as s:
-            nxt = library._next_queued(s)
-        if nxt is None:
-            break
-        order.append(nxt.number)
-        library.process_one()
+    run = library._run_download
+    library._run_download = lambda ch, *rest: (order.append(ch.number), run(ch, *rest))
+    while library.process_one():
+        pass
     assert order == [3.0, 1.0, 2.0]
 
 
@@ -171,7 +168,7 @@ def test_failed_download_is_retried_later_then_marked_failed(library):
     ch = chapters(library, sid)[1.0]
     assert ch.state == DownloadState.QUEUED and "boom" in ch.error
     assert ch.queued_at > (utcnow() + timedelta(minutes=4)).replace(tzinfo=None)  # SQLite drops the zone  # waits before the retry
-    assert not library._ready_in_queue()
+    assert library._claim() is None  # not ready yet
     assert not events(library, "failed")  # no noise while it is still retrying
 
     assert library.process_one()  # second and last try

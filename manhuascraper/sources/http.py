@@ -3,15 +3,25 @@
 Uses curl_cffi so requests carry a real browser TLS fingerprint, which gets
 past most Cloudflare "bot fight" checks without running a browser. Every
 source gets its own client with its own rate limit and cookie jar.
+
+A client can keep a small pool of sessions (``pool_size``) so several
+requests run at the same time, each over its own kept-alive connection.
+The rate limit is shared by the whole pool, and a 429 or 503 answer slows
+down every request of that client, not just the one that got it.
 """
 
 from __future__ import annotations
 
+import contextlib
+import logging
+import queue
 import threading
 import time
-from typing import Any
+from typing import Any, Iterator
 
 from curl_cffi import requests as cffi
+
+log = logging.getLogger(__name__)
 
 DEFAULT_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
@@ -34,12 +44,21 @@ class RateLimiter:
         self._next = 0.0
         self._lock = threading.Lock()
 
+    def set_rate(self, rate: float) -> None:
+        with self._lock:
+            self.interval = 1.0 / rate if rate > 0 else 0.0
+
+    def cool_down(self, seconds: float) -> None:
+        """Hold back every caller for ``seconds`` (the site asked us to slow down)."""
+        with self._lock:
+            self._next = max(self._next, time.monotonic() + seconds)
+
     def wait(self) -> None:
-        if not self.interval:
-            return
         with self._lock:
             now = time.monotonic()
             delay = self._next - now
+            if not self.interval and delay <= 0:
+                return
             self._next = max(now, self._next) + self.interval
         if delay > 0:
             time.sleep(delay)
@@ -52,29 +71,88 @@ class HttpClient:
         impersonate: str = "chrome",
         timeout: float = 30.0,
         retries: int = 3,
+        pool_size: int = 1,
     ) -> None:
-        self.session = cffi.Session(impersonate=impersonate, timeout=timeout)
-        self.session.headers.update(DEFAULT_HEADERS)
+        self.impersonate = impersonate
+        self.timeout = timeout
+        self.session = self._new_session()
         self.limiter = RateLimiter(rate_limit)
         self.retries = retries
-        # curl_cffi sessions are not thread-safe; the web UI and the download
-        # worker share one client per source, so requests take turns.
-        self._lock = threading.Lock()
+        #: How many times a site told us to slow down (429/503); shown in the UI.
+        self.throttled = 0
+        # curl_cffi sessions are not thread-safe, so each request borrows one
+        # session from the pool. The first one is ``self.session`` (it holds
+        # the cookies sources set); more are made when they are needed.
+        self._pool: queue.LifoQueue = queue.LifoQueue()
+        self._pool.put(self.session)
+        self._sessions = [self.session]
+        self._pool_size = max(1, pool_size)
+        self._pool_lock = threading.Lock()
+        self._single = threading.Lock()
+
+    def _new_session(self) -> cffi.Session:
+        session = cffi.Session(impersonate=self.impersonate, timeout=self.timeout)
+        session.headers.update(DEFAULT_HEADERS)
+        return session
+
+    def set_pool_size(self, size: int) -> None:
+        """Allow up to ``size`` requests at the same time."""
+        with self._pool_lock:
+            self._pool_size = max(1, size)
+
+    def set_rate(self, rate: float) -> None:
+        self.limiter.set_rate(rate)
+
+    @contextlib.contextmanager
+    def _borrowed(self) -> Iterator[cffi.Session]:
+        if self._pool_size == 1:
+            # One session: requests take turns (the web UI and the download
+            # workers share one client per source).
+            with self._single:
+                yield self.session
+            return
+        session = self._borrow()
+        try:
+            yield session
+        finally:
+            self._pool.put(session)
+
+    def _borrow(self) -> cffi.Session:
+        try:
+            return self._pool.get_nowait()
+        except queue.Empty:
+            pass
+        with self._pool_lock:
+            if len(self._sessions) < self._pool_size:
+                session = self._new_session()
+                session.headers.update(self.session.headers)
+                session.cookies.update(self.session.cookies)
+                self._sessions.append(session)
+                return session
+        return self._pool.get()
 
     def request(self, method: str, url: str, *, check: bool = True, **kwargs: Any) -> cffi.Response:
         last_exc: Exception | None = None
         for attempt in range(self.retries):
             self.limiter.wait()
             try:
-                with self._lock:
-                    resp = self.session.request(method, url, **kwargs)
+                with self._borrowed() as session:
+                    resp = session.request(method, url, **kwargs)
             except Exception as exc:  # network errors
                 last_exc = exc
             else:
                 # Retry on rate limiting and server errors, not on client errors.
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.retries - 1:
                     retry_after = resp.headers.get("Retry-After")
-                    time.sleep(float(retry_after) if retry_after and retry_after.isdigit() else 2 ** attempt)
+                    wait = float(retry_after) if retry_after and retry_after.isdigit() else 2 ** attempt
+                    if resp.status_code in (429, 503):
+                        # Every request of this site waits, not just this one.
+                        self.throttled += 1
+                        log.warning("%s asked us to slow down (HTTP %s); pausing %gs", url.split("/")[2],
+                                    resp.status_code, wait)
+                        self.limiter.cool_down(min(wait, 120))
+                    else:
+                        time.sleep(wait)
                     continue
                 if check and resp.status_code >= 400:
                     raise HttpError(resp.status_code, url, resp.text[:500])
@@ -98,7 +176,9 @@ class HttpClient:
         return value
 
     def set_cookie(self, name: str, value: str, domain: str) -> None:
-        self.session.cookies.set(name, value, domain=domain)
+        for session in list(self._sessions):
+            session.cookies.set(name, value, domain=domain)
 
     def close(self) -> None:
-        self.session.close()
+        for session in list(self._sessions):
+            session.close()

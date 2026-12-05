@@ -379,3 +379,43 @@ def test_browser_smoke(live_server, viewport):
 
         browser.close()
         assert not errors, errors
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_download_speed(live_server, ui_lib, viewport):
+    """The Queue shows every chapter downloading at once; Settings edits each site's download speed."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    jobs = [ui_lib._claim(respect_limits=False) for _ in range(2)]
+    assert all(jobs)
+    for job, done in zip(jobs, (3, 7)):
+        p = ui_lib.active[job[0].id]
+        p.done, p.total, p.bytes, p.source = done, 10, done * 2_000_000, "UI Site"
+    try:
+        with sync_api.sync_playwright() as pw:
+            browser = _chromium(pw)
+            page = browser.new_page(viewport=viewport)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+
+            page.goto(live_server + "/#/activity/queue")
+            page.wait_for_selector(".now-grid .now")
+            assert page.locator(".now-grid .now").count() == 2
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            shot(page, viewport, "queue-parallel")
+
+            page.goto(live_server + "/#/settings")
+            row = page.locator('[data-limits="uifake"]')
+            row.wait_for()
+            assert row.locator('[data-limit="chapters"]').input_value() == "3"
+            row.locator('[data-limit="images_per_second"]').fill("15")
+            row.locator('[data-limit="pages"]').fill("6")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            shot(page, viewport, "settings-speed")
+            page.click("#save")
+            page.wait_for_selector(".toast")
+            assert ui_lib.download_limits()["uifake"] == {"chapters": 3, "pages": 6, "images_per_second": 15.0}
+            assert not errors, errors
+            browser.close()
+    finally:
+        for job in jobs:
+            ui_lib.active.pop(job[0].id, None)

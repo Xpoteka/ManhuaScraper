@@ -7,11 +7,13 @@ by title or set by hand, and every chapter remembers where each site has it
 (a *release*). A chapter is downloaded from the first site in the preferred
 order that has it, falling back to the next one.
 
-One ``Library`` instance is shared by the web API and two background
+One ``Library`` instance is shared by the web API and the background
 threads:
 
-* the **download worker** takes queued chapters one at a time and turns them
-  into CBZ files;
+* the **download workers** take queued chapters and turn them into CBZ
+  files, several at a time: each site has its own limits (chapters at the
+  same time, page images at the same time per chapter, images per second),
+  editable in Settings;
 * the **monitor** re-checks every monitored series on an interval: metadata
   from the indexer, chapter lists from every linked site, and queues new
   chapters (like Sonarr's RSS sync).
@@ -23,6 +25,8 @@ import json
 import logging
 import shutil
 import threading
+import time
+from collections import Counter, deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -82,6 +86,9 @@ class AppSettings:
     disabled_sources: list[str] = field(default_factory=list)
     #: Metadata indexers tried, in order, when the main one does not list a series.
     fallback_indexers: list[str] = field(default_factory=lambda: list(indexers.DEFAULT_FALLBACKS))
+    #: Per-site download limits, e.g. ``{"mangahub": {"chapters": 3, "pages": 4,
+    #: "images_per_second": 10}}``. Sites not listed use their own defaults.
+    download_limits: dict[str, dict] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -103,6 +110,14 @@ class Progress:
     total: int = 0
     started_at: datetime = field(default_factory=utcnow)
     source: str | None = None
+    series_id: int | None = None
+    bytes: int = 0
+
+
+#: Limits a user can set per site: (smallest, largest).
+LIMIT_RANGES = {"chapters": (1, 10), "pages": (1, 16), "images_per_second": (0.5, 50.0)}
+#: Never run more download threads than this, whatever the settings add up to.
+MAX_WORKERS = 32
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -138,7 +153,13 @@ class Library:
         self._wake_worker = threading.Event()
         self._wake_monitor = threading.Event()
         self._threads: list[threading.Thread] = []
-        self.current: Progress | None = None
+        #: Chapters downloading right now, by chapter id.
+        self.active: dict[int, Progress] = {}
+        self._busy: Counter[str] = Counter()  # chapters downloading per site
+        self._claim_lock = threading.Lock()
+        self._workers_lock = threading.Lock()
+        self._worker_count = 0
+        self._finished: deque[tuple[float, int]] = deque(maxlen=5000)  # (time, bytes) per done chapter
         self.last_monitor_run: datetime | None = None
         self.next_monitor_run: datetime | None = None
         self.monitor_progress: tuple[int, int] | None = None
@@ -150,8 +171,31 @@ class Library:
         """One shared instance per source, so its rate limit applies to everything."""
         with self._registry_lock:
             if key not in self._sources:
-                self._sources[key] = sources.get(key)
+                src = sources.get(key)
+                lim = self.download_limits().get(key)
+                if lim:
+                    src.configure_downloads(lim["chapters"], lim["pages"], lim["images_per_second"])
+                self._sources[key] = src
             return self._sources[key]
+
+    def download_limits(self) -> dict[str, dict]:
+        """Download limits of every installed site: the user's settings over the site's defaults."""
+        out = {}
+        for key, cls in sorted(sources.available().items()):
+            lim = {"chapters": getattr(cls, "download_chapters", 1), "pages": getattr(cls, "download_pages", 1),
+                   "images_per_second": getattr(cls, "image_rate_limit", 2.0)}
+            for k, v in (self.app_settings.download_limits.get(key) or {}).items():
+                if k in LIMIT_RANGES and isinstance(v, (int, float)):
+                    lo, hi = LIMIT_RANGES[k]
+                    lim[k] = type(lo)(min(hi, max(lo, v)))
+            out[key] = lim
+        return out
+
+    @property
+    def current(self) -> Progress | None:
+        """The download that started first (the UI shows all of ``active``)."""
+        items = list(self.active.values())
+        return min(items, key=lambda p: p.started_at) if items else None
 
     @property
     def indexer(self) -> Indexer:
@@ -1012,38 +1056,91 @@ class Library:
             if v is not None and k in AppSettings.__dataclass_fields__:
                 setattr(self.app_settings, k, v)
         self.app_settings.save(self.app_settings_path)
+        self._apply_download_limits()
         self._wake_monitor.set()
         return self.app_settings
 
+    def _apply_download_limits(self) -> None:
+        limits = self.download_limits()
+        with self._registry_lock:
+            for key, src in self._sources.items():
+                if key in limits:
+                    lim = limits[key]
+                    src.configure_downloads(lim["chapters"], lim["pages"], lim["images_per_second"])
+        if self._threads:  # running: add workers if the limits went up
+            self._ensure_workers()
+        self._wake_worker.set()
+
     # ------------------------------------------------------------ worker
 
-    def _next_queued(self, session: Session) -> Chapter | None:
-        return session.scalar(
-            select(Chapter).options(selectinload(Chapter.series).selectinload(Series.links),
-                                    selectinload(Chapter.releases))
-            .where(Chapter.state == DownloadState.QUEUED)
-            .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number)
-            .limit(1)
-        )
+    def _primary_source(self, pinned: str | None, preferred: str | None, releases: list[tuple[str, bool, bool]]
+                        ) -> str | None:
+        """The site a chapter will be downloaded from first, or None if no enabled site has it."""
+        usable = {src for src, locked, blocked in releases if not locked and not blocked}
+        return next((k for k in self.source_order(preferred, pinned) if k in usable), None)
+
+    def _claim(self, ready_only: bool = True, respect_limits: bool = True):
+        """Mark the next queued chapter as downloading and return it.
+
+        Picks the oldest queued chapter whose first site has a free download
+        slot, so one busy site never holds up the others.
+        """
+        with self._claim_lock:
+            limits = self.download_limits()
+            with self.Session() as session:
+                q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source).join(Series)
+                     .where(Chapter.state == DownloadState.QUEUED)
+                     .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number).limit(2000))
+                if ready_only:
+                    q = q.where(Chapter.queued_at <= utcnow())
+                rows = session.execute(q).all()
+                if not rows:
+                    return None
+                rels: dict[int, list[tuple[str, bool, bool]]] = {}
+                ids = [r[0] for r in rows]
+                for i in range(0, len(ids), 500):
+                    for cid, src, locked, blocked in session.execute(
+                            select(ChapterRelease.chapter_id, ChapterRelease.source, ChapterRelease.locked,
+                                   ChapterRelease.blocked).where(ChapterRelease.chapter_id.in_(ids[i:i + 500]))):
+                        rels.setdefault(cid, []).append((src, locked, blocked))
+            pick, primary = None, None
+            for cid, pinned, preferred in rows:
+                first = self._primary_source(pinned, preferred, rels.get(cid, []))
+                if first is None or not respect_limits or self._busy[first] < limits.get(first, {}).get("chapters", 1):
+                    pick, primary = cid, first
+                    break
+            if pick is None:
+                return None
+            with self.Session.begin() as session:
+                ch = session.scalar(select(Chapter).options(
+                    selectinload(Chapter.series).selectinload(Series.links), selectinload(Chapter.releases))
+                    .where(Chapter.id == pick, Chapter.state == DownloadState.QUEUED))
+                if ch is None:  # un-queued meanwhile
+                    return None
+                ch.state = DownloadState.DOWNLOADING
+                series = ch.series
+                releases = [r for r in ch.releases if not r.blocked]
+                session.flush()
+                session.expunge_all()
+            if primary:
+                self._busy[primary] += 1
+            self.active[ch.id] = Progress(ch.id, series.title, f"Chapter {ch.number:g}", series_id=series.id)
+            return ch, series, releases, primary
 
     def process_one(self) -> bool:
-        """Download the next queued chapter. Returns False if the queue is empty."""
-        with self.Session.begin() as session:
-            ch = self._next_queued(session)
-            if ch is None:
-                return False
-            ch.state = DownloadState.DOWNLOADING
-            series = ch.series
-            releases = [r for r in ch.releases if not r.blocked]
-            session.flush()
-            session.expunge_all()
+        """Download the next queued chapter now. Returns False if the queue is empty."""
+        job = self._claim(ready_only=False, respect_limits=False)
+        if job is None:
+            return False
+        self._run_download(*job)
+        return True
 
+    def _run_download(self, ch: Chapter, series: Series, releases: list[ChapterRelease], primary: str | None) -> None:
         name = f"Chapter {ch.number:g}"
-        self.current = Progress(ch.id, series.title, name)
+        prog = self.active[ch.id]
 
-        def progress(done: int, total: int) -> None:
-            if self.current:
-                self.current.done, self.current.total = done, total
+        def progress(done: int, total: int, size: int = 0) -> None:
+            prog.done, prog.total, prog.bytes = done, total, size
 
         order = self.source_order(series.preferred_source, ch.pinned_source)
         rank = {k: i for i, k in enumerate(order)}
@@ -1053,22 +1150,44 @@ class Library:
         try:
             for rel in candidates:
                 src = self.source(rel.source)
-                self.current.source = src.name
+                prog.source = src.name
+                if rel.source != primary:
+                    self._adjust_busy(rel.source, 1)  # a fallback site: count it while we use it
                 try:
                     result = (*self.downloader.download_chapter(src, series, ch, rel.info(), progress), rel.source)
                     break
                 except Exception as exc:
                     log.warning("Download failed: %s %s from %s: %s", series.title, name, src.name, exc)
                     errors.append(f"{src.name}: {exc}")
+                finally:
+                    if rel.source != primary:
+                        self._adjust_busy(rel.source, -1)
             if result is None:
                 if not candidates:
                     errors.append("all sites have it locked" if releases else "no site has this chapter")
                 self._download_failed(ch, series, name, "; ".join(errors), retry=bool(candidates))
             else:
                 self._download_done(ch, series, name, *result)
+                self._finished.append((time.monotonic(), prog.bytes))
         finally:
-            self.current = None
-        return True
+            self.active.pop(ch.id, None)
+            if primary:
+                self._adjust_busy(primary, -1)
+            self._wake_worker.set()  # a slot is free
+
+    def _adjust_busy(self, key: str, delta: int) -> None:
+        with self._claim_lock:
+            self._busy[key] += delta
+
+    def download_speed(self, window: float = 600.0) -> dict:
+        """Recent throughput: chapters per hour and bytes per second over the last ``window`` seconds."""
+        now = time.monotonic()
+        recent = [(t, b) for t, b in list(self._finished) if now - t <= window]
+        if not recent:
+            return {"chapters_per_hour": 0.0, "bytes_per_second": 0.0}
+        span = max(60.0, now - recent[0][0]) if len(recent) > 1 else window
+        return {"chapters_per_hour": round(len(recent) * 3600 / span, 1),
+                "bytes_per_second": round(sum(b for _, b in recent) / span)}
 
     def _download_failed(self, ch: Chapter, series: Series, name: str, error: str, retry: bool) -> None:
         tries = self._retries.get(ch.id, 0) + 1
@@ -1105,23 +1224,37 @@ class Library:
         if not self.cover_path(series):
             self._save_cover_async(series.id)
 
+    def wanted_workers(self) -> int:
+        """Download threads to run: the sum of every enabled site's chapter limit."""
+        limits = self.download_limits()
+        return max(1, min(MAX_WORKERS, sum(limits[k]["chapters"] for k in self.enabled_sources() if k in limits)))
+
+    def _ensure_workers(self) -> None:
+        with self._workers_lock:
+            while self._worker_count < self.wanted_workers():
+                self._worker_count += 1
+                t = threading.Thread(target=self._worker_loop, name=f"download-worker-{self._worker_count}",
+                                     daemon=True)
+                t.start()
+                self._threads.append(t)
+
     def _worker_loop(self) -> None:
         while not self._stop.is_set():
+            with self._workers_lock:
+                if self._worker_count > self.wanted_workers():  # limits went down
+                    self._worker_count -= 1
+                    return
             try:
-                worked = self._ready_in_queue() and self.process_one()
+                # Retried chapters get a queued_at in the future, so they wait their turn.
+                job = self._claim()
+                if job:
+                    self._run_download(*job)
             except Exception:
                 log.exception("Worker error")
-                worked = False
-            if not worked:
+                job = None
+            if not job:
                 self._wake_worker.wait(timeout=30)
                 self._wake_worker.clear()
-
-    def _ready_in_queue(self) -> bool:
-        # Retried chapters get a queued_at in the future, so they wait their turn.
-        with self.Session() as session:
-            return session.scalar(
-                select(Chapter.id).where(Chapter.state == DownloadState.QUEUED, Chapter.queued_at <= utcnow()).limit(1)
-            ) is not None
 
     # ------------------------------------------------------------ monitor
 
@@ -1174,10 +1307,10 @@ class Library:
         with self.Session.begin() as session:
             session.execute(update(Chapter).where(Chapter.state == DownloadState.DOWNLOADING)
                             .values(state=DownloadState.QUEUED))
-        for target, name in ((self._worker_loop, "download-worker"), (self._monitor_loop, "monitor")):
-            t = threading.Thread(target=target, name=name, daemon=True)
-            t.start()
-            self._threads.append(t)
+        t = threading.Thread(target=self._monitor_loop, name="monitor", daemon=True)
+        t.start()
+        self._threads.append(t)
+        self._ensure_workers()
 
     def stop(self) -> None:
         self._stop.set()

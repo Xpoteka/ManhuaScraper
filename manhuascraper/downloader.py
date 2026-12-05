@@ -16,7 +16,9 @@ import logging
 import re
 import shutil
 import tempfile
+import threading
 import zipfile
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -117,7 +119,8 @@ class Downloader:
         return self.library_dir / (series.folder or safe_name(series.title))
 
     def fetch_image(self, source: Source | Indexer, page: PageInfo) -> bytes:
-        resp = source.http.get(page.url, headers={"Accept": "image/avif,image/webp,image/*,*/*;q=0.8", **page.headers})
+        http = getattr(source, "image_http", None) or source.http
+        resp = http.get(page.url, headers={"Accept": "image/avif,image/webp,image/*,*/*;q=0.8", **page.headers})
         data = resp.content
         image_ext(data)  # raises if we got an HTML error page instead
         if page.tiles:
@@ -147,9 +150,14 @@ class Downloader:
         series: Series,
         chapter: Chapter,
         info: ChapterInfo,
-        progress=None,  # callable(done, total)
+        progress=None,  # callable(done, total, bytes)
+        workers: int | None = None,
     ) -> tuple[Path, int]:
-        """Download ``chapter`` from ``source``, using that site's release ``info``."""
+        """Download ``chapter`` from ``source``, using that site's release ``info``.
+
+        Up to ``workers`` page images (default: the source's setting) are
+        fetched at the same time; the source's image rate limit still applies.
+        """
         pages = source.get_pages(info)
         if not pages:
             raise SourceError("Chapter has no pages")
@@ -157,13 +165,7 @@ class Downloader:
         folder = self.series_dir(series)
         folder.mkdir(parents=True, exist_ok=True)
 
-        # Pages are fetched one after another: each source is rate limited
-        # anyway, and its HTTP session is not safe to share between threads.
-        results: dict[int, bytes] = {}
-        for done, page in enumerate(pages, start=1):
-            results[page.index] = self.fetch_image(source, page)
-            if progress:
-                progress(done, len(pages))
+        results = self._fetch_pages(source, pages, workers or getattr(source, "download_pages", 1), progress)
 
         target = folder / chapter_filename(series.file_title, chapter.number)
         width = max(3, len(str(len(pages))))
@@ -176,3 +178,32 @@ class Downloader:
                 zf.writestr("ComicInfo.xml", comic_info_xml(series, chapter, len(results), info.url))
         shutil.move(tmp.name, target)
         return target, len(results)
+
+    def _fetch_pages(self, source: Source, pages: list[PageInfo], workers: int, progress) -> dict[int, bytes]:
+        results: dict[int, bytes] = {}
+        lock = threading.Lock()
+        size = [0]
+
+        def one(page: PageInfo) -> None:
+            data = self.fetch_image(source, page)
+            with lock:
+                results[page.index] = data
+                size[0] += len(data)
+                if progress:
+                    progress(len(results), len(pages), size[0])
+
+        workers = max(1, min(workers, len(pages)))
+        if workers == 1:
+            for page in pages:
+                one(page)
+            return results
+        pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pages")
+        try:
+            futures = [pool.submit(one, p) for p in pages]
+            finished, _ = wait(futures, return_when=FIRST_EXCEPTION)
+            for f in finished:
+                if f.exception():
+                    raise f.exception()  # one bad page fails the chapter; the rest are cancelled
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+        return results
