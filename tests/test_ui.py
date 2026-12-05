@@ -885,3 +885,24 @@ def test_browser_library_redraws_when_downloads_finish(live_server, ui_lib):
         page.wait_for_selector("text=No series match")
         assert "hidden by the applied filter" in page.locator("#grid").inner_text()
         browser.close()
+
+
+def test_browser_a_slow_library_redraw_does_not_cover_the_next_page(live_server):
+    """Sorting redraws the library; if the user opens another page before that finishes, the library must not
+    be drawn over it (seen in CI: Settings vanished under a late library redraw)."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport={"width": 1366, "height": 850})
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+
+        page.evaluate("""() => { const f = window.fetch; window.fetch = (u, ...a) =>
+            /api\\/(series|filters)/.test(u) ? new Promise(r => setTimeout(r, 1500)).then(() => f(u, ...a)) : f(u, ...a); }""")
+        page.click("#sortMenu summary")
+        page.click("[data-sort=added]")
+        page.goto(live_server + "/#/settings")
+        page.wait_for_selector("[data-libv=table]")
+        page.wait_for_timeout(3500)
+        assert page.locator("[data-libv=table]").count() == 1 and page.locator(".poster").count() == 0
+        browser.close()

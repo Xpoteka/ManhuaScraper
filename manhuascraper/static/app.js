@@ -272,9 +272,14 @@ const stillOn = hash => location.hash === hash || (hash === "#/" && location.has
 
 // ================================================================== library
 
-async function libraryPage() {
+/** The library. ``fresh`` = false redraws from the data already loaded (after a sort or view change). */
+let libRefresh = null;
+async function libraryPage(fresh = true) {
+  const token = routeToken;
   await getSources();
-  let [series, finfo] = await Promise.all([getLibrary(true), getFilters(true)]);
+  let [series, finfo] = await Promise.all([getLibrary(fresh), getFilters(fresh)]);
+  // The user may have moved on while the data loaded (a redraw is not a route change, so check here).
+  if (token !== routeToken) return;
 
   const sorts = LIBRARY_SORTS;
   if (!sorts[ui.sort]) ui.sort = "title";
@@ -383,21 +388,21 @@ async function libraryPage() {
   // After a custom filter changed: the filters and which series are in them. Every 30 s: just the series.
   const reload = async (withFilters = true) => {
     [series, finfo] = await Promise.all([getLibrary(true), withFilters ? getFilters(true) : finfo]);
-    if (stillOn("#/")) render();
+    if (token === routeToken) render();
   };
 
   view.onclick = e => {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.view) { ui.libView = b.dataset.view; saveUi(); $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); render(); }
-    else if (b.dataset.sort) { pickSort(b.dataset.sort); libraryPage(); }
-    else if (b.dataset.sortdir) { ui.sortDir = b.dataset.sortdir; saveUi(); libraryPage(); }
+    else if (b.dataset.sort) { pickSort(b.dataset.sort); libraryPage(false); }
+    else if (b.dataset.sortdir) { ui.sortDir = b.dataset.sortdir; saveUi(); libraryPage(false); }
     else if (b.dataset.filter) setFilter(/^\d+$/.test(b.dataset.filter) ? Number(b.dataset.filter) : b.dataset.filter);
     else if (b.hasAttribute("data-custom-filters")) { $("#filterMenu").open = false; customFiltersModal(finfo, { onChange: reload, onSelect: setFilter }); }
     else if (b.id === "clearFilter" || b.id === "clearChip") setFilter("all");
     else if (b.id === "clearSearch") { $("#searchInput").value = ""; text = ""; render(); }
-    else if (b.dataset.size) { ui.posterSize = b.dataset.size; ui.libView = "posters"; saveUi(); libraryPage(); }
-    else if (b.hasAttribute("data-detail")) { ui.showDetail = !ui.showDetail; saveUi(); libraryPage(); }
+    else if (b.dataset.size) { ui.posterSize = b.dataset.size; ui.libView = "posters"; saveUi(); libraryPage(false); }
+    else if (b.hasAttribute("data-detail")) { ui.showDetail = !ui.showDetail; saveUi(); libraryPage(false); }
   };
   // Update All checks the whole library; with a filter or search on, Sonarr's "Update Filtered" checks what is shown.
   $("#checkAll").onclick = async e => {
@@ -423,7 +428,9 @@ async function libraryPage() {
   libFilterHook = v => { text = v.trim().toLowerCase(); render(); };
   render();
   // Keep the library current (progress, counts, which filters a series is in) while it is open.
-  every(30000, () => { if (stillOn("#/") && !document.querySelector(".modal-bg")) reload(false).catch(() => {}); });
+  if (libRefresh) { clearInterval(libRefresh); timers = timers.filter(t => t !== libRefresh); }  // one timer per page
+  every(30000, () => { if (token === routeToken && !document.querySelector(".modal-bg")) reload(false).catch(() => {}); });
+  libRefresh = timers[timers.length - 1];
 }
 let libFilterHook = null;
 
