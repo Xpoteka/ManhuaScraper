@@ -34,6 +34,7 @@ The library, a series with its chapters, the download queue and the wanted list,
 | --- | --- | --- |
 | `mangahub` | [MangaHub](https://mangahub.io) | GraphQL API |
 | `asurascans` | [Asura Scans](https://asurascans.com) | JSON API; premium and early-access chapters are skipped until free |
+| `webtoons` | [WEBTOON](https://www.webtoons.com/en/) | Official English Naver Webtoon. Originals only (not Canvas); only free episodes, never Fast Pass |
 
 Each site is a plugin. To add one, see [Writing a source](docs/writing-a-source.md).
 

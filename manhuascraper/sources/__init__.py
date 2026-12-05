@@ -42,7 +42,7 @@ def _load() -> None:
         return
     _loaded = True
     # Built-in sources: importing them runs @register.
-    from . import asurascans, mangahub  # noqa: F401
+    from . import asurascans, mangahub, webtoons  # noqa: F401
 
     for ep in entry_points(group="manhuascraper.sources"):
         try:

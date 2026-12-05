@@ -49,6 +49,7 @@ Nothing touches the network. The pieces:
 | --- | --- |
 | `tests/conftest.py` | `DemoSite` and `DemoSite2`, fake sources whose chapter lists, locked chapters and failures tests can change; `DemoIndexer`, a fake MangaUpdates; `library` fixture (a `Library` in a temp folder, no background threads, real sites switched off); `drain()` runs the queue. |
 | `test_sources_fixtures.py` | Both sites against **recorded real responses** in `tests/fixtures/`. |
+| `test_webtoons.py` | WEBTOON against recorded real pages: search without Canvas, the episode API and its fallback to the series page, chapter numbers (specials, seasons that restart at Ep. 1), page images, links. |
 | `test_sources_offline.py`, `test_sources_more.py` | Parsing edge cases, MangaHub key refresh and decryption, Asura locks and tiles, the plugin registry and entry points. |
 | `test_http.py` | Retries, backoff, `Retry-After`, rate limiting, cookies. |
 | `test_downloader.py` | File names, image detection, `ComicInfo.xml`, CBZ writing, covers, no partial files. |
