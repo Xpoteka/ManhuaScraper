@@ -81,9 +81,19 @@ jobs:
           # Run like TrueNAS does: as the "apps" user with host folders mounted.
           docker run -d --name ms --user 568:568 -p 8787:8787 \
             -v "$PWD/ci-config:/config" -v "$PWD/ci-library:/library" manhuascraper:ci
-          for i in $(seq 1 30); do curl -fs localhost:8787/api/status && break; sleep 1; done
-          curl -fs localhost:8787/api/sources | grep -q mangahub
-          curl -fs localhost:8787/ | grep -q ManhuaScraper
+          for i in $(seq 1 30); do curl -fs localhost:8787/api/health && break; sleep 1; done
+          # A new install asks for a login before anything else works.
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8787/api/status)" = 401
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' localhost:8787/)" = "http://localhost:8787/login"
+          curl -fs localhost:8787/login | grep -q ManhuaScraper
+          curl -fs -c jar -H 'content-type: application/json' \
+            -d '{"username": "ci", "password": "ci-password"}' localhost:8787/api/auth/setup
+          curl -fs -b jar localhost:8787/api/sources | grep -q mangahub
+          curl -fs -b jar localhost:8787/ | grep -q ManhuaScraper
+          # The API key in auth.json opens the API (and the calendar feed) without a login.
+          key=$(sudo python3 -c "import json;print(json.load(open('ci-config/auth.json'))['api_key'])")
+          curl -fs -H "X-Api-Key: $key" localhost:8787/api/status | grep -q version
+          curl -fs "localhost:8787/api/calendar.ics?apikey=$key" | grep -q VCALENDAR
           test -f ci-config/manhuascraper.db
           docker logs ms
           docker rm -f ms

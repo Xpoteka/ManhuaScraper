@@ -12,6 +12,11 @@ The web UI runs at `http://<host>:8787`. It works the same on a desktop browser 
 - **Search** (press <kbd>/</kbd> anywhere) finds series in your library as you type. Use the arrow keys and <kbd>Enter</kbd> to jump to one. On the Library page it also filters the grid. If nothing matches, it offers to search the sites instead.
 - **Activity chip**: while a chapter downloads, the header shows which one and its page progress. Click it to open the queue.
 - **Theme** button switches between dark and light. Settings > Interface also has a *System* option that follows your device.
+- **Log out** (the door icon) ends the session. It is hidden when no password was needed (home network access, or `MANHUASCRAPER_AUTH=external`).
+
+## Login
+
+The first visit (also the first after updating from 0.x) shows **Create your login**: a user name, a password twice, and whether to ask for it always or only from outside the home network. After that, a logged-out browser gets the **Log in** page, with *Keep me logged in for 30 days*. Both go back to the page you opened. See [Login and API key](security.md).
 
 ## Library
 
@@ -92,7 +97,7 @@ Completed and cancelled series get no estimates. Four views, picked in the toolb
 - **Day**: one day, grouped into *Late* (today only: every series that owes a chapter), *Known dates*, *Came out* (with the time) and *Estimated*.
 - **Agenda**: the next five weeks as a list, late chapters on top.
 
-Phones open in Agenda; the view you pick is remembered. **Options** hides unmonitored series, chapters that came out, or estimates. **iCal** gives an address (`/api/calendar.ics`) to subscribe to from Apple, Google or any calendar app on your network: known dates are timed events, estimates all-day events.
+Phones open in Agenda; the view you pick is remembered. **Options** hides unmonitored series, chapters that came out, or estimates. **iCal** gives an address (`/api/calendar.ics?apikey=...`, with your API key) to subscribe to from Apple, Google or any calendar app on your network: known dates are timed events, estimates all-day events.
 
 The series page shows the same forecast under **Next** (and the rhythm under **Releases**), plus a *Delayed* or *Probably on hiatus* badge.
 
@@ -122,7 +127,9 @@ Download single chapters, a selection, or everything in the list at once.
 
 ## Settings and System
 
-**Settings** has the check interval, the **Sites** download order (move a site up or down, switch a site off), the metadata refresh interval, retry behaviour, and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
+**Settings** has the check interval, the **Sites** download order (move a site up or down, switch a site off), the metadata settings (*Also look on MangaDex*, refresh interval), retry behaviour, **Download speed** per site (chapters and pages at once, images per second; see [Download speed](configuration.md#download-speed)), and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
+
+**Security** has the login settings: ask for the login always or not on the home network, log out (this or every other device), change the user name or password (needs the current one), and the API key with **Copy** and **New key**. See [Login and API key](security.md#settings--security).
 
 **Import Lists** (also under **Library** in the sidebar, and on the Add New page) lists your AniList, MyAnimeList, MangaUpdates, Kitsu and MangaDex lists with how many series each added, found already in the library or could not find, and when it was last read. **Add List** opens a dialog: pick the site, fill in your user name, tick the reading states and types to import, choose how new series are monitored, and press **Test** to see how many series the list has before adding it. A list's page shows every entry and what happened to it, with **Find** for entries that were not found. See [Import lists](import-lists.md).
 
@@ -130,7 +137,7 @@ Download single chapters, a selection, or everything in the list at once.
 
 ## Statistics
 
-**Statistics** (in the sidebar, or the third tab next to Settings and System) gives an overview of the whole library:
+**Statistics** (in the sidebar, or the last tab next to Settings and System) gives an overview of the whole library:
 
 - **Tiles**: series (monitored, complete), chapters downloaded out of those available, missing / queued / failed, library size and average chapter size, pages, and downloads in the selected period. Click a tile to jump to the matching page.
 - **Downloads per day**: chapters downloaded (blue) and failed (red) per day for the last 7, 30 or 90 days or the past year. Hover or tap a day for its numbers.
@@ -143,12 +150,13 @@ Download single chapters, a selection, or everything in the list at once.
 The UI is three static files in `manhuascraper/static/`: `index.html` (the shell: header, sidebar, tab bar), `app.css` and `app.js`. There is no framework and no build step; FastAPI serves the files and returns `index.html` for any other path so deep links work.
 
 - Routing is hash based (`#/series/12`). Pages are functions registered in the `routes` table in `app.js`; each renders into `#view` and may start polling timers with `every()`, which are cleared on the next navigation.
-- All data comes from the [HTTP API](api.md) through the `api()` helper.
+- All data comes from the [HTTP API](api.md) through the `api()` helper. A `401` answer sends the browser to `/login`.
+- The login page is `login.html`, a separate small page with its own script, served without a login (with `app.css` and the favicon).
 - Icons are inline SVG paths in the `ICONS` table.
 - Colours, spacing and the light theme are CSS custom properties at the top of `app.css`. Breakpoints: 1024px (sidebar becomes a drawer) and 720px (phone layout with the bottom tab bar, bottom-sheet dialogs and compact tables).
 - Preferences that only matter for the UI live in `localStorage` under `ms.ui`.
 
-`tests/test_ui.py` checks the static files, the SPA fallback, that every navigation link has a route, and the `/api/wanted` endpoint. It also has a browser test that clicks through every page at a desktop and a phone size; it runs in CI, and locally when the optional `playwright` package and a Chromium build are installed (it is skipped otherwise):
+`tests/test_ui.py` checks the static files, the SPA fallback, that every navigation link has a route, and the `/api/wanted` endpoint. It also has browser tests that click through every page at desktop, tablet and phone sizes, including creating the login, changing the password and logging out and in again; it runs in CI, and locally when the optional `playwright` package and a Chromium build are installed (it is skipped otherwise):
 
 ```bash
 pip install playwright && playwright install chromium

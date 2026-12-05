@@ -125,6 +125,54 @@ def test_known_indexer_id_skips_title_matching(library, mgr, fake_list, demo_ind
     assert len(demo_indexer.state.searches) == before  # no search: the id was known
 
 
+@pytest.fixture
+def fallback_idx(library):
+    """A second metadata indexer (like MangaDex) tried when the main one does not list a series."""
+    from manhuascraper import indexers
+    from test_fallback_indexer import FallbackIndexer
+
+    FallbackIndexer.results = [IndexerSummary("demofb", "fb1", "Dungeon Crawler Carl", type="Comic",
+                                              url="https://fallback.example/title/fb1")]
+    FallbackIndexer.searches = []
+    indexers._registry["demofb"] = FallbackIndexer
+    library.app_settings.fallback_indexers = ["demofb"]
+    yield FallbackIndexer
+    indexers._registry.pop("demofb", None)
+
+
+def test_fallback_indexer_id_from_the_list(library, mgr, fake_list, fallback_idx):
+    fake_list.entries = [ListEntry("f", "Some Title", ids={"demofb": "fb1"})]
+    lid = mgr.create("fakelist", {"username": "u"})
+    mgr.sync(lid)
+    state, sid, note = items(library, lid)["f"]
+    assert state == ImportItemState.ADDED and note == "same id"
+    with library.Session() as session:
+        assert (session.get(Series, sid).indexer, session.get(Series, sid).indexer_id) == ("demofb", "fb1")
+    assert fallback_idx.searches == []  # the id was enough
+
+
+def test_title_found_only_on_the_fallback_indexer(library, mgr, fake_list, fallback_idx):
+    fake_list.entries = [ListEntry("f", "Dungeon Crawler Carl", status="reading")]
+    lid = mgr.create("fakelist", {"username": "u"})
+    mgr.sync(lid)
+    state, sid, note = items(library, lid)["f"]
+    assert state == ImportItemState.ADDED and "on Fallback Index" in note
+    with library.Session() as session:
+        assert session.get(Series, sid).indexer == "demofb"
+
+
+def test_broken_fallback_indexer_leaves_the_entry_unmatched(library, mgr, fake_list, fallback_idx, monkeypatch):
+    from manhuascraper.sources.base import SourceError
+
+    monkeypatch.setattr(fallback_idx, "search", lambda self, q: (_ for _ in ()).throw(SourceError("down")))
+    fake_list.entries = [ListEntry("f", "Dungeon Crawler Carl", status="reading")]
+    lid = mgr.create("fakelist", {"username": "u"})
+    mgr.sync(lid)
+    state, sid, note = items(library, lid)["f"]
+    assert state == ImportItemState.UNMATCHED and sid is None
+    assert note == "Not found on Demo Index or Fallback Index"
+
+
 def test_deleted_series_is_not_added_back(library, mgr, fake_list):
     fake_list.entries = [ListEntry("a", "Solo Leveling", status="reading")]
     lid = mgr.create("fakelist", {"username": "u"})

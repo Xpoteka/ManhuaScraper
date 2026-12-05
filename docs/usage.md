@@ -115,6 +115,9 @@ manhuascraper add https://asurascans.com/comics/<slug>    # add from a site link
 manhuascraper list                                        # series in the library
 manhuascraper download -s mangahub martial-peak 1-3,5     # download chapters right now
 manhuascraper serve --port 8787                           # web UI, worker and monitor
+manhuascraper auth show                                   # user name, login setting, API key
+manhuascraper auth reset                                  # forgot the password: the web UI asks for a new login
+manhuascraper auth new-api-key                            # replace the API key
 ```
 
 Inside the container: `docker exec -it manhuascraper manhuascraper list`.

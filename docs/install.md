@@ -4,10 +4,10 @@ ManhuaScraper is one container (or one Python process). It needs two folders:
 
 | Folder | In the container | Holds |
 | --- | --- | --- |
-| config | `/config` | `manhuascraper.db` (SQLite) and `settings.json`. Back this up. |
+| config | `/config` | `manhuascraper.db` (SQLite), `settings.json` and `auth.json` (the login and API key). Back this up. |
 | library | `/library` | Series folders with `cover.*` and the `.cbz` files. Point Komga or Kavita here. |
 
-The web UI listens on port **8787**. It has **no login**, so keep it on your home network or put it behind a reverse proxy that adds authentication. Do not forward the port to the internet.
+The web UI listens on port **8787**. The first visit asks you to create a user name and password; after that every page and API call needs the login or the API key (see [Login and API key](security.md)). Even so, it is meant for your home network: reach it from outside over a VPN, or put it behind a reverse proxy with HTTPS, rather than forwarding the port.
 
 The image is `ghcr.io/xpoteka/manhuascraper`. GitHub Actions builds it for `linux/amd64` and `linux/arm64` after the tests pass. Each [release](https://github.com/Xpoteka/ManhuaScraper/releases) publishes a version tag such as `0.3.0` (and `0.3`) and moves `stable` to it; every push to `main` updates `latest`, and every build publishes a `sha-<commit>` tag. Use a version tag on servers so you decide when to update.
 
@@ -20,9 +20,11 @@ The image is `ghcr.io/xpoteka/manhuascraper`. GitHub Actions builds it for `linu
    If you already have a media dataset shared with other apps, a sub-folder works too. ManhuaScraper never deletes or reuses files it did not create (see [Usage](usage.md#removing-a-series)).
 2. **Permissions.** The container runs as the `apps` user (UID/GID 568). In **Datasets > (dataset) > Permissions > Edit**, make `apps` the owner of both datasets, or add an ACL entry that gives `apps` modify rights.
 3. **Install.** Go to **Apps > Discover Apps > ⋮ (top right) > Install via YAML**, name the app `manhuascraper` and paste [`deploy/truenas-compose.yaml`](../deploy/truenas-compose.yaml). Change the two host paths on the left of `:/config` and `:/library` to your datasets, and `TZ` to your time zone.
-4. **Open** `http://<truenas-ip>:8787`.
+4. **Open** `http://<truenas-ip>:8787` and create your login.
 
 **Updating.** The YAML uses the `stable` tag, which moves to each new [release](https://github.com/Xpoteka/ManhuaScraper/releases). TrueNAS checks the tag it runs for a newer image, so after a release **Apps** shows *Update available* for manhuascraper; click **Update**. The check runs on TrueNAS's own schedule (it needs *Check for docker image updates* on in **Apps > Configuration > Settings**), so it can take a while to appear. To update right away, or to stay on a fixed version, use **Edit** and put a version number in the `image:` line (for example `:0.3.0`), then **Save**. TrueNAS never offers a different tag as an update, so a pinned version only changes when you edit it. Your database and files stay in the datasets.
+
+**Updating from 0.x to 1.0.** 1.0 adds a login. The first visit after the update asks you to create one (series, settings and downloads are untouched). Calendar subscriptions need the new address with the API key from **Calendar › iCal**. Details: [Login and API key](security.md#first-start-and-updating-from-0x).
 
 **Komga / Kavita on the same box.** Add the library dataset to their app as a read-only host path and create a library on it. New chapters show up after their next scan.
 
@@ -33,6 +35,7 @@ The image is `ghcr.io/xpoteka/manhuascraper`. GitHub Actions builds it for `linu
 | App stops right away, logs say `unable to open database file` or `Permission denied` | The `apps` user (568) can't write to the config dataset. Fix the dataset permissions. |
 | Downloads fail with `Permission denied` | Same for the library dataset. |
 | Web UI not reachable | Check that nothing else uses port 8787; change the left side of `8787:8787` if it does. |
+| Forgot the password | **Apps › manhuascraper › Shell**, run `manhuascraper auth reset`, then open the web UI and create a new login. See [Forgot the password](security.md#forgot-the-password). |
 
 ## Docker Compose
 
@@ -58,7 +61,7 @@ docker run -d --name manhuascraper \
   ghcr.io/xpoteka/manhuascraper:latest
 ```
 
-The image has a health check on `/api/status`.
+The image has a health check on `/api/health`.
 
 ## Python (no container)
 

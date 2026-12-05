@@ -11,13 +11,14 @@ Set these on the container or in your shell. They are read at start-up.
 | `MANHUASCRAPER_HOST` | `0.0.0.0` | `0.0.0.0` | Address the web server binds to. Use `127.0.0.1` to allow local access only. |
 | `MANHUASCRAPER_PORT` | `8787` | `8787` | Web UI and API port. |
 | `MANHUASCRAPER_INDEXER` | `mangaupdates` | `mangaupdates` | Metadata indexer plugin. |
+| `MANHUASCRAPER_AUTH` | `forms` | `forms` | `forms`: the web UI asks for a login. `external`: a reverse proxy in front already does, so ManhuaScraper asks nothing. See [Login and API key](security.md). |
 | `TZ` | system | `UTC` | Time zone for log timestamps. Times in the database are stored in UTC. |
 
 `manhuascraper serve --host ... --port ...` overrides the last two.
 
 ## Settings in the web UI
 
-**Settings** in the UI (or `PUT /api/settings`) changes these. They are saved to `settings.json` in the data folder and take effect right away.
+**Settings** in the UI (or `PUT /api/settings`) changes these. The login and API key are in **Settings › Security** instead (see [Login and API key](security.md)). They are saved to `settings.json` in the data folder and take effect right away.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -53,6 +54,7 @@ Set these on the container or in your shell. They are read at start-up.
 | --- | --- |
 | `manhuascraper.db` | SQLite database (series, site links, chapters and where each site has them, download states, history, import lists and their entries). Runs in WAL mode, so you may also see `-wal` and `-shm` files next to it. |
 | `settings.json` | The settings above. |
+| `auth.json` | User name, password hash, API key and the cookie secret (see [Login and API key](security.md#what-is-stored)). Readable only by the app's user. `manhuascraper auth reset` removes the login from it. |
 | `manhuascraper.db.pre-0.4.bak` | Copy of a 0.3 database, made once by the upgrade to 0.4. Delete it when you're happy with 0.4. |
 
 ## Download speed

@@ -2,7 +2,27 @@
 
 The web UI only uses this JSON API, so anything the UI does can be scripted. All paths start with `/api`. Interactive docs generated from the code are at `http://<host>:8787/docs` (Swagger UI) and `/redoc`.
 
-There is no authentication. Times are ISO 8601 in UTC. Errors return `{"detail": "..."}` with status 400 (bad input), 404 (unknown series, chapter or source), 409 (already in the library), 422 (malformed body) or 502 (a site or the indexer failed or answered something unexpected).
+Times are ISO 8601 in UTC. Errors return `{"detail": "..."}` with status 400 (bad input), 401 (no login or API key), 404 (unknown series, chapter or source), 409 (already in the library), 422 (malformed body) or 502 (a site or the indexer failed or answered something unexpected).
+
+## Authentication
+
+Every endpoint needs either the session cookie of a logged-in browser or the API key, sent as the `X-Api-Key` header or the `apikey` query parameter. The key is in **Settings › Security** (or `manhuascraper auth show`). Without either, the API answers `401 {"detail": "...", "setup_required": false}`; `setup_required` is `true` while no login has been created yet. See [Login and API key](security.md).
+
+```bash
+curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
+```
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | `{"ok": true}`. Open; used by the container health check. |
+| `GET` | `/api/auth/status` | Open. `{"enabled", "configured", "authenticated", "username", "local_bypass"}`: whether logins are on (`false` with `MANHUASCRAPER_AUTH=external`), whether a login exists, whether this request is let in, the user name for a logged-in browser, and whether it was let in because it comes from the home network. |
+| `POST` | `/api/auth/setup` | Open, only while there is no login: `{"username", "password", "required"}` creates it and logs in (sets the cookie). `409` once a login exists, `400` for a short password or empty user name. |
+| `POST` | `/api/auth/login` | Open. `{"username", "password", "remember": false}` sets the `ms_session` cookie (30 days with `remember`). `401` for a wrong password, `429` with `Retry-After` after 10 wrong ones in 15 minutes. |
+| `POST` | `/api/auth/logout` | Open. Removes the cookie. |
+| `GET` | `/api/auth/settings` | `{"enabled", "username", "required", "api_key", "min_password"}`. `required` is `enabled` or `disabled_for_local`. |
+| `PUT` | `/api/auth/settings` | Any of `required`; `username` and/or `password` with `current_password`. A new password ends every other session; this request gets a new cookie. |
+| `POST` | `/api/auth/apikey` | Make a new API key (the old one stops working). Returns the settings. |
+| `POST` | `/api/auth/logout-everywhere` | End every session except this one. |
 
 ## Sources, indexer and search
 
@@ -91,7 +111,7 @@ A chapter:
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/calendar?start=2026-12-01&end=2027-01-05` | Calendar entries between `start` (inclusive) and `end` (exclusive), at most 120 days; dates (`YYYY-MM-DD`, midnight UTC) or ISO times. Default: a week back to four weeks ahead. Returns `{"start", "end", "now", "entries", "watch", "counts"}`. Each entry has `series_id`, `title`, `monitored`, `status`, `kind`, `at` and `numbers` (chapter numbers). `kind` is `released` (with `downloaded`, `locked`, `ignored` counts), `known` (a locked chapter's free date, with `source`), `estimate` (with `confidence` `high`/`medium`/`low`, and `due: true` when the day has come) or `late` (with `overdue_days`). `watch` lists delayed and on-hiatus series as forecasts (below); `counts` counts series per status. |
-| `GET` | `/api/calendar.ics?days=60&unmonitored=false` | iCal feed of known and estimated releases for the next `days` days, monitored series only unless `unmonitored=true`. |
+| `GET` | `/api/calendar.ics?days=60&unmonitored=false&apikey=<key>` | iCal feed of known and estimated releases for the next `days` days, monitored series only unless `unmonitored=true`. Calendar apps can't log in, so the address carries the API key (the Calendar page's **iCal** dialog adds it). |
 
 `GET /api/series/{id}` includes `forecast`: `status` (`on_schedule`, `delayed`, `hiatus`, `ended`, `unknown`), `hiatus_source` (`indexer` or `detected`), `note`, `last_release_at`, `last_chapter`, `next_chapter`, `next_at`, `next_kind` (`known` or `estimate`), `next_source`, `confidence`, `interval_days`, `rhythm` ("every week"), `releases` (how many it is based on), `expected_at` and `overdue_days`. Chapter releases carry `free_at` when a locked chapter has a known free date.
 
@@ -120,7 +140,7 @@ See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/stats?days=30&refresh=false` | Library statistics: `series` (total, monitored, complete, `by_status`, `by_type`, needs_match), `chapters` (total, `by_state`, locked, ignored, pages), `sites` (`source`, `series` linked, chapters `downloaded`), `files` (total `size` in bytes, `average_chapter`, `missing_files`, `measured_at`, `largest` series), `disk` (`total`, `used`, `free` of the library's disk), `activity` (per day for `days` days, 7 to 365: `downloaded`, `failed`), `added` (series added per day) and the top `genres`. File sizes are cached for 10 minutes; `refresh=true` measures again. |
-| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading", "import_lists"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. Used by the container health check. |
+| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading", "import_lists"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. |
 | `POST` | `/api/system/check-now` | Check all monitored series now. |
 | `GET` | `/api/settings` | Settings plus `library_dir` and `data_dir`. |
 | `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1), `fallback_indexers`, `download_limits`, `import_lists_interval_hours` (≥ 1). See [Configuration](configuration.md). |
@@ -128,14 +148,16 @@ See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`
 ## Examples
 
 ```bash
+KEY=<your API key from Settings › Security>
+
 # Find a series on MangaUpdates, add it and download everything
-curl -s 'localhost:8787/api/indexer/search?q=martial%20peak' | jq '.[0] | {indexer_id, title, type}'
-curl -X POST localhost:8787/api/series -H 'content-type: application/json' \
+curl -s -H "X-Api-Key: $KEY" 'localhost:8787/api/indexer/search?q=martial%20peak' | jq '.[0] | {indexer_id, title, type}'
+curl -X POST localhost:8787/api/series -H "X-Api-Key: $KEY" -H 'content-type: application/json' \
   -d '{"indexer_id": "19455438921", "monitor": "all"}'
 
 # What is downloading?
-curl -s localhost:8787/api/queue | jq '.current, .total'
+curl -s -H "X-Api-Key: $KEY" localhost:8787/api/queue | jq '.current, .total'
 
 # Check every hour at :05 from cron instead of the built-in interval
-5 * * * * curl -fsX POST localhost:8787/api/system/check-now
+5 * * * * curl -fsX POST -H "X-Api-Key: <key>" localhost:8787/api/system/check-now
 ```
