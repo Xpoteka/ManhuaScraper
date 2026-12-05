@@ -60,6 +60,18 @@ def migrate(db_path: str | Path) -> bool:
         con.close()
 
 
+def _keep_queue_place_on_retry(con: sqlite3.Connection) -> None:
+    """1.0.1: a chapter waiting for a retry used to get a queued_at in the future,
+    which sent it to the back of the queue. Move that time to retry_at, and give
+    the chapter back an early place in the queue (when it was found)."""
+    n = con.execute(
+        "UPDATE chapters SET retry_at = queued_at, queued_at = discovered_at "
+        "WHERE upper(state) = 'QUEUED' AND error IS NOT NULL"
+    ).rowcount
+    if n:
+        log.info("Database: %d chapter(s) waiting for a retry keep their place in the queue", n)
+
+
 def _add_new_columns(con: sqlite3.Connection) -> bool:
     """Add columns that newer versions added to an existing table.
 
@@ -85,6 +97,8 @@ def _add_new_columns(con: sqlite3.Connection) -> bool:
             con.execute(f'ALTER TABLE "{name}" ADD COLUMN "{col.name}" {col.type.compile(dialect=dialect)}')
             log.info("Database: added column %s.%s", name, col.name)
             changed = True
+            if (name, col.name) == ("chapters", "retry_at"):
+                _keep_queue_place_on_retry(con)
     con.commit()
     return changed
 

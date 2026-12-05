@@ -28,7 +28,17 @@ Every series you added, in one of three views (buttons on the right of the toolb
 | Overview | Cover, status, author, description and progress in a list. |
 | Table | One compact row per series, with its sites, status, progress, latest chapter and date added. |
 
-**Sort** orders by title, latest chapter, date added, status, missing chapters, progress or chapter count. The active option has an arrow showing the direction; pick it again to reverse it (A to Z becomes Z to A, newest first becomes oldest first). A new option starts in its natural direction: A to Z for titles, newest or most first for the rest. In the table view, click a column header to sort by it, and click it again to reverse. **Filter** narrows to monitored, unmonitored, ongoing, completed, series with missing chapters, series with failed downloads, series that need a MangaUpdates match (also flagged *Match?* on the poster), or series not found on any site. Your choices are remembered in this browser.
+**Sort** orders by title, latest chapter, date added, status, missing chapters, progress or chapter count. The active option has an arrow showing the direction; pick it again to reverse it (A to Z becomes Z to A, newest first becomes oldest first). A new option starts in its natural direction: A to Z for titles, newest or most first for the rest. In the table view, click a column header to sort by it, and click it again to reverse. **Filter** narrows to:
+
+- **Monitored** / **Unmonitored**, and by status: **Ongoing**, **Completed**, **On hiatus**, **Cancelled**.
+- **Missing chapters**: monitored series with chapters a site offers that are not downloaded and not in the download queue (the same chapters as *Wanted → Missing*). Locked and ignored chapters, and chapters no site offers any more, never count as missing.
+- **Downloading**: series with chapters in the download queue.
+- **Has failures**: series with a failed download, including chapters that failed once and wait for another try.
+- **All downloaded**: every chapter you can get is on disk.
+- **Needs a metadata match**: series ManhuaScraper could not match on its own (also flagged *Match?* on the poster). Series it is still matching are not listed.
+- **Not on any site**: series not linked to any download site.
+
+The progress bars and the totals under the library count the same way: locked, ignored and no-longer-offered chapters are left out of the total. Your choices are remembered in this browser.
 
 The bar under each cover shows downloaded / downloadable chapters (locked chapters don't count). Its colour, also explained in the legend at the bottom of the page:
 

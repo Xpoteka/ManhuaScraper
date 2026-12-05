@@ -176,15 +176,27 @@ async function getLibrary(force = false) {
   return libraryCache.list;
 }
 
-/** Library-wide numbers for a series card. */
+/** Library-wide numbers for a series card. The counts come from the server (manhuascraper/filters.py):
+ *  "available" leaves out locked, ignored and no-longer-on-a-site chapters; "missing" leaves out queued ones. */
 function seriesStats(s) {
-  const avail = Math.max(0, s.chapter_count - s.locked_count);
+  const avail = s.available_count;
   const have = s.downloaded_count;
   const pct = avail ? Math.min(100, Math.round((100 * have) / avail)) : 0;
   const cls = s.queued_count ? "active" : s.failed_count ? "failed" : !s.monitored ? "unmonitored"
-    : have >= avail ? (s.status === "completed" ? "complete" : "caught-up") : "missing";
-  return { avail, have, pct, cls, missing: Math.max(0, avail - have) };
+    : s.missing_count ? "missing" : s.status === "completed" ? "complete" : "caught-up";
+  return { avail, have, pct, cls, missing: s.missing_count };
 }
+
+/** Can this chapter be on disk? Not locked or ignored, and downloaded already or offered by a site. */
+const chapterAvailable = c => !c.locked && !c.ignored && (c.state === "downloaded" || c.releases.length > 0);
+
+/** Library filters. Which series match is decided by the server (manhuascraper/filters.py, the "filters" field). */
+const LIBRARY_FILTERS = [
+  ["all", "All"], ["monitored", "Monitored"], ["unmonitored", "Unmonitored"],
+  ["ongoing", "Ongoing"], ["completed", "Completed"], ["hiatus", "On hiatus"], ["cancelled", "Cancelled"],
+  ["missing", "Missing chapters"], ["queued", "Downloading"], ["failed", "Has failures"], ["downloaded", "All downloaded"],
+  ["review", "Needs a metadata match"], ["nosite", "Not on any site"],
+];
 const progressBar = (have, total, cls, extra = "") =>
   `<div class="progress ${cls} ${extra}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${have}"><span style="width:${total ? Math.min(100, (100 * have) / total) : 0}%"></span><b>${have} / ${total}</b></div>`;
 
@@ -253,17 +265,8 @@ async function libraryPage() {
   await getSources();
   const series = await getLibrary(true);
 
-  const filters = {
-    all: ["All", () => true],
-    monitored: ["Monitored", s => s.monitored],
-    unmonitored: ["Unmonitored", s => !s.monitored],
-    ongoing: ["Ongoing", s => s.status === "ongoing"],
-    completed: ["Completed", s => s.status === "completed"],
-    missing: ["Missing chapters", s => s.monitored && seriesStats(s).missing > 0],
-    failed: ["Has failures", s => s.failed_count > 0],
-    review: ["Needs a metadata match", s => s.index_state === "review" || s.index_state === "pending"],
-    nosite: ["Not on any site", s => !(s.sources || []).length],
-  };
+  const filters = Object.fromEntries(LIBRARY_FILTERS.map(([k, label]) =>
+    [k, [label, k === "all" ? () => true : s => (s.filters || []).includes(k)]]));
   // [label, value to sort by, direction used when the option is first picked]
   const sorts = LIBRARY_SORTS;
   if (!filters[ui.filter]) ui.filter = "all";
@@ -330,7 +333,7 @@ async function libraryPage() {
     const totals = series.reduce((a, s) => {
       const st = seriesStats(s);
       a.mon += s.monitored ? 1 : 0; a.ongoing += s.status === "ongoing" ? 1 : 0;
-      a.ch += s.chapter_count; a.have += s.downloaded_count; a.missing += s.monitored ? st.missing : 0;
+      a.ch += st.avail; a.have += s.downloaded_count; a.missing += s.monitored ? st.missing : 0;
       return a;
     }, { mon: 0, ongoing: 0, ch: 0, have: 0, missing: 0 });
     $("#libFooter").innerHTML = series.length ? `
@@ -612,7 +615,7 @@ function chapterGroups(chapters) {
 
 const chFilters = {
   all: ["All", () => true],
-  missing: ["Missing", c => c.state === "missing"],
+  missing: ["Missing", c => c.state === "missing" && c.releases.length > 0],
   downloaded: ["Downloaded", c => c.state === "downloaded"],
   queued: ["Queued", c => c.state === "queued" || c.state === "downloading"],
   failed: ["Failed", c => c.state === "failed"],
@@ -642,9 +645,10 @@ async function seriesPage(id) {
   if (!chFilters[ui.chFilter]) ui.chFilter = "all";
 
   const header = () => {
-    const downloadable = s.chapters.filter(c => !c.locked && !c.ignored);
+    const downloadable = s.chapters.filter(chapterAvailable);
     const have = downloadable.filter(c => c.state === "downloaded").length;
-    const st = seriesStats({ ...s, chapter_count: downloadable.length, locked_count: 0, downloaded_count: have,
+    const st = seriesStats({ ...s, available_count: downloadable.length, downloaded_count: have,
+      missing_count: downloadable.filter(c => c.state === "missing").length,
       queued_count: s.chapters.filter(c => c.state === "queued" || c.state === "downloading").length, failed_count: s.chapters.filter(c => c.state === "failed").length });
     const latest = s.chapters.find(c => c.published_at);
     const locked = s.chapters.filter(c => c.locked).length;
@@ -770,7 +774,7 @@ async function seriesPage(id) {
     const html = groups.map(g => {
       const items = g.items.filter(f);
       if (!items.length && ui.chFilter !== "all") return "";
-      const avail = g.items.filter(c => !c.locked && !c.ignored);
+      const avail = g.items.filter(chapterAvailable);
       const have = avail.filter(c => c.state === "downloaded").length;
       const cls = avail.some(c => c.state === "queued" || c.state === "downloading") ? "active" : avail.some(c => c.state === "failed") ? "failed"
         : have >= avail.length ? "complete" : s.monitored ? "missing" : "unmonitored";
@@ -1887,7 +1891,7 @@ async function statsPage(daysArg) {
     const [st, sources] = await Promise.all([api(`/stats?days=${days}${refresh ? "&refresh=true" : ""}`), getSources()]);
     if (location.hash !== hash) return;
     const ch = st.chapters, se = st.series, files = st.files, disk = st.disk;
-    const total = ch.total - ch.locked - ch.ignored;
+    const total = ch.available;
     const dl = ch.by_state.downloaded;
     const sum30 = st.activity.reduce((a, d) => a + d.downloaded, 0);
     const fail30 = st.activity.reduce((a, d) => a + d.failed, 0);
@@ -1899,9 +1903,9 @@ async function statsPage(daysArg) {
 
     $("#stats").innerHTML = `
       <div class="tiles">
-        ${tile("Series", fmtNum(se.total), `${fmtNum(se.monitored)} monitored · ${fmtNum(se.complete)} complete`, "#/")}
+        ${tile("Series", fmtNum(se.total), `${fmtNum(se.monitored)} monitored · ${fmtNum(se.complete)} all downloaded`, "#/")}
         ${tile("Chapters downloaded", fmtNum(dl), `of ${fmtNum(total)} available${total ? ` · ${Math.round((100 * dl) / total)}%` : ""}`)}
-        ${tile("Missing", fmtNum(ch.by_state.missing), `${fmtNum(ch.by_state.queued + ch.by_state.downloading)} queued · ${fmtNum(ch.by_state.failed)} failed`, "#/wanted/missing")}
+        ${tile("Missing", fmtNum(ch.missing), `${fmtNum(ch.by_state.queued + ch.by_state.downloading)} queued · ${fmtNum(ch.by_state.failed)} failed`, "#/wanted/missing")}
         ${tile("Library size", fmtBytes(files.size), dl ? `${fmtBytes(files.average_chapter)} per chapter` : "")}
         ${tile("Pages", fmtNum(ch.pages), dl ? `${Math.round(ch.pages / dl)} per chapter` : "")}
         ${tile(`Last ${days} days`, fmtNum(sum30), `chapters downloaded${fail30 ? ` · ${fmtNum(fail30)} failed` : ""}`, "#/activity/history")}

@@ -167,7 +167,8 @@ def test_failed_download_is_retried_later_then_marked_failed(library):
     assert library.process_one()
     ch = chapters(library, sid)[1.0]
     assert ch.state == DownloadState.QUEUED and "boom" in ch.error
-    assert ch.queued_at > (utcnow() + timedelta(minutes=4)).replace(tzinfo=None)  # SQLite drops the zone  # waits before the retry
+    assert ch.retry_at > (utcnow() + timedelta(minutes=4)).replace(tzinfo=None)  # SQLite drops the zone  # waits before the retry
+    assert ch.queued_at < utcnow().replace(tzinfo=None)  # but keeps its place in the queue
     assert library._claim() is None  # not ready yet
     assert not events(library, "failed")  # no noise while it is still retrying
 
@@ -180,6 +181,22 @@ def test_failed_download_is_retried_later_then_marked_failed(library):
     library.set_chapters_state([ch.id], True)
     drain(library)
     assert chapters(library, sid)[1.0].state == DownloadState.DOWNLOADED
+
+
+def test_a_retry_keeps_its_place_in_the_queue(library):
+    """A chapter that failed once must not wait behind everything queued after it."""
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
+    chs = chapters(library, sid)
+    library.source("demo").http.fail_urls.add("https://demo.example/1/0.png")
+    library.set_chapters_state([chs[1.0].id], True)
+    assert library.process_one()  # fails, waits for a retry
+    library.set_chapters_state([chs[2.0].id, chs[3.0].id], True)  # queued after it
+    library.source("demo").http.fail_urls.clear()
+
+    with library.Session.begin() as s:  # the retry time has come
+        s.get(Chapter, chs[1.0].id).retry_at = utcnow() - timedelta(seconds=1)
+    job = library._claim()
+    assert job and job[0].id == chs[1.0].id
 
 
 def test_retries_can_be_turned_off(library):
