@@ -61,6 +61,7 @@ Nothing touches the network. The pieces:
 | `test_list_providers.py` | Each list provider against answers saved from the real sites (`tests/fixtures/lists`). |
 | `test_service.py` | Monitor modes, the queue, retries, early-access unlocks, monitoring, and that deleting files never touches files ManhuaScraper didn't create. |
 | `test_filters.py` | Library filters and the chapter counts behind them (missing vs queued vs unavailable), the same counts on the series page, Wanted and Statistics, and the 1.0.1 retry-place upgrade. |
+| `test_custom_filters.py` | The Sonarr-style filter engine (every field type and test), checking custom filters before they are saved, the custom filter API, `/api/series?filter=` and Update Filtered. |
 | `test_multisource.py` | Matching on the indexer and sites, merged chapter lists, download order and fallback, manual links and chapter fixes, ignore, delete, merge. |
 | `test_migration.py` | Upgrading a 0.3 database keeps series, chapters, states, files and history. |
 | `test_indexer.py` | MangaUpdates against recorded responses, status parsing, title matching rules. |
@@ -68,7 +69,7 @@ Nothing touches the network. The pieces:
 | `test_cli.py` | Every CLI command. |
 | `test_app.py` | End-to-end runs: add, download, new chapter, delete. |
 | `test_stats.py` | `/api/stats`: counts, file sizes and their cache, the activity per day. |
-| `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and Playwright click-throughs at desktop, tablet and phone sizes: every page, the calendar, import lists, download speed, and the login (skipped without `playwright`). |
+| `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and Playwright click-throughs at desktop, tablet and phone sizes: every page, the calendar, import lists, download speed, library filters, the custom filter builder, the chapter tabs on the series page, and the login (skipped without `playwright`). |
 | `test_auth.py` | Password hashing, sessions and their expiry, tampered cookies, the API key, home network addresses, lockout, the first-run setup, every `/api/auth` endpoint, `MANHUASCRAPER_AUTH=external`, the `auth` CLI. |
 | `test_fallback_indexer.py` | MangaDex against recorded answers, and series the main indexer does not list. |
 | `test_parallel.py` | Parallel downloads: per-site limits, images per second, pauses on 429/503, the speed numbers. |

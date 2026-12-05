@@ -756,6 +756,159 @@ def test_browser_library_filters(live_server, ui_lib, viewport):
 
 
 @pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_custom_filters(live_server, ui_lib, viewport):
+    """Sonarr's custom filters: build one, it is picked and remembered, edit it, delete it (back to All)."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+        titles = lambda: sorted(page.locator(".poster .t").all_inner_texts())
+        assert page.locator("#checkLabel").inner_text() == "Update All"
+
+        # No custom filters yet: "Custom Filters" opens the builder straight away.
+        page.click("#filterMenu summary")
+        page.click("[data-custom-filters]")
+        page.wait_for_selector(".modal .cf-cond")
+        assert page.locator(".modal-head h3").inner_text() == "Add Custom Filter"
+        page.click("#cfSave")
+        assert "label" in page.locator("#cfError").inner_text()
+        page.fill("#cfLabel", "Only One")
+        page.select_option("[data-field='0']", "title")
+        assert page.locator("[data-op='0']").input_value() == "contains"
+        page.fill("[data-text='0']", "one")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".modal .tag")
+        # A second condition: monitored is yes.
+        page.click("[data-addrow='0']")
+        page.select_option("[data-field='1']", "monitored")
+        shot(page, viewport, "filter-builder")
+        page.click("#cfSave")
+        page.wait_for_selector(".modal-bg", state="detached")
+
+        # Saving picks the new filter, like Sonarr.
+        page.wait_for_function("() => document.querySelectorAll('.poster').length === 1")
+        assert titles() == ["Series One"]
+        assert "Only One" in page.locator(".filter-chip").inner_text()
+        assert page.locator("#checkLabel").inner_text() == "Update Filtered"
+        assert "1 of 2 series" in page.locator("#libFooter").inner_text()
+        assert page.locator("#filterBtn.on").count() == 1
+
+        # It is remembered, and listed under the predefined filters with its count.
+        page.reload()
+        page.wait_for_selector(".poster")
+        assert titles() == ["Series One"]
+        page.click("#filterMenu summary")
+        custom = page.locator("#filterMenu button[data-filter]").filter(has_text="Only One")
+        assert custom.count() == 1 and custom.locator(".count").inner_text() == "1"
+        shot(page, viewport, "filter-menu")
+
+        # Edit: look for "two" instead.
+        page.click("[data-custom-filters]")
+        page.wait_for_selector(".cf-row")
+        page.click("[data-edit]")
+        page.wait_for_selector(".modal .cf-cond")
+        assert page.locator("#cfLabel").input_value() == "Only One"
+        page.click("[data-untag='0:0']")
+        page.fill("[data-text='0']", "two")
+        page.fill("#cfLabel", "Only Two")
+        page.click("#cfSave")  # the typed text counts even without Enter
+        page.wait_for_function("() => document.querySelector('.poster .t')?.textContent === 'Series Two'")
+        assert titles() == ["Series Two"]
+
+        # Clearing from the chip goes back to All; picking the custom filter again from the menu works.
+        page.click("#clearChip")
+        page.wait_for_function("() => document.querySelectorAll('.poster').length === 2")
+        page.click("#filterMenu summary")
+        page.locator("#filterMenu button[data-filter]").filter(has_text="Only Two").click()
+        page.wait_for_function("() => document.querySelectorAll('.poster').length === 1")
+
+        # Delete it while it is in use: the library goes back to All.
+        page.click("#filterMenu summary")
+        page.click("[data-custom-filters]")
+        page.click("[data-del]")
+        page.click("#cOk")
+        page.wait_for_function("() => document.querySelectorAll('.poster').length === 2")
+        assert page.evaluate("JSON.parse(localStorage.getItem('ms.ui')).filter") == "all"
+        assert page.locator(".filter-chip").count() == 0
+        page.click("#filterMenu summary")
+        assert page.locator("#filterMenu").inner_text().count("Only Two") == 0
+        browser.close()
+        assert not errors, errors
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}])
+def test_browser_series_page_chapter_tabs_match_the_library(live_server, ui_lib, viewport):
+    """The chapter tabs on the series page count chapters the way the library and its filters do."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with ui_lib.Session.begin() as s:
+        chs = {c.number: c for c in s.scalars(select(Chapter).where(Chapter.series_id == 1))}
+        chs[1.0].state = DownloadState.DOWNLOADED
+        chs[2.0].state, chs[2.0].error = DownloadState.QUEUED, "boom"  # failed once, waiting for a retry
+        chs[3.0].state, chs[3.0].ignored = DownloadState.MISSING, True
+        chs[4.0].state = DownloadState.FAILED
+    client = TestClient(create_app(ui_lib, start_background=False, auth=False))
+    counts = client.get("/api/series/1").json()
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        page.goto(live_server + "/#/series/1")
+        page.wait_for_selector("#chFilter button")
+        tab = lambda k: int(page.locator(f"[data-chf={k}] .count").inner_text()) if page.locator(f"[data-chf={k}]").count() else 0
+        assert tab("missing") == counts["missing_count"] == 1  # chapter 5 only: 3 is ignored
+        assert tab("ignored") == counts["ignored_count"] == 1
+        assert tab("downloaded") == counts["downloaded_count"] == 1
+        assert tab("failed") == counts["failed_count"] + counts["retrying_count"] == 2
+        assert tab("locked") == counts["locked_count"] == 1
+        bar = page.locator(".hero .progress b").inner_text()
+        assert bar == f"{counts['downloaded_count']} / {counts['available_count']}"
+        browser.close()
+
+
+def test_browser_library_redraws_when_downloads_finish(live_server, ui_lib):
+    """The library refreshes every 30 s; a series leaves "Missing chapters" once its chapters are in (it used to
+    fetch the new data and keep showing the old)."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport={"width": 1366, "height": 850})
+        page.clock.install()
+        page.add_init_script("localStorage.setItem('ms.ui', JSON.stringify({filter: 'missing'}))")
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+        assert page.locator(".poster .t").all_inner_texts() == ["Series One"]
+        _states(ui_lib, {n: DownloadState.DOWNLOADED for n in (1.0, 2.0, 3.0, 4.0, 5.0)})
+        page.clock.run_for(31_000)
+        page.wait_for_selector("text=No series match")
+        assert "hidden by the applied filter" in page.locator("#grid").inner_text()
+        browser.close()
+
+
+def test_browser_a_slow_library_redraw_does_not_cover_the_next_page(live_server):
+    """Sorting redraws the library; if the user opens another page before that finishes, the library must not
+    be drawn over it (seen in CI: Settings vanished under a late library redraw)."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport={"width": 1366, "height": 850})
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+
+        page.evaluate("""() => { const f = window.fetch; window.fetch = (u, ...a) =>
+            /api\\/(series|filters)/.test(u) ? new Promise(r => setTimeout(r, 1500)).then(() => f(u, ...a)) : f(u, ...a); }""")
+        page.click("#sortMenu summary")
+        page.click("[data-sort=added]")
+        page.goto(live_server + "/#/settings")
+        page.wait_for_selector("[data-libv=table]")
+        page.wait_for_timeout(3500)
+        assert page.locator("[data-libv=table]").count() == 1 and page.locator(".poster").count() == 0
+        browser.close()
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
 def test_browser_adult_toggle(live_server, ui_lib, viewport):
     """The 18+ button in the header hides and shows 18+ series; a series can be marked 18+ on its page."""
     sync_api = pytest.importorskip("playwright.sync_api")

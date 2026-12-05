@@ -198,6 +198,21 @@ class Event(Base):
     message: Mapped[str] = mapped_column(Text)
 
 
+class CustomFilter(Base):
+    """A filter the user saved from the filter builder (Sonarr's custom filters).
+
+    ``filters`` is a list of conditions, see :mod:`manhuascraper.filters`.
+    ``type`` says which list it filters; only the library ("series") has them so far.
+    """
+
+    __tablename__ = "custom_filters"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    type: Mapped[str] = mapped_column(String(32), default="series", index=True)
+    label: Mapped[str] = mapped_column(String(200))
+    filters: Mapped[list] = mapped_column(JSON, default=list)
+
+
 class ImportItemState(str, enum.Enum):
     NEW = "new"  # not handled yet
     ADDED = "added"  # added to the library by this list

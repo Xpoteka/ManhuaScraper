@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from . import __version__, auth as authmod, filters, forecast, indexers, lists, sources, stats
 from .auth import Auth, AuthError
-from .db import Chapter, ChapterRelease, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
+from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
@@ -196,6 +196,16 @@ class AddSeries(BaseModel):
     source: str | None = None
     series_id: str | None = None
     monitor: str = MonitorMode.ALL
+
+
+class CustomFilterBody(BaseModel):
+    label: str
+    filters: list
+    type: str = "series"
+
+
+class RefreshSeries(BaseModel):
+    series_ids: list[int] | None = None
 
 
 class PatchSeries(BaseModel):
@@ -592,19 +602,102 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     # ---------------------------------------------------------------- series
 
+    def _custom_filters(session, type_: str = "series") -> list[CustomFilter]:
+        return list(session.scalars(select(CustomFilter).where(CustomFilter.type == type_).order_by(CustomFilter.id)))
+
+    def _library(session) -> list[dict]:
+        """Every series as the library shows it, with the filters (predefined keys, custom ids) it is in."""
+        counts = filters.chapter_counts(session)
+        latest = dict(session.execute(select(Chapter.series_id, func.max(Chapter.published_at)).group_by(Chapter.series_id)).all())
+        custom = [(f.id, f.filters) for f in _custom_filters(session)]
+        now = datetime.now(timezone.utc)
+        out = []
+        for s in session.scalars(select(Series).where(*_visible()).options(selectinload(Series.links))
+                                 .order_by(func.lower(Series.title))):
+            item = series_json(s, {**counts.get(s.id, filters.EMPTY_COUNTS), "latest_chapter_at": latest.get(s.id)},
+                               links=False)
+            item["filters"] = filters.matching_filters(item, custom, now)
+            out.append(item)
+        return out
+
     @app.get("/api/series")
-    def list_series():
+    def list_series(filter: str | None = None):
+        """The library. ``filter`` is a predefined filter key (``missing``) or a custom filter id (``3``)."""
         with lib.Session() as session:
-            counts = filters.chapter_counts(session)
-            latest = dict(session.execute(select(Chapter.series_id, func.max(Chapter.published_at)).group_by(Chapter.series_id)).all())
-            out = []
-            for s in session.scalars(select(Series).where(*_visible()).options(selectinload(Series.links))
-                                     .order_by(func.lower(Series.title))):
-                item = series_json(s, {**counts.get(s.id, filters.EMPTY_COUNTS), "latest_chapter_at": latest.get(s.id)},
-                                   links=False)
-                item["filters"] = filters.matching_filters(item)
-                out.append(item)
-            return out
+            out = _library(session)
+            if filter in (None, "", "all"):
+                return out
+            key: str | int = int(filter) if filter.isdigit() else filter
+            if key not in filters.PREDEFINED and session.get(CustomFilter, key if isinstance(key, int) else -1) is None:
+                raise HTTPException(404, f"No filter {filter!r}")
+            return [x for x in out if key in x["filters"]]
+
+    @app.post("/api/series/refresh")
+    def refresh_many(body: RefreshSeries):
+        """Check series for new chapters in the background: the given ones (Update Filtered), or every monitored one."""
+        lib.run_monitor_now(body.series_ids)
+        return {"ok": True, "count": len(body.series_ids) if body.series_ids is not None else None}
+
+    # ---------------------------------------------------------------- filters
+
+    def _filter_json(f: CustomFilter) -> dict:
+        return {"id": f.id, "type": f.type, "label": f.label, "filters": f.filters}
+
+    @app.get("/api/filters")
+    def filter_info():
+        """What the filter menu and the filter builder need: fields, operators, value choices, predefined and custom filters."""
+        with lib.Session() as session:
+            series = _library(session)
+            custom = [_filter_json(f) for f in _custom_filters(session)]
+        counts = {}
+        for s in series:
+            for k in s["filters"]:
+                counts[k] = counts.get(k, 0) + 1
+        return {**filters.describe(), "options": filters.field_options(series), "custom": custom,
+                "counts": {str(k): v for k, v in counts.items()}, "total": len(series)}
+
+    def _clean_filter(body: CustomFilterBody) -> tuple[str, list]:
+        label = body.label.strip()
+        if not label:
+            raise HTTPException(400, "Give the filter a label")
+        if body.type != "series":
+            raise HTTPException(400, "Only the library (type 'series') has custom filters")
+        try:
+            return label, filters.clean_conditions(body.filters)
+        except filters.FilterError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/customfilter")
+    def list_custom_filters():
+        with lib.Session() as session:
+            return [_filter_json(f) for f in _custom_filters(session)]
+
+    @app.post("/api/customfilter", status_code=201)
+    def add_custom_filter(body: CustomFilterBody):
+        label, conds = _clean_filter(body)
+        with lib.Session.begin() as session:
+            f = CustomFilter(type=body.type, label=label, filters=conds)
+            session.add(f)
+            session.flush()
+            return _filter_json(f)
+
+    @app.put("/api/customfilter/{filter_id}")
+    def update_custom_filter(filter_id: int, body: CustomFilterBody):
+        label, conds = _clean_filter(body)
+        with lib.Session.begin() as session:
+            f = session.get(CustomFilter, filter_id)
+            if f is None:
+                raise HTTPException(404, "Custom filter not found")
+            f.label, f.filters = label, conds
+            return _filter_json(f)
+
+    @app.delete("/api/customfilter/{filter_id}", status_code=204)
+    def delete_custom_filter(filter_id: int):
+        with lib.Session.begin() as session:
+            f = session.get(CustomFilter, filter_id)
+            if f is None:
+                raise HTTPException(404, "Custom filter not found")
+            session.delete(f)
 
     @app.post("/api/series", status_code=201)
     def add_series(body: AddSeries):

@@ -37,12 +37,13 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/series` | All series, sorted by title, with chapter counts and `filters`: the keys of the library filters the series is in (`monitored`, `unmonitored`, `ongoing`, `completed`, `hiatus`, `cancelled`, `missing`, `queued`, `failed`, `downloaded`, `review`, `nosite`). Counts: `chapter_count` (all), `downloaded_count`, `missing_count` (can be downloaded, not queued yet), `queued_count` (queued or downloading), `retrying_count` (the queued ones waiting for another try after a failure), `failed_count`, `locked_count`, `ignored_count`, `unavailable_count` (no site offers it any more), `available_count` (what a complete series has: all but locked, ignored and unavailable). Also `latest_chapter_at`. |
+| `GET` | `/api/series?filter=` | All series, sorted by title, with chapter counts and `filters`: the keys of the built-in library filters the series is in (`monitored`, `unmonitored`, `ongoing`, `completed`, `hiatus`, `cancelled`, `missing`, `queued`, `failed`, `downloaded`, `review`, `nosite`) and the ids of the custom filters it is in. `filter` (optional) returns only the series in one filter: a key, or a custom filter id. 404 if there is no such filter. Counts: `chapter_count` (all), `downloaded_count`, `missing_count` (can be downloaded, not queued yet), `queued_count` (queued or downloading), `retrying_count` (the queued ones waiting for another try after a failure), `failed_count`, `locked_count`, `ignored_count`, `unavailable_count` (no site offers it any more), `available_count` (what a complete series has: all but locked, ignored and unavailable). Also `latest_chapter_at`. |
 | `POST` | `/api/series` | Add a series. Body `{"indexer_id": "19455438921", "monitor": "all"}` (add `"indexer": "mangadex"` for a MangaDex id), or from a site `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`. `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
 | `GET` | `/api/series/{id}` | Series details, the same counts as `/api/series`, site `links` and `chapters` (newest first, each with its `releases`). |
 | `PATCH` | `/api/series/{id}` | Change `{"monitored": true}`, `{"preferred_source": "asurascans"}` (`""` = default order) and/or `{"adult": true}` (mark 18+ by hand; `adult_source` becomes `manual`). Returns the series, or `{"id", "adult": true, "hidden": true}` when it was just marked 18+ while those are hidden. |
 | `DELETE` | `/api/series/{id}?delete_files=false` | Remove a series. With `delete_files=true` it also deletes the files it downloaded (see [Removing a series](usage.md#removing-a-series)). Returns 204. |
 | `POST` | `/api/series/{id}/refresh` | Re-read metadata and every site now. Returns `{"new_chapters": 2}`. |
+| `POST` | `/api/series/refresh` | Check several series for new chapters in the background: `{"series_ids": [1, 2]}` (the library's **Update Filtered**; unmonitored series too), or `{}` for every monitored series (**Update All**). Does not move the next scheduled check. |
 | `PUT` | `/api/series/{id}/indexer` | Link to a MangaUpdates entry: `{"indexer_id": "..."}`, another indexer's entry: `{"indexer": "mangadex", "indexer_id": "<uuid>"}`, or any indexer link `{"url": "https://mangadex.org/title/..."}`. `409` with `{"detail": {"message", "series_id", "title"}}` when another series already has it. |
 | `DELETE` | `/api/series/{id}/indexer` | Use no indexer for this series: its details come from its download site (`index_state` `none`). |
 | `POST` | `/api/series/{id}/merge` | `{"into": 7}`: fold this series into series 7 (site links, chapters, files). |
@@ -85,6 +86,18 @@ A chapter:
 ```
 
 `state` is one of `missing`, `queued`, `downloading`, `downloaded`, `failed`, `skipped` (see [Chapter states](usage.md#chapter-states)). `file_path` is relative to the library folder. `releases` and `blocked` (sites marked wrong) are only in the series details.
+
+## Filters
+
+Library filters work like Sonarr's: a filter is a list of conditions `{"key": field, "type": test, "value": ...}`, all of which must hold. With a list as `value`, any value may match (for `notEqual` and `notContains`: none may). See [Custom filters](ui.md#custom-filters) for the fields and tests.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/filters` | What the filter menu and builder need: `fields` (`key`, `label`, `type`), `operators` per field type, `time_units`, `predefined` filters (with their conditions), `custom` filters, `options` (the values each choice or list field can take in this library), `counts` (series per filter key or custom id) and `total`. |
+| `GET` | `/api/customfilter` | Saved custom filters: `[{"id": 1, "type": "series", "label": "...", "filters": [...]}]`. |
+| `POST` | `/api/customfilter` | Save one: `{"label": "Ongoing manhwa", "filters": [{"key": "status", "type": "equal", "value": ["ongoing"]}, {"key": "type", "type": "equal", "value": ["manhwa"]}]}`. Returns it with its `id` (201). 400 with a reason if a condition is not valid. |
+| `PUT` | `/api/customfilter/{id}` | Replace its label and conditions. |
+| `DELETE` | `/api/customfilter/{id}` | Delete it (204). |
 
 ## Chapters
 

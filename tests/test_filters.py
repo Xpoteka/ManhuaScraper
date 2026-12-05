@@ -189,15 +189,15 @@ def test_a_series_without_chapters(client, library, sid):
 def test_every_filter_has_a_test_above():
     tested = {"monitored", "unmonitored", "ongoing", "completed", "hiatus", "cancelled", "missing", "queued",
               "failed", "downloaded", "review", "nosite"}
-    assert set(filters.LIBRARY_FILTERS) - {"all"} == tested
+    assert set(filters.PREDEFINED) - {"all"} == tested
 
 
-def test_the_ui_lists_the_same_filters():
+def test_the_ui_takes_its_filters_from_the_server(client):
+    """No second list of filters in app.js that could drift from the server's: the menu comes from /api/filters."""
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    block = js[js.index("const LIBRARY_FILTERS = ["):]
-    block = block[:block.index("];")]
-    ui = dict(re.findall(r'\["(\w+)", "([^"]+)"\]', block))
-    assert ui == {k: label for k, (label, _) in filters.LIBRARY_FILTERS.items()}
+    assert "const LIBRARY_FILTERS" not in js and 'api("/filters")' in js
+    info = client.get("/api/filters").json()
+    assert [(f["key"], f["label"]) for f in info["predefined"]] == [(k, label) for k, (label, _) in filters.PREDEFINED.items()]
 
 
 # ------------------------------------------------------------------ counts on the series page and elsewhere
