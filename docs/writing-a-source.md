@@ -57,6 +57,10 @@ class MySite(Source):
     base_url = "https://mysite.example"
     lang = "en"
     rate_limit = 1.0                    # max requests per second for this site
+    # Optional download defaults (users can change them in Settings):
+    # download_chapters = 3             # chapters at the same time
+    # download_pages = 4                # page images at the same time per chapter
+    # image_rate_limit = 10.0           # page images per second (often a CDN)
 
     def search(self, query: str, page: int = 1) -> list[SeriesSummary]:
         """Search the site. An empty query should return popular series."""

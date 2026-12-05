@@ -1154,20 +1154,26 @@ async function queuePage() {
   const draw = async () => {
     const [q, lib] = await Promise.all([api("/queue"), getLibrary()]);
     if (location.hash !== hash) return;
-    const cur = q.current;
-    const pct = cur && cur.total ? Math.round((100 * cur.done) / cur.total) : 0;
-    const curSeries = cur && q.items.find(i => i.id === cur.chapter_id);
+    const active = q.active || (q.current ? [q.current] : []);
     const coverOf = sid => lib.find(x => x.id === sid)?.cover || `/api/series/${sid}/cover`;
-    $("#act").innerHTML = `
-      <h2 class="section">Downloading now</h2>
-      ${cur ? `<div class="card now">
-          <div class="art">${curSeries ? cover(coverOf(curSeries.series_id), cur.series_title) : ""}</div>
+    const sp = q.speed || {};
+    const eta = sp.chapters_per_hour ? q.total / sp.chapters_per_hour : 0;
+    const nowCard = cur => {
+      const pct = cur.total ? Math.round((100 * cur.done) / cur.total) : 0;
+      const sid = cur.series_id;
+      return `<div class="card now">
+          <div class="art">${sid ? cover(coverOf(sid), cur.series_title) : ""}</div>
           <div style="min-width:0">
-            <div style="font-weight:650">${curSeries ? `<a href="#/series/${curSeries.series_id}">${esc(cur.series_title)}</a>` : esc(cur.series_title)}</div>
-            <div class="muted">${esc(cur.chapter_name)}${cur.source ? ` · from ${esc(cur.source)}` : ""}</div>
+            <div style="font-weight:650" class="ellipsis">${sid ? `<a href="#/series/${sid}">${esc(cur.series_title)}</a>` : esc(cur.series_title)}</div>
+            <div class="muted ellipsis">${esc(cur.chapter_name)}${cur.source ? ` · from ${esc(cur.source)}` : ""}</div>
             <div class="progress active"><span style="width:${pct}%"></span></div>
-            <div class="muted small">${cur.done} of ${cur.total || "?"} pages · ${pct}%</div>
-          </div></div>`
+            <div class="muted small">${cur.done} of ${cur.total || "?"} pages · ${pct}%${cur.bytes ? ` · ${fmtBytes(cur.bytes)}` : ""}</div>
+          </div></div>`;
+    };
+    $("#act").innerHTML = `
+      <h2 class="section">Downloading now ${active.length ? `<span class="faint">(${active.length})</span>` : ""}</h2>
+      ${sp.chapters_per_hour ? `<p class="muted small speed-line">${fmtNum(Math.round(sp.chapters_per_hour))} chapters per hour · ${fmtBytes(sp.bytes_per_second)}/s over the last 10 minutes${eta ? ` · queue done in about ${eta >= 48 ? `${Math.round(eta / 24)} days` : `${Math.max(1, Math.round(eta))} hours`}` : ""}</p>` : ""}
+      ${active.length ? `<div class="now-grid">${active.map(nowCard).join("")}</div>`
         : `<div class="card" style="padding:18px" ><span class="muted">Nothing is downloading right now.</span></div>`}
       <h2 class="section">Queue <span class="faint">(${q.total})</span></h2>
       ${q.items.length ? `<div class="table-wrap"><table class="list">
@@ -1311,6 +1317,15 @@ async function settingsPage() {
         ${row("Retry failed downloads", `<label class="switch"><input type="checkbox" name="retry_failed" ${s.retry_failed ? "checked" : ""}><span></span></label>`, "Put a chapter back in the queue when a page fails to download.")}
         ${row("Attempts per chapter", `<input class="input" type="number" name="max_retries" min="1" max="10" value="${s.max_retries}" style="width:110px">`, "After this many failed attempts the chapter is marked failed.")}
       </div></div>
+      <div class="card"><div class="card-head"><h3>Download speed</h3><span class="muted small">Per site</span></div>
+        <div class="table-wrap" style="border:0;border-radius:0"><table class="list limits">
+          <thead><tr><th>Site</th><th class="num">Chapters at once</th><th class="num">Pages at once</th><th class="num">Images per second</th></tr></thead>
+          <tbody>${Object.entries(s.download_limits || {}).map(([k, l]) => `<tr data-limits="${esc(k)}"><td><b>${esc(sourceName(k))}</b></td>
+            ${["chapters", "pages", "images_per_second"].map(f => { const r = s.download_limit_ranges[f]; return `<td class="num"><input class="input" type="number" data-limit="${f}" min="${r.min}" max="${r.max}" step="${f === "images_per_second" ? "0.5" : "1"}" value="${l[f]}" aria-label="${esc(sourceName(k))} ${f.replace(/_/g, " ")}"></td>`; }).join("")}</tr>`).join("")}
+          </tbody></table></div>
+        <div class="help" style="padding:10px 16px 14px">Higher is faster, but a site may slow you down or block you if you push too hard.
+          <b>Images per second</b> is the real limit on how hard a site is hit; chapters and pages at once only help reach it.
+          When a site answers “too many requests”, every download from it pauses by itself. Changes apply right away.</div></div>
       </form>
       <div class="card"><div class="card-head"><h3>Interface</h3><span class="muted small">Saved in this browser</span></div><div class="card-body">
         ${row("Theme", `<div class="seg" id="theme">${[["dark", "Dark"], ["light", "Light"], ["auto", "System"]].map(([k, l]) => `<button type="button" data-theme-opt="${k}" class="${ui.theme === k ? "on" : ""}">${l}</button>`).join("")}</div>`)}
@@ -1353,6 +1368,8 @@ async function settingsPage() {
       await api("/settings", { method: "PUT", body: {
         check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
         metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
+        download_limits: Object.fromEntries($$("[data-limits]").map(tr => [tr.dataset.limits,
+          Object.fromEntries($$("[data-limit]", tr).map(i => [i.dataset.limit, +i.value]))])),
         ...(form.use_mangadex ? { fallback_indexers: form.use_mangadex.checked ? ["mangadex"] : [] } : {}) } });
       sourcesCache = null;
       indexerCache = null;
@@ -1387,7 +1404,8 @@ async function systemPage() {
         <dt>Metadata</dt><dd>${(indexer.all || [indexer]).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join(", then ")} ·
           ${lib.filter(x => x.index_state === "linked").length} matched${lib.some(x => x.index_state === "none") ? `, ${lib.filter(x => x.index_state === "none").length} from site details` : ""}${st.pending_match ? `, ${st.pending_match} waiting` : ""}${st.needs_review ? `, <a href="#/" id="reviewLink">${st.needs_review} need a match</a>` : ""}</dd>
         ${st.checking ? `<dt>Checking</dt><dd>Series ${st.checking.done + 1} of ${st.checking.total}</dd>` : ""}
-        <dt>Downloading</dt><dd>${d ? `${esc(d.series_title)} · ${esc(d.chapter_name)} (${d.done}/${d.total || "?"})` : `<span class="muted">Idle</span>`}</dd>
+        <dt>Downloading</dt><dd>${d ? ((st.downloads || []).length > 1 ? `${st.downloads.length} chapters at once` : `${esc(d.series_title)} · ${esc(d.chapter_name)} (${d.done}/${d.total || "?"})`) : `<span class="muted">Idle</span>`}${st.speed && st.speed.chapters_per_hour ? ` · ${fmtNum(Math.round(st.speed.chapters_per_hour))} chapters/hour, ${fmtBytes(st.speed.bytes_per_second)}/s` : ""}</dd>
+        ${Object.values(st.slowed_down || {}).some(Boolean) ? `<dt>Slowed down</dt><dd>${Object.entries(st.slowed_down).filter(([, v]) => v).map(([k, v]) => `${esc(sourceName(k))} asked us to slow down ${plural(v, "time")}`).join(", ")} since the app started</dd>` : ""}
       </dl></div></div>
       <div class="card"><div class="card-head"><h3>Scheduled tasks</h3></div>
         <div class="table-wrap" style="border:0;border-radius:0"><table class="list">
@@ -1639,12 +1657,13 @@ async function pollStatus() {
     const fb = $("#failedBadge");
     fb.hidden = !q.failed.length; fb.textContent = q.failed.length;
     const d = st.downloading;
+    const n = (st.downloads || []).length;
     const chip = $("#activityChip");
     chip.hidden = !d;
     if (d) {
       const pct = d.total ? Math.round((100 * d.done) / d.total) : 0;
-      chip.innerHTML = `${icon("download")}<span class="ellipsis">${esc(d.series_title)} · ${esc(d.chapter_name)}</span><span class="mini"><span style="width:${pct}%"></span></span>`;
-      chip.title = `${d.done} of ${d.total || "?"} pages`;
+      chip.innerHTML = `${icon("download")}<span class="ellipsis">${n > 1 ? `${n} downloading · ` : ""}${esc(d.series_title)} · ${esc(d.chapter_name)}</span><span class="mini"><span style="width:${pct}%"></span></span>`;
+      chip.title = n > 1 ? `${n} chapters downloading` : `${d.done} of ${d.total || "?"} pages`;
     }
     $("#sidebarFoot").textContent = `v${st.version}${st.next_check ? ` · next check ${ago(st.next_check)}` : ""}`;
   } catch { /* server restarting */ }

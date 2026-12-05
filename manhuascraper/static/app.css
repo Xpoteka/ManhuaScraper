@@ -669,3 +669,13 @@ table.list.compact tr:hover td { background: none; }
   .stats-grid { grid-template-columns: 1fr; }
   .card-head { flex-wrap: wrap; }
 }
+
+/* Several chapters download at once */
+.now-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.now-grid .card { margin: 0; }
+.speed-line { margin: -4px 0 12px; }
+.limits input.input { width: 84px; text-align: right; }
+@media (max-width: 640px) {
+  .limits th, .limits td { padding-left: 6px; padding-right: 6px; }
+  .limits input.input { width: 64px; }
+}

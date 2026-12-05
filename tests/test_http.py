@@ -57,13 +57,60 @@ def test_returns_first_good_response(sleeps):
 def test_retries_server_errors_with_backoff(sleeps):
     c = client([Resp(503), Resp(502), Resp(200, "ok")])
     assert c.get("https://x.example").text == "ok"
-    assert sleeps == [1, 2]
+    assert sleeps[:2] == [pytest.approx(1, abs=0.01), 2]  # (the fake clock never moves on)
+    assert c.throttled == 1
 
 
 def test_honours_retry_after(sleeps):
     c = client([Resp(429, headers={"Retry-After": "7"}), Resp(200)])
     c.get("https://x.example")
-    assert sleeps == [7.0]
+    assert sleeps == [pytest.approx(7.0, abs=0.01)]
+
+
+def test_slow_down_holds_back_every_request(monkeypatch):
+    now = [100.0]
+    slept = []
+    monkeypatch.setattr(http_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(http_mod.time, "sleep", slept.append)
+    limiter = RateLimiter(0)
+    limiter.cool_down(30)
+    limiter.wait()
+    limiter.wait()  # another thread: also waits, the clock did not move
+    assert slept == [30, 30]
+    now[0] = 131.0
+    limiter.wait()
+    assert slept == [30, 30]
+
+
+def test_pool_runs_requests_at_the_same_time(monkeypatch):
+    import threading
+
+    c = HttpClient(rate_limit=0, pool_size=3)
+    made = []
+    inside = threading.Barrier(3, timeout=5)
+
+    class S(ScriptedSession):
+        headers: dict = {}
+        cookies: dict = {}
+
+        def request(self, method, url, **kw):
+            inside.wait()  # only passes when 3 requests are in flight together
+            return Resp(200, url)
+
+    monkeypatch.setattr(c, "_new_session", lambda: made.append(1) or S([]))
+    c.session.close()
+    c.session = S([])
+    c._pool = http_mod.queue.LifoQueue()
+    c._pool.put(c.session)
+    c._sessions = [c.session]
+    results = []
+    threads = [threading.Thread(target=lambda i=i: results.append(c.get(f"https://x.example/{i}").text)) for i in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results) == [f"https://x.example/{i}" for i in range(3)]
+    assert len(made) == 2  # the first session plus two more, never more than the pool size
 
 
 def test_gives_up_after_last_retry(sleeps):

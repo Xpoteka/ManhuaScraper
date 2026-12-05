@@ -28,6 +28,7 @@ Set these on the container or in your shell. They are read at start-up.
 | `disabled_sources` | `[]` | Sites never searched or downloaded from. |
 | `metadata_refresh_hours` | `24` | How often metadata is re-read from MangaUpdates, and how often a series is searched again on sites where it was not found. |
 | `fallback_indexers` | `["mangadex"]` | Indexers tried, in order, for series MangaUpdates does not list. `[]` turns the fallback off (Settings, *Also look on MangaDex*). |
+| `download_limits` | each site's defaults | Per site download speed (Settings, *Download speed*). See [Download speed](#download-speed). |
 
 `settings.json` looks like this, and you may edit it while the app is stopped:
 
@@ -39,7 +40,8 @@ Set these on the container or in your shell. They are read at start-up.
   "source_order": ["mangahub", "asurascans"],
   "disabled_sources": [],
   "metadata_refresh_hours": 24,
-  "fallback_indexers": ["mangadex"]
+  "fallback_indexers": ["mangadex"],
+  "download_limits": {"mangahub": {"chapters": 3, "pages": 4, "images_per_second": 10}}
 }
 ```
 
@@ -51,6 +53,24 @@ Set these on the container or in your shell. They are read at start-up.
 | `settings.json` | The settings above. |
 | `manhuascraper.db.pre-0.4.bak` | Copy of a 0.3 database, made once by the upgrade to 0.4. Delete it when you're happy with 0.4. |
 
+## Download speed
+
+Every site has three download limits, set in **Settings > Download speed**:
+
+| Limit | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| Chapters at once | 3 | 1 to 10 | Chapters downloading from this site at the same time. |
+| Pages at once | 4 | 1 to 16 | Page images fetched at the same time within one chapter. |
+| Images per second | 10 | 0.5 to 50 | Page images per second from this site, all chapters together. |
+
+*Images per second* is the real limit on how hard a site is hit; the other two only help reach it (with slow image servers, more at once keeps the rate up). Each site also has a small connection pool (chapters × pages), so connections are kept alive and reused.
+
+When a site answers *429 Too Many Requests* or *503*, every request to that site pauses (for the time the site asks, or 1, 2, 4 s), and **System** shows how often it happened. If you see that often, lower *Images per second*.
+
+The download threads are the sum of every enabled site's *Chapters at once* (at most 32). A chapter is downloaded from its first site in the preferred order; when that site is busy, chapters for other sites go first, so one site never holds up another. The **Queue** page shows every chapter downloading, the chapters per hour and MB/s of the last 10 minutes, and how long the queue will take at that speed.
+
+Changes apply right away, without a restart.
+
 ## Rate limits
 
-Each site has its own request rate limit (2 requests per second for MangaHub and Asura Scans, 1 per second for MangaUpdates), shared by searching, monitoring and downloading. Chapters download one at a time. These limits are part of each site's plugin (`rate_limit` in [Writing a source](writing-a-source.md)) and are not user settings, to keep the load on the sites reasonable.
+Apart from page images, each site has its own request rate limit for its site or API (2 requests per second for MangaHub and Asura Scans, 1 per second for MangaUpdates), shared by searching, monitoring and finding a chapter's pages. These are part of each site's plugin (`rate_limit` in [Writing a source](writing-a-source.md)) and are not user settings.

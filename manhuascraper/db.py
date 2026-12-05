@@ -197,7 +197,9 @@ def make_engine(db_path: str):
     from .migrations import migrate
 
     migrate(db_path)
-    engine = create_engine(f"sqlite:///{db_path}", json_serializer=json.dumps)
+    engine = create_engine(f"sqlite:///{db_path}", json_serializer=json.dumps,
+                           # several download workers write at the same time: wait for the lock
+                           connect_args={"timeout": 30})
 
     @event.listens_for(engine, "connect")
     def _pragmas(conn, _record):  # noqa: ANN001

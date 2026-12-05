@@ -125,11 +125,40 @@ class Source(abc.ABC):
     #: Homepage of the site.
     base_url: str
     lang: str = "en"
-    #: Max requests per second this source should make.
+    #: Max requests per second this source should make to its site or API.
     rate_limit: float = 2.0
+    #: Download defaults (the user can change them in Settings): chapters
+    #: downloaded at the same time, page images fetched at the same time per
+    #: chapter, and page images per second in total. Images usually come from
+    #: a CDN, which takes far more traffic than the site itself.
+    download_chapters: int = 3
+    download_pages: int = 4
+    image_rate_limit: float = 10.0
 
     def __init__(self, http: HttpClient | None = None) -> None:
+        self._own_http = http is None
         self.http = http or HttpClient(rate_limit=self.rate_limit)
+        self._image_http: HttpClient | None = None
+
+    @property
+    def image_http(self):
+        """Client for page images: its own rate limit and a pool of connections.
+
+        A source made with a given client (tests, custom setups) uses that one.
+        """
+        if not self._own_http:
+            return self.http
+        if self._image_http is None:
+            self._image_http = HttpClient(rate_limit=self.image_rate_limit,
+                                          pool_size=self.download_chapters * self.download_pages)
+        return self._image_http
+
+    def configure_downloads(self, chapters: int, pages: int, images_per_second: float) -> None:
+        """Apply the user's download limits for this site."""
+        self.download_chapters, self.download_pages, self.image_rate_limit = chapters, pages, images_per_second
+        if self._image_http is not None:
+            self._image_http.set_rate(images_per_second)
+            self._image_http.set_pool_size(chapters * pages)
 
     @abc.abstractmethod
     def search(self, query: str, page: int = 1) -> list[SeriesSummary]:
@@ -164,3 +193,5 @@ class Source(abc.ABC):
 
     def close(self) -> None:
         self.http.close()
+        if self._image_http is not None:
+            self._image_http.close()
