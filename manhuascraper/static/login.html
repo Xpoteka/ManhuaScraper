@@ -38,8 +38,8 @@
         <button class="btn primary auth-submit" id="submit" type="submit">Log in</button>
       </div>
     </form>
-    <p class="muted small auth-foot" id="foot" hidden>Forgot the password? Another admin can set a new one in Settings › Users,
-      or run <code>manhuascraper auth passwd YOUR-NAME</code> in the app's shell. <code>manhuascraper auth reset</code> makes the next visit ask for a new admin login.</p>
+    <p class="muted small auth-foot" id="foot" hidden>Forgot the password? Run <code>manhuascraper auth passwd</code> in the app's shell,
+      or <code>manhuascraper auth reset</code> to make the next visit ask for a new login.</p>
   </main>
   <script>
     (async () => {
@@ -58,10 +58,6 @@
         $("submit").textContent = "Create login";
       } else {
         $("foot").hidden = false;
-        if (new URLSearchParams(location.search).has("reader")) {
-          $("error").textContent = "That account can only sign in to ManhuaReader. Log in with an admin account to manage ManhuaScraper.";
-          $("error").hidden = false;
-        }
       }
       $("form").hidden = false;
       $("username").focus();

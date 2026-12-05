@@ -181,7 +181,7 @@ def download(
             typer.echo(f"  {c.number:g}: {c.state.value} {c.file_path or c.error or ''}")
 
 
-auth_app = typer.Typer(help="Users, the web UI login and the API key.", no_args_is_help=True)
+auth_app = typer.Typer(help="The web UI login and the API key.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 
 
@@ -193,42 +193,25 @@ def _auth():
 
 @auth_app.command("reset")
 def auth_reset(yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask first")) -> None:
-    """Forget the admins' passwords. The next visit to the web UI asks for a new admin login.
+    """Forget the password. The next visit to the web UI asks for a new login (the API key stays).
 
-    Other users, everyone's reading progress and the API key stay. To set one user's password
-    instead, use ``manhuascraper auth passwd NAME``."""
+    To set a new password from the shell instead, use ``manhuascraper auth passwd``."""
     if not yes:
-        typer.confirm("Forget the admin login? Until a new one is made, anyone who opens the web UI can make it",
+        typer.confirm("Forget the login? Until a new one is made, anyone who opens the web UI can make it",
                       abort=True)
     _auth().reset()
-    typer.echo("Admin login removed. Open the web UI to create a new one (the API key did not change).")
-
-
-@auth_app.command("users")
-def auth_users() -> None:
-    """List the users (admins run ManhuaScraper, readers only use ManhuaReader)."""
-    users = _auth().users
-    if not users:
-        typer.echo("No users yet: the web UI asks for the first (admin) login.")
-    for u in users:
-        adult = "18+ allowed" if u.may_see_adult else "no 18+"
-        typer.echo(f"{u.id:>3}  {u.username:<24} {u.role:<7} {adult}{'' if u.password_hash else '  (no password)'}")
+    typer.echo("Login removed. Open the web UI to create a new one (the API key did not change).")
 
 
 @auth_app.command("passwd")
-def auth_passwd(username: str = typer.Argument(..., help="Whose password to set"),
-                password: str = typer.Option(..., prompt=True, hide_input=True, confirmation_prompt=True,
-                                             help="The new password (asked for when left out)")) -> None:
-    """Set a user's password (also when it was forgotten). Signs that user out everywhere."""
+def auth_passwd(password: str = typer.Option(..., prompt=True, hide_input=True, confirmation_prompt=True,
+                                             help="The new password (asked for when left out)"),
+                username: str = typer.Option(None, "--username", "-u", help="Also change the user name")) -> None:
+    """Set the login's password (also when it was forgotten). Signs out every browser."""
     from .auth import AuthError
 
-    a = _auth()
-    user = a.find(username)
-    if user is None:
-        typer.echo(f"No user called {username!r}. See: manhuascraper auth users", err=True)
-        raise typer.Exit(1)
     try:
-        a.update_user(user.id, password=password)
+        user = _auth().set_password(password, username)
     except AuthError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
@@ -237,12 +220,29 @@ def auth_passwd(username: str = typer.Argument(..., help="Whose password to set"
 
 @auth_app.command("show")
 def auth_show() -> None:
-    """Show the user name, where a login is asked, and the API key."""
+    """Show the user name and the API key."""
     a = _auth()
     c = a.config
-    typer.echo(f"admin:     {c.username or '(none yet: the web UI asks for one)'}")
-    typer.echo(f"users:     {len(a.users)} (manhuascraper auth users)")
+    typer.echo(f"login:     {c.username or '(none yet: the web UI asks for one)'}")
     typer.echo(f"API key:   {c.api_key}")
+    if a.former_users:
+        typer.echo(f"2.x accounts:  {len(a.former_users)} (kept for ManhuaReader's import: manhuascraper reader-export)")
+
+
+@app.command("reader-export")
+def reader_export_cmd() -> None:
+    """Print the accounts, reading progress and shelves of 2.1.0 to 2.4.x as JSON, for ManhuaReader.
+
+    ManhuaReader normally fetches this itself (Settings, Import from ManhuaScraper); this is the same
+    file, for importing by hand."""
+    import json
+
+    from .content import reader_export
+    from .migrations import migrate
+
+    settings = Settings.from_env()
+    migrate(settings.db_path)
+    typer.echo(json.dumps(reader_export(settings.db_path, _auth()), indent=2))
 
 
 @auth_app.command("new-api-key")

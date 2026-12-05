@@ -44,7 +44,7 @@ def migrate(db_path: str | Path) -> bool:
     con = sqlite3.connect(path)
     try:
         if schema_version(con) >= 1 or "source" not in _columns(con, "series"):
-            changed = _progress_per_user(con)
+            changed = _reader_state_to_legacy(con)
             return _add_new_columns(con) or changed
         backup = path.with_name(path.name + ".pre-0.4.bak")
         if not backup.exists():
@@ -94,37 +94,26 @@ def _mark_adult_series(con: sqlite3.Connection) -> None:
         log.info("Database: %d series tagged as 18+", len(ids))
 
 
-def _progress_per_user(con: sqlite3.Connection) -> bool:
-    """2.3.0: reading progress per user. The table gets a ``user_id`` in its primary key, so it is
-    rebuilt; every row of the one user of 2.1.0/2.2.0 goes to user 1 (the first admin)."""
+#: 2.1.0 to 2.4.x tables of ManhuaReader's state, and what 3.0.0 renames them to.
+LEGACY_TABLES = {"read_progress": "legacy_read_progress", "reader_shelf": "legacy_reader_shelf"}
+
+
+def _reader_state_to_legacy(con: sqlite3.Connection) -> bool:
+    """3.0.0: ManhuaReader keeps reading progress and its users' libraries itself now.
+
+    The tables of 2.1.0 to 2.4.x are renamed, not dropped: ManhuaReader imports them once through
+    ``/api/content/reader-export`` (:mod:`manhuascraper.content`), and a downgrade can rename them back."""
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "read_progress" not in tables or "user_id" in _columns(con, "read_progress"):
-        return False
-    from sqlalchemy.dialects import sqlite
-    from sqlalchemy.schema import CreateIndex, CreateTable
-
-    from .db import Base
-
-    table = Base.metadata.tables["read_progress"]
-    dialect = sqlite.dialect()
-    old = [c for c in _columns(con, "read_progress") if c in table.columns]
-    cols = ", ".join(f'"{c}"' for c in old)
-    level, con.isolation_level = con.isolation_level, None  # one transaction for all of it
-    con.execute("BEGIN")
-    con.execute("ALTER TABLE read_progress RENAME TO read_progress_old")
-    for (index,) in con.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='read_progress_old' "
-                                "AND sql IS NOT NULL").fetchall():
-        con.execute(f'DROP INDEX "{index}"')
-    con.execute(str(CreateTable(table).compile(dialect=dialect)))
-    for index in table.indexes:
-        con.execute(str(CreateIndex(index).compile(dialect=dialect)))
-    con.execute(f"INSERT INTO read_progress (user_id, {cols}) SELECT 1, {cols} FROM read_progress_old")
-    count = con.execute("SELECT COUNT(*) FROM read_progress").fetchone()[0]
-    con.execute("DROP TABLE read_progress_old")
-    con.execute("COMMIT")
-    con.isolation_level = level
-    log.info("Database: reading progress is now per user (%d rows kept for the first admin)", count)
-    return True
+    changed = False
+    for old, new in LEGACY_TABLES.items():
+        if old in tables and new not in tables:
+            rows = con.execute(f'SELECT COUNT(*) FROM "{old}"').fetchone()[0]
+            con.execute(f'ALTER TABLE "{old}" RENAME TO "{new}"')
+            log.info("Database: %s renamed to %s (%d rows, for ManhuaReader to import)", old, new, rows)
+            changed = True
+    if changed:
+        con.commit()
+    return changed
 
 
 def _add_new_columns(con: sqlite3.Connection) -> bool:
