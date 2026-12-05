@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "manhuascraper"
-version = "2.3.0"
+version = "2.3.1"
 description = "A Sonarr-like indexer and scraper for manhua"
 readme = "README.md"
 requires-python = ">=3.11"

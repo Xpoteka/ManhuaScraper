@@ -242,7 +242,6 @@ def auth_show() -> None:
     c = a.config
     typer.echo(f"admin:     {c.username or '(none yet: the web UI asks for one)'}")
     typer.echo(f"users:     {len(a.users)} (manhuascraper auth users)")
-    typer.echo(f"login:     {'always' if c.required == 'enabled' else 'not on the home network'}")
     typer.echo(f"API key:   {c.api_key}")
 
 

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from manhuascraper import auth as authmod
-from manhuascraper.auth import Auth, AuthError, check_password, hash_password, is_local_address
+from manhuascraper.auth import Auth, AuthError, check_password, hash_password
 from manhuascraper.cli import app as cli_app
 from manhuascraper.web import create_app
 
@@ -88,11 +88,11 @@ def test_setup_checks_the_input(guard):
         guard.setup("reader", "short")
     with pytest.raises(AuthError, match="at most"):
         guard.setup("x" * 65, PASSWORD)
-    with pytest.raises(AuthError, match="Unknown"):
-        guard.setup("reader", PASSWORD, required="sometimes")
-    guard.setup(" reader ", PASSWORD, required=authmod.REQUIRED_NOT_LOCAL)
+    with pytest.raises(AuthError, match="always needed"):
+        guard.setup("reader", PASSWORD, required="disabled_for_local")
+    guard.setup(" reader ", PASSWORD, required=authmod.REQUIRED_ALWAYS)
     assert guard.configured and guard.config.username == "reader"
-    assert guard.config.required == authmod.REQUIRED_NOT_LOCAL
+    assert guard.config.required == authmod.REQUIRED_ALWAYS
     with pytest.raises(AuthError, match="already"):
         guard.setup("other", PASSWORD)
 
@@ -153,24 +153,6 @@ def test_api_key_and_reset(guard):
     assert not guard.configured and not guard.check_session(cookie) and guard.check_api_key(new)
 
 
-@pytest.mark.parametrize("host,local", [
-    ("127.0.0.1", True), ("::1", True), ("192.168.1.20", True), ("10.10.10.5", True), ("172.20.0.1", True),
-    ("169.254.3.3", True), ("fd12::1", True), ("fe80::1%eth0", True), ("::ffff:192.168.1.2", True),
-    ("8.8.8.8", False), ("93.184.216.34", False), ("2001:4860::1", False), ("::ffff:8.8.8.8", False),
-    ("100.64.1.1", False), ("testclient", False), ("", False), (None, False),
-])
-def test_local_addresses(host, local):
-    assert is_local_address(host) is local
-
-
-def test_local_bypass_only_when_chosen(guard):
-    assert not guard.local_bypass("192.168.1.2")  # not even before setup
-    guard.setup("reader", PASSWORD)
-    assert not guard.local_bypass("192.168.1.2")
-    guard.set_required(authmod.REQUIRED_NOT_LOCAL)
-    assert guard.local_bypass("192.168.1.2") and not guard.local_bypass("8.8.8.8")
-
-
 def test_lockout_after_many_wrong_passwords(guard):
     now = 5_000.0
     for i in range(authmod.MAX_FAILURES - 1):
@@ -216,7 +198,7 @@ def test_first_visit_after_update_asks_for_a_login(client):
     assert r.status_code == 401 and r.json()["setup_required"] is True
     assert client.post("/api/chapters/queue", json={"ids": []}).status_code == 401
     st = client.get("/api/auth/status").json()
-    assert st == {"enabled": True, "configured": False, "authenticated": False, "username": None, "role": None, "local_bypass": False}
+    assert st == {"enabled": True, "configured": False, "authenticated": False, "username": None, "role": None}
     page = client.get("/login")
     assert page.status_code == 200 and 'id="form"' in page.text and "Create your login" in page.text
     assert client.post("/api/auth/login", json={"username": "a", "password": "b"}).status_code == 409
@@ -326,7 +308,9 @@ def test_security_settings(ready, library):
     assert ready.get("/api/series").status_code == 200  # this browser got a new cookie
     assert other.get("/api/series").status_code == 401  # the other one is logged out
     assert ready.put("/api/auth/settings", json={"required": "maybe"}).status_code == 400
-    assert ready.put("/api/auth/settings", json={"required": "disabled_for_local"}).json()["required"] == "disabled_for_local"
+    # "no login on the home network" was removed in 2.3.1
+    assert ready.put("/api/auth/settings", json={"required": "disabled_for_local"}).status_code == 400
+    assert ready.put("/api/auth/settings", json={"required": "enabled"}).json()["required"] == "enabled"
 
 
 def test_log_out_other_devices(ready, library):
@@ -337,16 +321,21 @@ def test_log_out_other_devices(ready, library):
     assert other.get("/api/series").status_code == 401
 
 
-def test_home_network_can_skip_the_login(ready, library):
+def test_the_home_network_needs_the_login_too(ready, library):
+    """2.3.1 removed "no login on the home network": a private address is no different from any other."""
     home = make_client(library, host="192.168.1.30")
-    assert home.get("/api/series").status_code == 401  # "Always" is the default
-    ready.put("/api/auth/settings", json={"required": "disabled_for_local"})
-    assert home.get("/api/series").status_code == 200
-    assert home.get("/").status_code == 200
-    assert home.get("/login").status_code == 303
-    st = home.get("/api/auth/status").json()
-    assert st["authenticated"] and st["local_bypass"] and st["username"] is None  # no log-out button
-    assert make_client(library).get("/api/series").status_code == 401  # the internet still needs it
+    assert home.get("/api/series").status_code == 401
+    assert home.get("/").status_code == 303
+    assert home.get("/api/auth/status").json()["authenticated"] is False
+
+
+def test_old_no_login_at_home_setting_is_switched_off(tmp_path):
+    path = tmp_path / "auth.json"
+    path.write_text(json.dumps({"username": "owner", "password_hash": hash_password(PASSWORD), "api_key": "k" * 32,
+                                "secret": "ab" * 32, "required": "disabled_for_local"}))
+    g = Auth(path)
+    assert g.config.required == "enabled"
+    assert json.loads(path.read_text())["required"] == "enabled"
 
 
 def test_reset_brings_back_the_setup(ready, library):
@@ -390,11 +379,11 @@ def test_cli_show_reset_and_new_key(tmp_path, monkeypatch):
     monkeypatch.setenv("MANHUASCRAPER_DATA", str(tmp_path))
     runner = CliRunner()
     out = runner.invoke(cli_app, ["auth", "show"]).output
-    assert "none yet" in out and "always" in out
+    assert "none yet" in out
     g = Auth(tmp_path / "auth.json")
-    g.setup("reader", PASSWORD, required="disabled_for_local")
+    g.setup("reader", PASSWORD)
     out = runner.invoke(cli_app, ["auth", "show"]).output
-    assert "reader" in out and "home network" in out and g.config.api_key in out
+    assert "reader" in out and g.config.api_key in out
     assert runner.invoke(cli_app, ["auth", "reset"], input="n\n").exit_code == 1
     assert g.configured
     r = runner.invoke(cli_app, ["auth", "reset", "--yes"])

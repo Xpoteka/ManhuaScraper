@@ -116,18 +116,17 @@ def test_cors_preflight_and_headers_on_reader_paths_only(secured):
     assert "access-control-allow-origin" not in secured.get("/api/status", headers={"Origin": ORIGIN}).headers
 
 
-def test_other_sites_never_ride_on_the_cookie_or_the_home_network(library):
+def test_other_sites_never_ride_on_the_cookie(library):
     app = create_app(library, start_background=False, auth=True)
-    app.state.auth.setup("reader", PASSWORD, required=authmod.REQUIRED_NOT_LOCAL)
-    home = TestClient(app, client=("192.168.1.20", 50000))
-    assert home.get("/api/reader/library").status_code == 200  # same origin, home network: let in
-    assert home.get("/api/reader/library", headers={"Origin": "http://evil.example"}).status_code == 401
-    assert home.get("/api/reader/library", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 401
-    # same-origin requests from ManhuaScraper's own page still work
-    assert home.get("/api/reader/library", headers={"Origin": "http://testserver"}).status_code == 200
-    browser = TestClient(app, client=("93.184.216.34", 50000))
+    app.state.auth.setup("reader", PASSWORD)
+    browser = TestClient(app, client=("192.168.1.20", 50000))
+    assert browser.get("/api/reader/library").status_code == 401  # the home network needs a login too
     browser.post("/api/auth/login", json={"username": "reader", "password": PASSWORD})
-    assert browser.get("/api/reader/library").status_code == 200
+    assert browser.get("/api/reader/library").status_code == 200  # same origin, with the cookie
+    assert browser.get("/api/reader/library", headers={"Origin": "http://evil.example"}).status_code == 401
+    assert browser.get("/api/reader/library", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 401
+    # same-origin requests from ManhuaScraper's own page still work
+    assert browser.get("/api/reader/library", headers={"Origin": "http://testserver"}).status_code == 200
     assert browser.get("/api/reader/library", headers={"Origin": "http://evil.example"}).status_code == 401
 
 

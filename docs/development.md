@@ -24,7 +24,7 @@ Python 3.11 or newer. CI runs 3.12.
 | `manhuascraper/importlists.py` | `ImportLists`: reading lists, matching their entries, adding series, the sync schedule. |
 | `manhuascraper/forecast.py` | Release rhythm, next-chapter estimates, delayed and hiatus detection, the calendar. |
 | `manhuascraper/stats.py` | The numbers behind the Statistics page. |
-| `manhuascraper/auth.py` | Users and logins: password hashing, roles, signed session cookies and device tokens (per user), the API key, home network check, wrong-password lockout. Stored in `auth.json`. The login middleware puts the request's user in `auth.current_user`. |
+| `manhuascraper/auth.py` | Users and logins: password hashing, roles, signed session cookies and device tokens (per user), the API key, wrong-password lockout. Stored in `auth.json`. The login middleware puts the request's user in `auth.current_user`. |
 | `manhuascraper/matching.py` | Title normalization and fuzzy matching (indexer to sites). |
 | `manhuascraper/downloader.py` | Pages to CBZ: file names, image checks, tile unscrambling, `ComicInfo.xml`. |
 | `manhuascraper/service.py` | `Library`: adding, matching, merging the sites' chapter lists, manual fixes, the download queue with site fallback, retries, and the monitor thread. |
@@ -70,7 +70,7 @@ Nothing touches the network. The pieces:
 | `test_app.py` | End-to-end runs: add, download, new chapter, delete. |
 | `test_stats.py` | `/api/stats`: counts, file sizes and their cache, the activity per day. |
 | `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and Playwright click-throughs at desktop, tablet and phone sizes: every page, the calendar, import lists, download speed, library filters, the custom filter builder, the chapter tabs on the series page, and the login (skipped without `playwright`). |
-| `test_auth.py` | Password hashing, sessions and their expiry, tampered cookies, the API key, home network addresses, lockout, the first-run setup, every `/api/auth` endpoint, `MANHUASCRAPER_AUTH=external`, the `auth` CLI. |
+| `test_auth.py` | Password hashing, sessions and their expiry, tampered cookies, the API key, the removed home-network setting, lockout, the first-run setup, every `/api/auth` endpoint, `MANHUASCRAPER_AUTH=external`, the `auth` CLI. |
 | `test_users.py` | Several users (2.3.0): the pre-2.3 `auth.json` upgrade and old tokens, roles and the last admin, per-user sessions, `/api/users`, readers kept out of the rest of the API, per-user progress and 18+, the `read_progress` upgrade, `auth users` / `auth passwd`. |
 | `test_fallback_indexer.py` | MangaDex against recorded answers, and series the main indexer does not list. |
 | `test_parallel.py` | Parallel downloads: per-site limits, images per second, pauses on 429/503, the speed numbers. |
