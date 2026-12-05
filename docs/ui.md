@@ -70,6 +70,8 @@ Locked chapters (premium or early access on every site that has them) can't be d
 | --- | --- |
 | ![Calendar on desktop](screenshots/desktop-calendar.png) | ![Calendar agenda on a phone](screenshots/mobile-calendar.png) |
 
+![Week view on desktop](screenshots/desktop-calendar-week.png)
+
 Sites rarely say when the next chapter comes out, so the calendar shows three kinds of entries:
 
 - **Came out** (solid): chapters released on that day, green when downloaded, orange when not yet, grey when locked or the series isn't monitored.
@@ -83,7 +85,14 @@ Sites rarely say when the next chapter comes out, so the calendar shows three ki
 - *On hiatus*: MangaUpdates or MangaDex lists the series as on hiatus (if chapters still come out on time anyway, the chapters win).
 - *Probably on hiatus*: nothing for four times the usual gap (at least four weeks more than it), or nothing for 90 days when there is too little history to know the rhythm.
 
-Completed and cancelled series get no estimates. **Month** shows a grid (dots on phones; tap a day for its list), **Agenda** a list of the next five weeks with late chapters on top. Phones open in Agenda. **Options** hides unmonitored series, chapters that came out, or estimates. **iCal** gives an address (`/api/calendar.ics`) to subscribe to from Apple, Google or any calendar app on your network: known dates are timed events, estimates all-day events.
+Completed and cancelled series get no estimates. Four views, picked in the toolbar (**Previous** / **Next** move by one month, week, day or five weeks):
+
+- **Month**: a grid (dots on phones); tap a day for its list, and **Open day** for the Day view.
+- **Week**: Monday to Sunday side by side (one day under the other on phones). Click a day's header to open it.
+- **Day**: one day, grouped into *Late* (today only: every series that owes a chapter), *Known dates*, *Came out* (with the time) and *Estimated*.
+- **Agenda**: the next five weeks as a list, late chapters on top.
+
+Phones open in Agenda; the view you pick is remembered. **Options** hides unmonitored series, chapters that came out, or estimates. **iCal** gives an address (`/api/calendar.ics`) to subscribe to from Apple, Google or any calendar app on your network: known dates are timed events, estimates all-day events.
 
 The series page shows the same forecast under **Next** (and the rhythm under **Releases**), plus a *Delayed* or *Probably on hiatus* badge.
 
