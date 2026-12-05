@@ -148,6 +148,30 @@ See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`
 | `POST` | `/api/importlists/items/{id}/ignore` | `{"ignored": true}` stops importing the entry; `false` looks at it again at the next sync. |
 | `POST` | `/api/importlists/items/{id}/retry` | Look the entry up again now; also adds back a series deleted from the library. |
 
+## Reader (ManhuaReader)
+
+The endpoints the [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) apps use (web, Android, iOS). They only see downloaded chapters, and 18+ series are left out while `show_adult` is off.
+
+**Signing in.** `POST /api/reader/login` turns the ManhuaScraper user name and password into a device token. Send it as `Authorization: Bearer <token>`, or as `?token=<token>` on `GET` requests (page images, which can't carry headers). A token lasts a year; a new password or **Log out everywhere** ends every token. The API key works as a token too. Tokens work on the rest of the API as well.
+
+**CORS.** The reader's web app runs on its own address, so `/api/reader/*` (only) answers cross-origin requests from any origin, without credentials. A request from another web site only gets in with a token or the API key: the browser's ManhuaScraper cookie and the home-network login bypass are ignored for it, so a hostile page can't read your library.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/reader/server` | Open. `{"app": "ManhuaScraper", "version", "auth", "configured", "authenticated"}`: lets an app check an address before signing in. |
+| `POST` | `/api/reader/login` | Open. `{"username", "password", "device"}` returns `{"token", "username", "expires_in", "version"}`. `401` wrong password, `429` after 10 wrong ones, `409` while no login exists. `token` is `null` when the app's logins are off (`MANHUASCRAPER_AUTH=external`). |
+| `GET` | `/api/reader/me` | Checks the token: `{"username", "version", "via", "show_adult"}`, or `401`. |
+| `GET` | `/api/reader/library?all=false` | Series with downloaded chapters, A to Z (`all=true`: every series). Each: `{"id", "title", "cover", "type", "status", "year", "genres", "adult", "chapters", "read", "unread", "last_read_at", "latest_chapter", "next"}`. `next` is where to continue: `{"id", "number", "title", "label", "progress"}`, or `null` when everything is read. |
+| `GET` | `/api/reader/continue?limit=20` | Series read most recently that still have something to read, same shape. |
+| `GET` | `/api/reader/updates?limit=50` | Chapters downloaded most recently: `{"id", "number", "label", "progress", "series_id", "series_title", "cover", "downloaded_at"}`. |
+| `GET` | `/api/reader/series/{id}` | The library entry plus `description`, `authors`, `artists`, `alt_titles`, `url`, `total_chapters` and `chapter_list` (downloaded chapters, oldest first, each with `pages`, `published_at` and `progress`). |
+| `GET` | `/api/reader/series/{id}/cover` | The saved cover, `404` until there is one. |
+| `GET` | `/api/reader/chapters/{id}` | `{"id", "series_id", "series_title", "number", "label", "version", "pages", "prev", "next", "progress"}`. `pages` is `[{"index", "width", "height", "url"}]` in reading order (natural sort of the CBZ's images); sizes let the reader lay out pages before they load. `404` when the chapter isn't downloaded, `500` when its CBZ is damaged. |
+| `GET` | `/api/reader/chapters/{id}/pages/{index}?v=<version>` | One page image, straight from the CBZ. Cached for 30 days (`immutable`, with an `ETag`); the `v` changes when the chapter is downloaded again. |
+| `GET` | `/api/reader/chapters/{id}/file` | The CBZ file. |
+| `PUT` | `/api/reader/progress/{chapter_id}` | `{"page": 4, "pages": 30, "completed": null}` saves where the reader is (`page` counts from 0). Reaching the last page marks the chapter read; opening it again later keeps it read. Returns `{"page", "pages", "completed", "updated_at"}`. |
+| `POST` | `/api/reader/progress` | Mark read or unread: `{"chapter_ids": [1, 2], "read": true}`, or a series' downloaded chapters `{"series_id": 3, "up_to": 25}` (`up_to` left out: all of them). Unread deletes the progress. Returns `{"changed": 2}`. |
+
 ## System
 
 | Method | Path | Description |

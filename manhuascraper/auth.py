@@ -39,6 +39,9 @@ COOKIE = "ms_session"
 #: (and the server still drops it after a day).
 REMEMBER_SECONDS = 30 * 24 * 3600
 SESSION_SECONDS = 24 * 3600
+#: Sign-ins of the reader apps (ManhuaReader) last a year. Like cookies they end with a new
+#: password or "Log out everywhere".
+DEVICE_SECONDS = 365 * 24 * 3600
 
 MIN_PASSWORD = 8
 MAX_USERNAME = 64
@@ -232,8 +235,10 @@ class Auth:
     def _sign(self, payload: bytes) -> str:
         return hmac.new(self.config.secret.encode(), payload, hashlib.sha256).hexdigest()
 
-    def make_session(self, remember: bool = False, now: float | None = None) -> str:
-        expires = int((now or time.time()) + (REMEMBER_SECONDS if remember else SESSION_SECONDS))
+    def make_session(self, remember: bool = False, now: float | None = None, seconds: int | None = None) -> str:
+        """A signed session: the cookie value, or a reader app's bearer token (``seconds=DEVICE_SECONDS``)."""
+        lifetime = seconds or (REMEMBER_SECONDS if remember else SESSION_SECONDS)
+        expires = int((now or time.time()) + lifetime)
         payload = f"{expires}|{self._fingerprint()}".encode()
         return base64.urlsafe_b64encode(payload).decode().rstrip("=") + "." + self._sign(payload)
 
@@ -252,6 +257,10 @@ class Auth:
 
     def check_api_key(self, key: str | None) -> bool:
         return bool(key) and hmac.compare_digest(key.encode(), self.config.api_key.encode())
+
+    def check_token(self, token: str | None) -> bool:
+        """A reader app's bearer token: a device session, or the API key."""
+        return self.check_api_key(token) or self.check_session(token)
 
     def local_bypass(self, host: str | None) -> bool:
         return self.configured and self.config.required == REQUIRED_NOT_LOCAL and is_local_address(host)
