@@ -116,7 +116,9 @@ manhuascraper list                                        # series in the librar
 manhuascraper download -s mangahub martial-peak 1-3,5     # download chapters right now
 manhuascraper serve --port 8787                           # web UI, worker and monitor
 manhuascraper auth show                                   # user name, login setting, API key
-manhuascraper auth reset                                  # forgot the password: the web UI asks for a new login
+manhuascraper auth reset                                  # forgot the password: the web UI asks for a new admin login
+manhuascraper auth users                                  # list the users and their roles
+manhuascraper auth passwd NAME                            # set a user's password
 manhuascraper auth new-api-key                            # replace the API key
 ```
 

@@ -44,7 +44,8 @@ def migrate(db_path: str | Path) -> bool:
     con = sqlite3.connect(path)
     try:
         if schema_version(con) >= 1 or "source" not in _columns(con, "series"):
-            return _add_new_columns(con)
+            changed = _progress_per_user(con)
+            return _add_new_columns(con) or changed
         backup = path.with_name(path.name + ".pre-0.4.bak")
         if not backup.exists():
             dst = sqlite3.connect(backup)
@@ -91,6 +92,39 @@ def _mark_adult_series(con: sqlite3.Connection) -> None:
     con.executemany("UPDATE series SET adult = 1 WHERE id = ?", [(i,) for i in ids])
     if ids:
         log.info("Database: %d series tagged as 18+", len(ids))
+
+
+def _progress_per_user(con: sqlite3.Connection) -> bool:
+    """2.3.0: reading progress per user. The table gets a ``user_id`` in its primary key, so it is
+    rebuilt; every row of the one user of 2.1.0/2.2.0 goes to user 1 (the first admin)."""
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "read_progress" not in tables or "user_id" in _columns(con, "read_progress"):
+        return False
+    from sqlalchemy.dialects import sqlite
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from .db import Base
+
+    table = Base.metadata.tables["read_progress"]
+    dialect = sqlite.dialect()
+    old = [c for c in _columns(con, "read_progress") if c in table.columns]
+    cols = ", ".join(f'"{c}"' for c in old)
+    level, con.isolation_level = con.isolation_level, None  # one transaction for all of it
+    con.execute("BEGIN")
+    con.execute("ALTER TABLE read_progress RENAME TO read_progress_old")
+    for (index,) in con.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='read_progress_old' "
+                                "AND sql IS NOT NULL").fetchall():
+        con.execute(f'DROP INDEX "{index}"')
+    con.execute(str(CreateTable(table).compile(dialect=dialect)))
+    for index in table.indexes:
+        con.execute(str(CreateIndex(index).compile(dialect=dialect)))
+    con.execute(f"INSERT INTO read_progress (user_id, {cols}) SELECT 1, {cols} FROM read_progress_old")
+    count = con.execute("SELECT COUNT(*) FROM read_progress").fetchone()[0]
+    con.execute("DROP TABLE read_progress_old")
+    con.execute("COMMIT")
+    con.isolation_level = level
+    log.info("Database: reading progress is now per user (%d rows kept for the first admin)", count)
+    return True
 
 
 def _add_new_columns(con: sqlite3.Connection) -> bool:

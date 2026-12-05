@@ -181,7 +181,7 @@ def download(
             typer.echo(f"  {c.number:g}: {c.state.value} {c.file_path or c.error or ''}")
 
 
-auth_app = typer.Typer(help="The web UI login and the API key.", no_args_is_help=True)
+auth_app = typer.Typer(help="Users, the web UI login and the API key.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 
 
@@ -193,11 +193,46 @@ def _auth():
 
 @auth_app.command("reset")
 def auth_reset(yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask first")) -> None:
-    """Forget the user name and password. The next visit to the web UI asks for new ones."""
+    """Forget the admins' passwords. The next visit to the web UI asks for a new admin login.
+
+    Other users, everyone's reading progress and the API key stay. To set one user's password
+    instead, use ``manhuascraper auth passwd NAME``."""
     if not yes:
-        typer.confirm("Forget the login? Until a new one is made, anyone who opens the web UI can make it", abort=True)
+        typer.confirm("Forget the admin login? Until a new one is made, anyone who opens the web UI can make it",
+                      abort=True)
     _auth().reset()
-    typer.echo("Login removed. Open the web UI to create a new one (the API key did not change).")
+    typer.echo("Admin login removed. Open the web UI to create a new one (the API key did not change).")
+
+
+@auth_app.command("users")
+def auth_users() -> None:
+    """List the users (admins run ManhuaScraper, readers only use ManhuaReader)."""
+    users = _auth().users
+    if not users:
+        typer.echo("No users yet: the web UI asks for the first (admin) login.")
+    for u in users:
+        adult = "18+ allowed" if u.may_see_adult else "no 18+"
+        typer.echo(f"{u.id:>3}  {u.username:<24} {u.role:<7} {adult}{'' if u.password_hash else '  (no password)'}")
+
+
+@auth_app.command("passwd")
+def auth_passwd(username: str = typer.Argument(..., help="Whose password to set"),
+                password: str = typer.Option(..., prompt=True, hide_input=True, confirmation_prompt=True,
+                                             help="The new password (asked for when left out)")) -> None:
+    """Set a user's password (also when it was forgotten). Signs that user out everywhere."""
+    from .auth import AuthError
+
+    a = _auth()
+    user = a.find(username)
+    if user is None:
+        typer.echo(f"No user called {username!r}. See: manhuascraper auth users", err=True)
+        raise typer.Exit(1)
+    try:
+        a.update_user(user.id, password=password)
+    except AuthError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"New password set for {user.username}.")
 
 
 @auth_app.command("show")
@@ -205,7 +240,8 @@ def auth_show() -> None:
     """Show the user name, where a login is asked, and the API key."""
     a = _auth()
     c = a.config
-    typer.echo(f"user name: {c.username or '(none yet: the web UI asks for one)'}")
+    typer.echo(f"admin:     {c.username or '(none yet: the web UI asks for one)'}")
+    typer.echo(f"users:     {len(a.users)} (manhuascraper auth users)")
     typer.echo(f"login:     {'always' if c.required == 'enabled' else 'not on the home network'}")
     typer.echo(f"API key:   {c.api_key}")
 
