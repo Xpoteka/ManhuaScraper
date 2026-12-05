@@ -1,0 +1,309 @@
+{
+ "result": "ok",
+ "response": "entity",
+ "data": {
+  "id": "b1461071-bfbb-43e7-a5b6-a7ba5904649f",
+  "type": "manga",
+  "attributes": {
+   "title": {
+    "zh-ro": "Wǔ Liàn Diānfēng"
+   },
+   "altTitles": [
+    {
+     "en": "Martial Peak"
+    },
+    {
+     "ru": "Вершина боевых искусств"
+    },
+    {
+     "ru": "Пик боевых искусств"
+    },
+    {
+     "zh": "武炼巅峰"
+    }
+   ],
+   "description": {
+    "en": "The peak of martial arts is solitary and lonely. It is an endless pursuit for unattainable heights as well. In order to surpass the limits of martial arts, growth and the will to survive in adverse situations is necessary.\r\nOne day, Yang Kai, a disciple-on-trial (and floor sweeper) of the Lingxiao M"
+   },
+   "isLocked": false,
+   "links": {
+    "al": "104494",
+    "ap": "the-pinnacle-of-martial-arts",
+    "kt": "40987",
+    "mu": "8xr9kqx",
+    "nu": "martial-peak",
+    "raw": "http://ac.qq.com/Comic/comicInfo/id/629440",
+    "engtl": "https://www.webnovel.com/comic/martial-peak_14866013705882901"
+   },
+   "officialLinks": null,
+   "originalLanguage": "zh",
+   "lastVolume": "",
+   "lastChapter": "",
+   "publicationDemographic": null,
+   "status": "ongoing",
+   "year": 2018,
+   "contentRating": "suggestive",
+   "tags": [
+    {
+     "id": "391b0423-d847-456f-aff0-8b0cfc03066b",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Action"
+      },
+      "description": {},
+      "group": "genre",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "3e2b8dae-350e-4ab8-a8ce-016e844b9f0d",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Long Strip"
+      },
+      "description": {},
+      "group": "format",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "799c202e-7daa-44eb-9cf7-8a3c0441531e",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Martial Arts"
+      },
+      "description": {},
+      "group": "theme",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "87cc87cd-a395-47af-b27a-93258283bbc6",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Adventure"
+      },
+      "description": {},
+      "group": "genre",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "97893a4c-12af-4dac-b6be-0dffb353568e",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Sexual Violence"
+      },
+      "description": {},
+      "group": "content",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "aafb99c1-7f60-43fa-b75f-fc9502ce29c7",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Harem"
+      },
+      "description": {},
+      "group": "theme",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "acc803a4-c95a-4c22-86fc-eb6b582d82a2",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Wuxia"
+      },
+      "description": {},
+      "group": "genre",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "cdc58593-87dd-415e-bbc0-2ec27bf404cc",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Fantasy"
+      },
+      "description": {},
+      "group": "genre",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "eabc5b4c-6aff-42f3-b657-3e90cbd00b75",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Supernatural"
+      },
+      "description": {},
+      "group": "theme",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "f4122d1c-3b44-44d0-9936-ff7502c39ad3",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Adaptation"
+      },
+      "description": {},
+      "group": "format",
+      "version": 1
+     },
+     "relationships": []
+    },
+    {
+     "id": "f5ba408b-0e7a-484d-8d49-4e9125ac96de",
+     "type": "tag",
+     "attributes": {
+      "name": {
+       "en": "Full Color"
+      },
+      "description": {},
+      "group": "format",
+      "version": 1
+     },
+     "relationships": []
+    }
+   ],
+   "state": "published",
+   "chapterNumbersResetOnNewVolume": false,
+   "createdAt": "2019-05-11T15:07:40+00:00",
+   "updatedAt": "2026-04-28T21:54:51+00:00",
+   "version": 44,
+   "availableTranslatedLanguages": [
+    "es-la",
+    "pt-br",
+    "en",
+    "ru",
+    "it",
+    "fr",
+    "tr",
+    "pl",
+    "id",
+    "uk",
+    "ar"
+   ],
+   "latestUploadedChapter": "a7088c6e-2b79-4a7a-a500-b6adce92e093"
+  },
+  "relationships": [
+   {
+    "id": "8082d0d7-cfe7-4e1d-81a9-ad37ac4a72a2",
+    "type": "author",
+    "attributes": {
+     "name": "Momo (莫默)",
+     "imageUrl": null,
+     "biography": {},
+     "twitter": null,
+     "pixiv": null,
+     "melonBook": null,
+     "fanBox": null,
+     "booth": null,
+     "namicomi": null,
+     "nicoVideo": null,
+     "skeb": null,
+     "fantia": null,
+     "tumblr": null,
+     "youtube": null,
+     "weibo": null,
+     "naver": null,
+     "website": "https://my.qidian.com/author/4362393",
+     "createdAt": "2021-04-19T21:59:45+00:00",
+     "updatedAt": "2023-08-17T13:43:14+00:00",
+     "version": 3
+    }
+   },
+   {
+    "id": "bc2ef5ac-21ee-42cd-9de3-1074e4857a75",
+    "type": "author",
+    "attributes": {
+     "name": "Pikapi (噼咔噼)",
+     "imageUrl": null,
+     "biography": {
+      "en": "- aka 噼咔噼"
+     },
+     "twitter": null,
+     "pixiv": null,
+     "melonBook": null,
+     "fanBox": null,
+     "booth": null,
+     "namicomi": null,
+     "nicoVideo": null,
+     "skeb": null,
+     "fantia": null,
+     "tumblr": null,
+     "youtube": null,
+     "weibo": "https://weibo.com/pikapiacg",
+     "naver": null,
+     "website": null,
+     "createdAt": "2021-04-19T21:59:45+00:00",
+     "updatedAt": "2022-08-24T08:26:16+00:00",
+     "version": 4
+    }
+   },
+   {
+    "id": "bc2ef5ac-21ee-42cd-9de3-1074e4857a75",
+    "type": "artist",
+    "attributes": {
+     "name": "Pikapi (噼咔噼)",
+     "imageUrl": null,
+     "biography": {
+      "en": "- aka 噼咔噼"
+     },
+     "twitter": null,
+     "pixiv": null,
+     "melonBook": null,
+     "fanBox": null,
+     "booth": null,
+     "namicomi": null,
+     "nicoVideo": null,
+     "skeb": null,
+     "fantia": null,
+     "tumblr": null,
+     "youtube": null,
+     "weibo": "https://weibo.com/pikapiacg",
+     "naver": null,
+     "website": null,
+     "createdAt": "2021-04-19T21:59:45+00:00",
+     "updatedAt": "2022-08-24T08:26:16+00:00",
+     "version": 4
+    }
+   },
+   {
+    "id": "5076abe0-8aff-4fb1-9301-2d2b9bfcaaf9",
+    "type": "cover_art",
+    "attributes": {
+     "description": "",
+     "volume": "10",
+     "fileName": "d175e74d-4ab7-47f4-8196-371aa51d8c2d.png",
+     "locale": "zh",
+     "createdAt": "2021-10-24T00:36:54+00:00",
+     "updatedAt": "2022-04-30T13:25:57+00:00",
+     "version": 3
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,201 @@
+{
+ "result": "ok",
+ "response": "collection",
+ "data": [
+  {
+   "id": "f5cb46fa-eceb-40ae-a5ea-a5c28f47c2a0",
+   "type": "chapter",
+   "attributes": {
+    "volume": null,
+    "chapter": "1",
+    "title": "",
+    "translatedLanguage": "en",
+    "externalUrl": null,
+    "isUnavailable": false,
+    "publishAt": "2018-05-01T09:49:26+00:00",
+    "readableAt": "2018-05-01T09:49:26+00:00",
+    "createdAt": "2018-05-01T09:49:26+00:00",
+    "updatedAt": "2018-05-01T09:49:26+00:00",
+    "version": 1,
+    "pages": 20
+   },
+   "relationships": [
+    {
+     "id": "1ac54f35-7c5f-4bbf-bd3c-d83b8424239d",
+     "type": "scanlation_group"
+    },
+    {
+     "id": "b1461071-bfbb-43e7-a5b6-a7ba5904649f",
+     "type": "manga"
+    },
+    {
+     "id": "76ea514a-f6c8-43fe-8e3b-86eab67bde55",
+     "type": "user"
+    }
+   ]
+  },
+  {
+   "id": "bad2b269-7d41-4621-a29a-1edacfa32865",
+   "type": "chapter",
+   "attributes": {
+    "volume": null,
+    "chapter": "2",
+    "title": "",
+    "translatedLanguage": "en",
+    "externalUrl": null,
+    "isUnavailable": false,
+    "publishAt": "2018-05-03T17:04:41+00:00",
+    "readableAt": "2018-05-03T17:04:41+00:00",
+    "createdAt": "2018-05-03T17:04:41+00:00",
+    "updatedAt": "2018-05-03T17:04:41+00:00",
+    "version": 1,
+    "pages": 12
+   },
+   "relationships": [
+    {
+     "id": "1ac54f35-7c5f-4bbf-bd3c-d83b8424239d",
+     "type": "scanlation_group"
+    },
+    {
+     "id": "b1461071-bfbb-43e7-a5b6-a7ba5904649f",
+     "type": "manga"
+    },
+    {
+     "id": "76ea514a-f6c8-43fe-8e3b-86eab67bde55",
+     "type": "user"
+    }
+   ]
+  },
+  {
+   "id": "71595906-3548-483a-bcc2-99d2fb0786e6",
+   "type": "chapter",
+   "attributes": {
+    "volume": null,
+    "chapter": "3",
+    "title": "",
+    "translatedLanguage": "en",
+    "externalUrl": null,
+    "isUnavailable": false,
+    "publishAt": "2018-05-06T19:00:42+00:00",
+    "readableAt": "2018-05-06T19:00:42+00:00",
+    "createdAt": "2018-05-06T19:00:42+00:00",
+    "updatedAt": "2018-05-06T19:00:42+00:00",
+    "version": 1,
+    "pages": 12
+   },
+   "relationships": [
+    {
+     "id": "1ac54f35-7c5f-4bbf-bd3c-d83b8424239d",
+     "type": "scanlation_group"
+    },
+    {
+     "id": "b1461071-bfbb-43e7-a5b6-a7ba5904649f",
+     "type": "manga"
+    },
+    {
+     "id": "76ea514a-f6c8-43fe-8e3b-86eab67bde55",
+     "type": "user"
+    }
+   ]
+  },
+  {
+   "id": "cb0a1be2-bd37-486a-a6a8-671169319365",
+   "type": "chapter",
+   "attributes": {
+    "volume": null,
+    "chapter": "4",
+    "title": "",
+    "translatedLanguage": "en",
+    "externalUrl": null,
+    "isUnavailable": false,
+    "publishAt": "2018-05-07T05:12:29+00:00",
+    "readableAt": "2018-05-07T05:12:29+00:00",
+    "createdAt": "2018-05-07T05:12:29+00:00",
+    "updatedAt": "2018-05-07T05:12:29+00:00",
+    "version": 1,
+    "pages": 12
+   },
+   "relationships": [
+    {
+     "id": "1ac54f35-7c5f-4bbf-bd3c-d83b8424239d",
+     "type": "scanlation_group"
+    },
+    {
+     "id": "b1461071-bfbb-43e7-a5b6-a7ba5904649f",
+     "type": "manga"
+    },
+    {
+     "id": "76ea514a-f6c8-43fe-8e3b-86eab67bde55",
+     "type": "user"
+    }
+   ]
+  },
+  {
+   "id": "e516f2dc-d91e-4f98-b0e7-40abfb3dec13",
+   "type": "chapter",
+   "attributes": {
+    "volume": null,
+    "chapter": "5",
+    "title": "",
+    "translatedLanguage": "en",
+    "externalUrl": null,
+    "isUnavailable": false,
+    "publishAt": "2018-05-10T07:37:58+00:00",
+    "readableAt": "2018-05-10T07:37:58+00:00",
+    "createdAt": "2018-05-10T07:37:58+00:00",
+    "updatedAt": "2018-05-10T07:37:58+00:00",
+    "version": 1,
+    "pages": 11
+   },
+   "relationships": [
+    {
+     "id": "1ac54f35-7c5f-4bbf-bd3c-d83b8424239d",
+     "type": "scanlation_group"
+    },
+    {
+     "id": "b1461071-bfbb-43e7-a5b6-a7ba5904649f",
+     "type": "manga"
+    },
+    {
+     "id": "76ea514a-f6c8-43fe-8e3b-86eab67bde55",
+     "type": "user"
+    }
+   ]
+  },
+  {
+   "id": "3adcb1d5-7465-4799-b8b8-b33171e169d2",
+   "type": "chapter",
+   "attributes": {
+    "volume": null,
+    "chapter": "6",
+    "title": "",
+    "translatedLanguage": "en",
+    "externalUrl": null,
+    "isUnavailable": false,
+    "publishAt": "2018-05-12T22:23:09+00:00",
+    "readableAt": "2018-05-12T22:23:09+00:00",
+    "createdAt": "2018-05-12T22:23:09+00:00",
+    "updatedAt": "2018-05-12T22:23:09+00:00",
+    "version": 1,
+    "pages": 11
+   },
+   "relationships": [
+    {
+     "id": "1ac54f35-7c5f-4bbf-bd3c-d83b8424239d",
+     "type": "scanlation_group"
+    },
+    {
+     "id": "b1461071-bfbb-43e7-a5b6-a7ba5904649f",
+     "type": "manga"
+    },
+    {
+     "id": "76ea514a-f6c8-43fe-8e3b-86eab67bde55",
+     "type": "user"
+    }
+   ]
+  }
+ ],
+ "limit": 500,
+ "offset": 0,
+ "total": 6
+}
