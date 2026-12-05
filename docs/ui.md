@@ -163,17 +163,19 @@ Download single chapters, a selection, or everything in the list at once.
 
 ## Settings and System
 
+The sidebar's last group is **Settings**, **Security**, **Statistics** and **System**. The tabs at the top right of these four pages list the same pages in the same order.
+
 **Settings** has the check interval, **Show 18+ content**, the **Sites** download order (move a site up or down, switch a site off), the metadata settings (*Also look on MangaDex*, refresh interval), retry behaviour, **Download speed** per site (chapters and pages at once, images per second; see [Download speed](configuration.md#download-speed)), and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
 
 **Security** has the login settings: ask for the login always or not on the home network, log out (this or every other device), change the user name or password (needs the current one), and the API key with **Copy** and **New key**. See [Login and API key](security.md#settings--security).
 
-**Import Lists** (also under **Library** in the sidebar, and on the Add New page) lists your AniList, MyAnimeList, MangaUpdates, Kitsu and MangaDex lists with how many series each added, found already in the library or could not find, and when it was last read. **Add List** opens a dialog: pick the site, fill in your user name, tick the reading states and types to import, choose how new series are monitored, and press **Test** to see how many series the list has before adding it. A list's page shows every entry and what happened to it, with **Find** for entries that were not found. See [Import lists](import-lists.md).
+**Import Lists** (under **Library** in the sidebar, and on the Add New page) lists your AniList, MyAnimeList, MangaUpdates, Kitsu and MangaDex lists with how many series each added, found already in the library or could not find, and when it was last read. **Add List** opens a dialog: pick the site, fill in your user name, tick the reading states and types to import, choose how new series are monitored, and press **Test** to see how many series the list has before adding it. A list's page shows every entry and what happened to it, with **Find** for entries that were not found. See [Import lists](import-lists.md).
 
 **System** shows the version, folders, how many series are matched on MangaUpdates (and a link to the ones that need a match), the progress of a running check, what is downloading, the scheduled tasks (the check for new chapters, and the import list sync) with **Run now**, the installed sources with how many series use each, and a link to the interactive API docs at `/docs`.
 
 ## Statistics
 
-**Statistics** (in the sidebar, or the last tab next to Settings and System) gives an overview of the whole library:
+**Statistics** (in the sidebar, or the tab between Security and System) gives an overview of the whole library:
 
 - **Tiles**: series (monitored, complete), chapters downloaded out of those available, missing / queued / failed, library size and average chapter size, pages, and downloads in the selected period. Click a tile to jump to the matching page.
 - **Downloads per day**: chapters downloaded (blue) and failed (red) per day for the last 7, 30 or 90 days or the past year. Hover or tap a day for its numbers.
