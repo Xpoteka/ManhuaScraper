@@ -18,6 +18,7 @@ import urllib.parse
 from typing import Any
 
 from .. import __version__
+from ..adult import ADULT_RATINGS
 from ..sources.base import SeriesStatus, SourceError
 from .base import Indexer, IndexerSeries, IndexerSummary
 from .mangaupdates import clean_text
@@ -118,6 +119,7 @@ class MangaDex(Indexer):
             latest_chapter=_number(attrs.get("lastChapter")),
             alt_titles=alts,
             description=clean_text(_localized(attrs.get("description"))),
+            adult=attrs.get("contentRating") in ADULT_RATINGS,
         )
 
     def parse_series(self, m: dict[str, Any]) -> IndexerSeries:
@@ -145,13 +147,18 @@ class MangaDex(Indexer):
             type=s.type,
             year=s.year,
             latest_chapter=s.latest_chapter,
+            adult=s.adult,
         )
 
     # ------------------------------------------------------------ API
 
+    def ratings(self) -> list[str]:
+        """Content ratings to search. MangaDex leaves out "pornographic" unless asked."""
+        return [*_RATINGS, "pornographic"] if self.include_adult else _RATINGS
+
     def search(self, query: str) -> list[IndexerSummary]:
         params = [("title", query), ("limit", "25"), ("includes[]", "cover_art"),
-                  ("order[relevance]", "desc"), *[("contentRating[]", r) for r in _RATINGS]]
+                  ("order[relevance]", "desc"), *[("contentRating[]", r) for r in self.ratings()]]
         return [self.parse_summary(m) for m in self._json("/manga", params).get("data") or []]
 
     def get_series(self, indexer_id: str) -> IndexerSeries:

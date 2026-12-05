@@ -91,6 +91,9 @@ class SeriesDetails:
     alt_titles: list[str] = field(default_factory=list)
     status: SeriesStatus = SeriesStatus.UNKNOWN
     chapters: list[ChapterInfo] = field(default_factory=list)
+    #: 18+ according to the site. Genres such as "Adult" or "Smut" count too
+    #: (see :mod:`manhuascraper.adult`), so most sites need not set it.
+    adult: bool = False
 
 
 @dataclass
@@ -127,6 +130,11 @@ class Source(abc.ABC):
     #: Homepage of the site.
     base_url: str
     lang: str = "en"
+    #: A site for 18+ series. Hidden in the UI while "Show 18+ content" is off.
+    adult: bool = False
+    #: Also return 18+ series in searches, for sites that leave them out by
+    #: default. The library sets this from the "Show 18+ content" setting.
+    include_adult: bool = True
     #: Max requests per second this source should make to its site or API.
     rate_limit: float = 2.0
     #: Download defaults (the user can change them in Settings): chapters

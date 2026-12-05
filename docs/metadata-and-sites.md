@@ -3,7 +3,7 @@
 Since 0.4.0 ManhuaScraper works like Sonarr with TVDB:
 
 - **The indexer** ([MangaUpdates](https://www.mangaupdates.com)) says *what* a series is: title, alternative titles, authors and artists, cover, description, genres, type (manhua, manhwa, manga), year, status and how many chapters exist.
-- **The sites** (MangaHub, Asura Scans, WEBTOON, Comizy, MangaDex, and any [plugin](writing-a-source.md)) only provide the chapter files.
+- **The sites** (MangaHub, Asura Scans, WEBTOON, Comizy, MangaDex, the [18+ sites](adult-content.md#18-download-sites), and any [plugin](writing-a-source.md)) only provide the chapter files.
 
 A series in the library is one MangaUpdates entry. ManhuaScraper finds it on every enabled site, merges their chapter lists into one list, and downloads each chapter from the site you prefer, falling back to the next site when the first one doesn't have it, has it locked, or fails.
 

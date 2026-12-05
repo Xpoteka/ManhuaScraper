@@ -72,6 +72,27 @@ def _keep_queue_place_on_retry(con: sqlite3.Connection) -> None:
         log.info("Database: %d chapter(s) waiting for a retry keep their place in the queue", n)
 
 
+def _mark_adult_series(con: sqlite3.Connection) -> None:
+    """2.0.0: tag the series that are 18+ by their genres. Series from MangaDex
+    get their content rating at the next metadata refresh."""
+    import json
+
+    from .adult import adult_genres
+
+    rows = con.execute("SELECT id, genres FROM series").fetchall()
+    ids = []
+    for sid, genres in rows:
+        try:
+            if adult_genres(json.loads(genres or "[]")):
+                ids.append(sid)
+        except (TypeError, ValueError):
+            continue
+    con.execute("UPDATE series SET adult = 0")
+    con.executemany("UPDATE series SET adult = 1 WHERE id = ?", [(i,) for i in ids])
+    if ids:
+        log.info("Database: %d series tagged as 18+", len(ids))
+
+
 def _add_new_columns(con: sqlite3.Connection) -> bool:
     """Add columns that newer versions added to an existing table.
 
@@ -99,6 +120,8 @@ def _add_new_columns(con: sqlite3.Connection) -> bool:
             changed = True
             if (name, col.name) == ("chapters", "retry_at"):
                 _keep_queue_place_on_retry(con)
+            if (name, col.name) == ("series", "adult"):
+                _mark_adult_series(con)
     con.commit()
     return changed
 

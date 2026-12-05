@@ -434,6 +434,8 @@ async function libraryPage(fresh = true) {
 }
 let libFilterHook = null;
 
+const adultPill = s => s.adult ? `<span class="pill adult plain" title="18+">18+</span>` : "";
+
 // ================================================================== custom filters (Sonarr's filter builder)
 
 /** The "Custom Filters" dialog: lists the saved filters (edit, delete) and opens the builder. Sonarr opens
@@ -584,8 +586,8 @@ function posterCard(s) {
   return `
     <a class="poster" href="#/series/${s.id}" title="${esc(s.title)}">
       <div class="art">${cover(s.cover, s.title)}
-        ${s.index_state === "review" ? `<div class="corner"><span class="pill warning" title="Pick the right metadata entry">Match?</span></div>`
-          : s.status !== "ongoing" ? `<div class="corner"><span class="pill ${s.status}">${esc(s.status)}</span></div>` : ""}
+        ${s.index_state === "review" || s.status !== "ongoing" || s.adult ? `<div class="corner">${adultPill(s)}${s.index_state === "review" ? `<span class="pill warning" title="Pick the right metadata entry">Match?</span>`
+          : s.status !== "ongoing" ? `<span class="pill ${s.status}">${esc(s.status)}</span>` : ""}</div>` : ""}
         ${!s.monitored ? `<span class="unmon" title="Not monitored"></span>` : ""}</div>
       ${progressBar(st.have, st.avail, st.cls)}
       <div class="meta">
@@ -602,7 +604,7 @@ function overviewRow(s) {
       <div class="art">${cover(s.cover, s.title)}</div>
       <div class="body">
         <h3>${s.monitored ? icon("bookmark") : ""}<span class="ellipsis">${esc(s.title)}</span></h3>
-        <div class="facts"><span class="pill ${s.status}">${esc(s.status)}</span>${s.type ? `<span>${esc(s.type)}</span>` : ""}<span>${esc(sitesLabel(s))}</span>
+        <div class="facts">${adultPill(s)}<span class="pill ${s.status}">${esc(s.status)}</span>${s.type ? `<span>${esc(s.type)}</span>` : ""}<span>${esc(sitesLabel(s))}</span>
           ${s.authors?.length ? `<span>${esc(s.authors.join(", "))}</span>` : ""}
           ${s.latest_chapter_at ? `<span>Latest chapter ${ago(s.latest_chapter_at)}</span>` : ""}</div>
         ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ""}
@@ -740,6 +742,7 @@ function renderResults() {
       <div class="info" style="min-width:0">
         <div class="t">${esc(r.title)}</div>
         <div class="muted small result-facts">
+          ${adultPill(r)}
           ${r.site ? `<span class="pill source plain">${esc(sourceName(r.source))}</span>` : ""}
           ${r.type ? `<span class="pill plain ${/novel/i.test(r.type) ? "warning" : "source"}">${esc(r.type)}</span>` : ""}
           ${r.year ? `<span>${esc(r.year)}</span>` : ""}
@@ -872,6 +875,7 @@ async function seriesPage(id) {
               ${s.type ? `<span class="pill source plain">${esc(s.type)}</span>` : ""}
               <button class="pill ${icls} pill-btn" id="pickIndex" title="${s.index_state === "linked" ? `Details from ${esc(s.indexer_name)}` : s.index_state === "none" ? "Details from the download site" : "No metadata match yet"}. Click to change.">${esc(s.index_state === "linked" && s.indexer !== indexer.key ? `Matched · ${s.indexer_name}` : ilabel)}</button>
               ${s.monitored ? `<span class="pill ok plain">Monitored</span>` : `<span class="pill plain">Unmonitored</span>`}
+              <button class="pill plain pill-btn ${s.adult ? "adult" : "adult-off"}" id="adultMark" aria-pressed="${s.adult}" title="${s.adult ? `Marked 18+ ${s.adult_source === "manual" ? "by you" : `by ${esc(s.indexer_name || "its genres")}`}. Click if it is not.` : "Not 18+. Click to mark it 18+."}">${s.adult ? "18+" : "Not 18+"}</button>
               ${s.forecast?.status === "delayed" ? `<a class="pill warning" href="#/calendar" title="${esc(s.forecast.note || "")}">Delayed</a>` : ""}
               ${s.forecast?.status === "hiatus" && s.forecast.hiatus_source === "detected" && s.status !== "hiatus" ? `<a class="pill hiatus" href="#/calendar" title="${esc(s.forecast.note || "")}">Probably on hiatus</a>` : ""}</div>
             ${progressBar(st.have, st.avail, st.cls)}
@@ -951,6 +955,7 @@ async function seriesPage(id) {
       $("#descMore").onclick = e => { d.classList.toggle("clamp"); e.target.textContent = d.classList.contains("clamp") ? "Show more" : "Show less"; };
     }
     $("#mon").onclick = toggleMonitor;
+    $("#adultMark").onclick = toggleAdult;
     $("#pickIndex").onclick = () => indexerDialog(s, reload);
     if ($("#pickIndex2")) $("#pickIndex2").onclick = () => indexerDialog(s, reload);
     if ($("#useSite")) $("#useSite").onclick = async e => {
@@ -1064,6 +1069,19 @@ async function seriesPage(id) {
   };
   const queue = (ids, on) => chapterAction("/chapters/queue", { ids, queue: on },
     r => on ? `Queued ${plural(r.changed, "chapter")}` : `Removed ${plural(r.changed, "chapter")} from the queue`);
+  async function toggleAdult() {
+    const res = await api(`/series/${id}`, { method: "PATCH", body: { adult: !s.adult } });
+    libraryCache.at = 0;
+    if (res.hidden) {  // 18+ content is hidden, so this series is gone from view now
+      toast(`${s.title} is marked 18+ and hidden`, "success");
+      location.hash = "#/";
+      return;
+    }
+    s = res;
+    toast(s.adult ? "Marked as 18+" : "No longer marked as 18+");
+    renderHeader();
+  }
+
   async function toggleMonitor() {
     s = await api(`/series/${id}`, { method: "PATCH", body: { monitored: !s.monitored } });
     libraryCache.at = 0;
@@ -1542,6 +1560,10 @@ async function settingsPage() {
         ${row("Refresh metadata every", `<input class="input" type="number" name="metadata_refresh_hours" min="1" value="${s.metadata_refresh_hours}" style="width:110px"> <span class="muted">hours</span>`,
           "Also how often to look again for a series on sites where it was not found.")}
       </div></div>
+      <div class="card"><div class="card-head"><h3>18+ content</h3></div><div class="card-body">
+        ${row("Show 18+ content", `<label class="switch"><input type="checkbox" name="show_adult" ${s.show_adult ? "checked" : ""}><span></span></label>`,
+          `Series marked 18+ (an Adult, Hentai or Smut genre, the erotica or pornographic rating on MangaDex, or marked by you on the series page) and the 18+ download sites. When off they are hidden everywhere: library, search, calendar, activity and wanted. Their downloads keep running. The <b>18+</b> button at the top switches this too.`)}
+      </div></div>
       <div class="card"><div class="card-head"><h3>Downloads</h3></div><div class="card-body">
         ${row("Retry failed downloads", `<label class="switch"><input type="checkbox" name="retry_failed" ${s.retry_failed ? "checked" : ""}><span></span></label>`, "Put a chapter back in the queue when a page fails to download.")}
         ${row("Attempts per chapter", `<input class="input" type="number" name="max_retries" min="1" max="10" value="${s.max_retries}" style="width:110px">`, "After this many failed attempts the chapter is marked failed.")}
@@ -1597,11 +1619,13 @@ async function settingsPage() {
       await api("/settings", { method: "PUT", body: {
         check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
         metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
+        show_adult: form.show_adult.checked,
         download_limits: Object.fromEntries($$("[data-limits]").map(tr => [tr.dataset.limits,
           Object.fromEntries($$("[data-limit]", tr).map(i => [i.dataset.limit, +i.value]))])),
         ...(form.use_mangadex ? { fallback_indexers: form.use_mangadex.checked ? ["mangadex"] : [] } : {}) } });
       sourcesCache = null;
       indexerCache = null;
+      if (form.show_adult.checked !== showAdult) { adultChanged(form.show_adult.checked); settingsPage(); }
       toast("Settings saved", "success");
       $("#save").disabled = true;
     } catch (e) { toast(e.message, "error"); }
@@ -2551,6 +2575,33 @@ $("#themeToggle").onclick = () => {
   applyTheme();
   if (location.hash === "#/settings") settingsPage();
 };
+// 18+ quick toggle: shows or hides 18+ series and sites everywhere (the "Show 18+ content" setting).
+let showAdult = null;
+function setAdultButton(on) {
+  showAdult = on;
+  const b = $("#adultToggle");
+  b.hidden = false;
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", String(on));
+  b.title = on ? "18+ content is shown. Click to hide it." : "18+ content is hidden. Click to show it.";
+  b.setAttribute("aria-label", b.title);
+}
+/** Forget everything fetched while the old setting applied. */
+function adultChanged(on) {
+  setAdultButton(on);
+  libraryCache = { at: 0, list: [] };
+  sourcesCache = null;
+  addState.results = null;
+}
+$("#adultToggle").onclick = async () => {
+  const on = !showAdult;
+  try {
+    await api("/settings", { method: "PUT", body: { show_adult: on } });
+    adultChanged(on);
+    toast(on ? "18+ content shown" : "18+ content hidden", "success");
+    route();
+  } catch (e) { toast(e.message, "error"); }
+};
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => ui.theme === "auto" && applyTheme());
 
 // Header search: jumps to a series in the library, and filters the library page while typing.
@@ -2611,6 +2662,11 @@ async function pollStatus() {
       const pct = d.total ? Math.round((100 * d.done) / d.total) : 0;
       chip.innerHTML = `${icon("download")}<span class="ellipsis">${n > 1 ? `${n} downloading · ` : ""}${esc(d.series_title)} · ${esc(d.chapter_name)}</span><span class="mini"><span style="width:${pct}%"></span></span>`;
       chip.title = n > 1 ? `${n} chapters downloading` : `${d.done} of ${d.total || "?"} pages`;
+    }
+    if (typeof st.show_adult === "boolean" && st.show_adult !== showAdult) {
+      const changed = showAdult !== null;  // switched in another browser
+      adultChanged(st.show_adult);
+      if (changed) route();
     }
     $("#sidebarFoot").textContent = `v${st.version}${st.next_check ? ` · next check ${ago(st.next_check)}` : ""}`;
   } catch { /* server restarting */ }

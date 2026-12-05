@@ -57,6 +57,7 @@ class MySite(Source):
     base_url = "https://mysite.example"
     lang = "en"
     rate_limit = 1.0                    # max requests per second for this site
+    adult = False                       # True for an 18+ site: only searched for 18+ series, hidden with them
     # Optional download defaults (users can change them in Settings):
     # download_chapters = 3             # chapters at the same time
     # download_pages = 4                # page images at the same time per chapter

@@ -7,6 +7,7 @@ import shutil
 import threading
 import time
 from collections import Counter
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -64,7 +65,8 @@ def _disk(path: Path) -> dict | None:
     return {"total": usage.total, "used": usage.used, "free": usage.free}
 
 
-def compute(lib, days: int = 30, refresh_sizes: bool = False) -> dict:
+def compute(lib, days: int = 30, refresh_sizes: bool = False, hidden: Collection[int] = ()) -> dict:
+    """Library statistics. Totals count every series; titles and genres of ``hidden`` ones are left out."""
     now = datetime.now(timezone.utc)
     since = (now - timedelta(days=days - 1)).date()
     with lib.Session() as session:
@@ -102,11 +104,12 @@ def compute(lib, days: int = 30, refresh_sizes: bool = False) -> dict:
         if d in per_day:
             per_day[d][kind] = n
 
-    genres = Counter(g for *_, gs, _ in series for g in (gs or []))
+    genres = Counter(g for sid, *_, gs, _ in series if sid not in hidden for g in (gs or []))
     sites = sorted(set(linked) | {k for k in downloaded_from if k})
     downloaded = states.get(DownloadState.DOWNLOADED, 0)
 
-    largest = sorted(sizes["per_series"].items(), key=lambda kv: kv[1], reverse=True)[:10]
+    largest = sorted(((sid, n) for sid, n in sizes["per_series"].items() if sid not in hidden),
+                     key=lambda kv: kv[1], reverse=True)[:10]
     return {
         "series": {
             "total": len(series),

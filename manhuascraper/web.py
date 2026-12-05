@@ -91,6 +91,8 @@ def series_json(s: Series, stats: dict | None = None, links: bool = True) -> dic
         "latest_chapter": s.latest_chapter,
         "monitored": s.monitored,
         "preferred_source": s.preferred_source,
+        "adult": bool(s.adult),
+        "adult_source": "manual" if s.adult_manual else "auto",
         "folder": s.folder,
         "added_at": s.added_at,
         "last_checked_at": s.last_checked_at,
@@ -209,6 +211,7 @@ class RefreshSeries(BaseModel):
 class PatchSeries(BaseModel):
     monitored: bool | None = None
     preferred_source: str | None = None  # "" = use the global order
+    adult: bool | None = None  # mark as 18+ (or not) by hand
 
 
 class LinkIndexer(BaseModel):
@@ -266,6 +269,7 @@ class SettingsIn(BaseModel):
     #: Per site: {"chapters": int, "pages": int, "images_per_second": float}
     download_limits: dict[str, dict[str, float]] | None = None
     import_lists_interval_hours: int | None = None
+    show_adult: bool | None = None
 
 
 class LoginIn(BaseModel):
@@ -493,6 +497,28 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         _set_cookie(request, response, remember=True)
         return {"ok": True}
 
+    # ---------------------------------------------------------------- 18+ content
+
+    def _hide_adult() -> bool:
+        return not lib.app_settings.show_adult
+
+    def _hidden_ids(session) -> set[int]:
+        """Library ids of the 18+ series, while 18+ content is hidden (else nothing)."""
+        if not _hide_adult():
+            return set()
+        return set(session.scalars(select(Series.id).where(Series.adult.is_(True))))
+
+    def _visible() -> list:
+        """Query conditions that leave out 18+ series while they are hidden."""
+        return [Series.adult.is_not(True)] if _hide_adult() else []
+
+    def _visible_sources() -> dict:
+        return {k: c for k, c in sources.available().items() if not (c.adult and _hide_adult())}
+
+    def _hidden_404(s: Series) -> None:
+        if s.adult and _hide_adult():
+            raise HTTPException(404, "This series is 18+. Turn on “Show 18+ content” to see it.")
+
     def _series_or_404(session, series_id: int) -> Series:
         s = session.get(Series, series_id)
         if s is None:
@@ -517,10 +543,11 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     @app.get("/api/sources")
     def list_sources():
+        """Installed sites, enabled ones first in priority order. 18+ sites are left out while hidden."""
         order = lib.source_order()
         rank = {k: i for i, k in enumerate(order)}
-        return [{"key": k, "name": c.name, "url": c.base_url, "lang": c.lang, "enabled": k in rank}
-                for k, c in sorted(sources.available().items(), key=lambda kv: (rank.get(kv[0], 99), kv[0]))]
+        return [{"key": k, "name": c.name, "url": c.base_url, "lang": c.lang, "enabled": k in rank, "adult": c.adult}
+                for k, c in sorted(_visible_sources().items(), key=lambda kv: (rank.get(kv[0], 99), kv[0]))]
 
     def _check_indexer(key: str | None) -> str | None:
         if key and key not in indexers.available():
@@ -538,6 +565,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.get("/api/indexer/search")
     def indexer_search(q: str, indexer: str | None = None):
         results = _run(lib.search_indexer, q, _check_indexer(indexer))
+        if _hide_adult():
+            results = [r for r in results if not r.adult]
         with lib.Session() as session:
             have = {(k, i): sid for k, i, sid in session.execute(
                 select(Series.indexer, Series.indexer_id, Series.id).where(Series.indexer.is_not(None)))}
@@ -562,6 +591,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.get("/api/search")
     def search(source: str, q: str = "", page: int = 1):
         """Search one download site (used to fix a series' link to that site)."""
+        if source in sources.available() and source not in _visible_sources():
+            raise HTTPException(403, "18+ sites are hidden. Turn on “Show 18+ content” to search them.")
         results = _run(lib.search, source, q, page)
         with lib.Session() as session:
             have = {(s, i): sid for s, i, sid in session.execute(
@@ -581,7 +612,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         custom = [(f.id, f.filters) for f in _custom_filters(session)]
         now = datetime.now(timezone.utc)
         out = []
-        for s in session.scalars(select(Series).options(selectinload(Series.links)).order_by(func.lower(Series.title))):
+        for s in session.scalars(select(Series).where(*_visible()).options(selectinload(Series.links))
+                                 .order_by(func.lower(Series.title))):
             item = series_json(s, {**counts.get(s.id, filters.EMPTY_COUNTS), "latest_chapter_at": latest.get(s.id)},
                                links=False)
             item["filters"] = filters.matching_filters(item, custom, now)
@@ -684,6 +716,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 selectinload(Series.links), selectinload(Series.chapters).selectinload(Chapter.releases)))
             if s is None:
                 raise HTTPException(404, "Series not found")
+            _hidden_404(s)
             counts = filters.chapter_counts(session, series_id).get(series_id, filters.EMPTY_COUNTS)
             out = {**series_json(s, counts), "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
         out["forecast"] = forecast.series_forecast(lib, series_id)
@@ -691,7 +724,10 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     @app.patch("/api/series/{series_id}")
     def patch_series(series_id: int, body: PatchSeries):
-        _run(lib.update_series, series_id, monitored=body.monitored, preferred_source=body.preferred_source)
+        _run(lib.update_series, series_id, monitored=body.monitored, preferred_source=body.preferred_source,
+             adult=body.adult)
+        if body.adult and _hide_adult():  # just marked 18+ while those are hidden
+            return {"id": series_id, "adult": True, "hidden": True}
         return get_series(series_id)
 
     @app.delete("/api/series/{series_id}", status_code=204)
@@ -750,6 +786,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     def cover(series_id: int):
         with lib.Session() as session:
             s = _series_or_404(session, series_id)
+            _hidden_404(s)
             path = lib.cover_path(s)
             if path:
                 return FileResponse(path, headers={"Cache-Control": "max-age=3600"})
@@ -797,19 +834,22 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         with lib.Session() as session:
             rows = session.execute(
                 select(Chapter, Series.title).join(Series)
-                .where(Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING]))
+                .where(Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING]), *_visible())
                 .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number).limit(500)
             ).all()
-            total = session.scalar(select(func.count()).select_from(Chapter).where(
-                Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING])))
+            total = session.scalar(select(func.count()).select_from(Chapter).join(Series).where(
+                Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING]), *_visible()))
             failed = session.execute(
-                select(Chapter, Series.title).join(Series).where(Chapter.state == DownloadState.FAILED)
+                select(Chapter, Series.title).join(Series).where(Chapter.state == DownloadState.FAILED, *_visible())
                 .order_by(Chapter.id.desc()).limit(100)
             ).all()
+            hidden = _hidden_ids(session)
         cur = lib.current
+        if cur and cur.series_id in hidden:
+            cur = None
         return {
             "current": cur.__dict__ if cur else None,
-            "active": _active(),
+            "active": _active(hidden),
             "speed": lib.download_speed(),
             "total": total,
             "items": [{**chapter_json(c), "series_id": c.series_id, "series_title": t} for c, t in rows],
@@ -830,6 +870,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             cond.append(exists().where(ChapterRelease.chapter_id == Chapter.id, ChapterRelease.blocked.is_(False)))
         if monitored_only:
             cond.append(Series.monitored.is_(True))
+        cond += _visible()
         with lib.Session() as session:
             total = session.scalar(select(func.count()).select_from(Chapter).join(Series).where(*cond))
             rows = session.execute(
@@ -850,17 +891,26 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             q = select(Event).order_by(Event.id.desc()).limit(limit)
             if series_id:
                 q = q.where(Event.series_id == series_id)
+            if _hide_adult():
+                q = q.where(~exists().where(Series.id == Event.series_id, Series.adult.is_(True)))
             return [{"id": e.id, "at": e.at, "level": e.level, "kind": e.kind, "series_id": e.series_id,
                      "message": e.message} for e in session.scalars(q)]
 
     # ---------------------------------------------------------------- system
 
-    def _active() -> list[dict]:
-        return [p.__dict__ for p in sorted(list(lib.active.values()), key=lambda p: p.started_at)]
+    def _active(hidden: set[int] | None = None) -> list[dict]:
+        """Downloads running now, leaving out those of ``hidden`` series."""
+        if hidden is None:
+            with lib.Session() as session:
+                hidden = _hidden_ids(session)
+        return [p.__dict__ for p in sorted(list(lib.active.values()), key=lambda p: p.started_at)
+                if p.series_id not in hidden]
 
     @app.get("/api/settings")
     def get_settings():
-        return {**lib.app_settings.__dict__, "download_limits": lib.download_limits(),
+        visible = _visible_sources()
+        return {**lib.app_settings.__dict__,
+                "download_limits": {k: v for k, v in lib.download_limits().items() if k in visible},
                 "download_limit_ranges": {k: {"min": lo, "max": hi} for k, (lo, hi) in LIMIT_RANGES.items()},
                 "library_dir": str(lib.settings.library_dir), "data_dir": str(lib.settings.data_dir)}
 
@@ -892,6 +942,14 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                                                  f"between {lo:g} and {hi:g}")
             body.download_limits = {site: {k: (int(v) if k != "images_per_second" else float(v))
                                            for k, v in lim.items()} for site, lim in body.download_limits.items()}
+        if _hide_adult():
+            # The page did not show the hidden 18+ sites: keep their place and limits as they were.
+            hidden = [k for k in sources.available() if k not in _visible_sources()]
+            if body.source_order is not None:
+                body.source_order += [k for k in lib.app_settings.source_order if k in hidden and k not in body.source_order]
+            if body.download_limits is not None:
+                body.download_limits.update({k: v for k, v in lib.app_settings.download_limits.items()
+                                             if k in hidden and k not in body.download_limits})
         lib.save_app_settings(**body.model_dump())
         return get_settings()
 
@@ -1031,7 +1089,9 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.get("/api/stats")
     def get_stats(days: int = Query(30, ge=7, le=365), refresh: bool = False):
         """Library statistics. File sizes are measured at most every 10 minutes unless ``refresh`` is set."""
-        return stats.compute(lib, days=days, refresh_sizes=refresh)
+        with lib.Session() as session:
+            hidden = _hidden_ids(session)
+        return stats.compute(lib, days=days, refresh_sizes=refresh, hidden=hidden)
 
     @app.get("/api/calendar")
     def calendar(start: str | None = None, end: str | None = None):
@@ -1048,12 +1108,16 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             raise HTTPException(400, "end must be after start")
         if b - a > timedelta(days=CALENDAR_MAX_DAYS):
             raise HTTPException(400, f"Ask for at most {CALENDAR_MAX_DAYS} days at a time")
-        return forecast.calendar(lib, a, b, now)
+        with lib.Session() as session:
+            hidden = _hidden_ids(session)
+        return forecast.calendar(lib, a, b, now, hidden)
 
     @app.get("/api/calendar.ics", include_in_schema=False)
     def calendar_ics(days: int = Query(60, ge=1, le=CALENDAR_MAX_DAYS), unmonitored: bool = False):
         """iCal feed of known and estimated releases, to subscribe to from a calendar app."""
-        entries = [e for e in forecast.upcoming(lib, days) if unmonitored or e["monitored"]]
+        with lib.Session() as session:
+            hidden = _hidden_ids(session)
+        entries = [e for e in forecast.upcoming(lib, days, hidden=hidden) if unmonitored or e["monitored"]]
         return Response(ical(entries), media_type="text/calendar; charset=utf-8",
                         headers={"Content-Disposition": 'inline; filename="manhuascraper.ics"'})
 
@@ -1065,13 +1129,14 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             pending = session.scalar(select(func.count()).select_from(Series).where(
                 Series.index_state == IndexState.PENDING))
         prog = lib.monitor_progress
+        downloads = _active()
         return {"version": __version__, "last_check": lib.last_monitor_run, "next_check": lib.next_monitor_run,
                 "checking": {"done": prog[0], "total": prog[1]} if prog else None,
                 "needs_review": review, "pending_match": pending,
                 "import_lists": {"syncing": lib.import_lists.progress, "last_run": lib.import_lists.last_run,
                                  "next_run": lib.import_lists.next_run},
-                "downloading": lib.current.__dict__ if lib.current else None,
-                "downloads": _active(), "speed": lib.download_speed(),
+                "downloading": (downloads[0] if downloads else None), "downloads": downloads,
+                "speed": lib.download_speed(), "show_adult": lib.app_settings.show_adult,
                 "slowed_down": {k: sum(getattr(h, "throttled", 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
                                 for k, src in list(lib._sources.items())}}
 

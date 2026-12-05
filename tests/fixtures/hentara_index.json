@@ -1,0 +1,110 @@
+{
+ "generated_at": "2026-12-04T15:32:27.931Z",
+ "total_comics": 1643,
+ "total_genres": 10,
+ "comics": [
+  {
+   "id": "7f7ea1ee-6006-432a-83d2-42f07838125b",
+   "title": "1 Day 1 Girl",
+   "slug": "1-day-1-girl",
+   "thumbnail_url": "https://cdn.hentara.com/1-day-1-girl/thumbnail.jpg",
+   "description": null,
+   "episode_count": 30,
+   "latest_episode": 30,
+   "latest_episode_date": "2026-06-17T18:00:43.069Z",
+   "genres": [],
+   "view_count": 0,
+   "updated_at": "2026-06-17T18:00:43.069Z"
+  },
+  {
+   "id": "5012cbe9-82bd-4c07-a4b9-7f378f7594ab",
+   "title": "A Secret Lesson With My Younger Sister",
+   "slug": "a-secret-lesson-with-my-younger-sister",
+   "thumbnail_url": "https://cdn.manhwaepisodes.com/a-secret-lesson-with-my-younger-sister/thumbnail.png",
+   "description": null,
+   "episode_count": 100,
+   "latest_episode": 100,
+   "latest_episode_date": "2026-04-25T18:39:25.213Z",
+   "genres": [],
+   "view_count": 0
+  },
+  {
+   "id": "343888e1-87ff-4a2b-8a25-782da7a1d94f",
+   "title": "Queen Bee",
+   "slug": "queen-bee",
+   "thumbnail_url": "https://cdn.manhwaepisodes.com/queen-bee/thumbnail.webp",
+   "description": null,
+   "episode_count": 345,
+   "latest_episode": 345,
+   "latest_episode_date": "2026-01-09T07:18:30.250Z",
+   "genres": [],
+   "view_count": 45
+  },
+  {
+   "id": "eb11a8ca-d026-4354-965c-a689a1528435",
+   "title": "Secret Class",
+   "slug": "secret-class",
+   "thumbnail_url": "https://cdn.hentara.com/secret-class/thumbnail.png",
+   "description": null,
+   "episode_count": 308,
+   "latest_episode": 308,
+   "latest_episode_date": "2026-07-30T14:55:16.698Z",
+   "genres": [],
+   "view_count": 45
+  },
+  {
+   "id": "e9f4881c-6307-465d-9b0d-e811e290e28f",
+   "title": "Secret Class 01",
+   "slug": "secret-class-01",
+   "thumbnail_url": "https://cdn.hentara.com/secret-class-01/thumbnail.jpg",
+   "description": null,
+   "episode_count": 325,
+   "latest_episode": 325,
+   "latest_episode_date": "2026-11-27T14:37:23.008Z",
+   "genres": [],
+   "view_count": 0
+  },
+  {
+   "id": "d2c3ff9d-e2d9-4eb5-8121-c6ab2a528d95",
+   "title": "Teach Me First!",
+   "slug": "teach-me-first",
+   "thumbnail_url": "https://cdn.manhwaepisodes.com/teach-me-first/thumbnail.webp",
+   "description": "In \"Teach me first\" Andy and his wife Amber arrive at his parents\u2019 ranch, and Andy is stunned by how much his stepsister Mia has changed. She\u2019s grown into a woman, full of confidence and experiences A",
+   "episode_count": 21,
+   "latest_episode": 20,
+   "latest_episode_date": "2026-05-04T17:08:05.099Z",
+   "genres": [
+    {
+     "name": "Cheating",
+     "slug": "cheating"
+    },
+    {
+     "name": "Married",
+     "slug": "married"
+    }
+   ],
+   "view_count": 3778
+  }
+ ],
+ "genres": [
+  {
+   "id": "c8bd8370-f6aa-4683-a7c0-76b4a3adc252",
+   "name": "Cheating",
+   "slug": "cheating",
+   "comic_count": 9
+  },
+  {
+   "id": "f65b1713-a7fd-4347-9126-859b40747ebc",
+   "name": "college",
+   "slug": "college",
+   "comic_count": 1
+  },
+  {
+   "id": "c5a1433b-a6c0-45ca-927e-7510817c8dc3",
+   "name": "Drama",
+   "slug": "drama",
+   "comic_count": 1
+  }
+ ],
+ "featured": []
+}

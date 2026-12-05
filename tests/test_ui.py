@@ -906,3 +906,44 @@ def test_browser_a_slow_library_redraw_does_not_cover_the_next_page(live_server)
         page.wait_for_timeout(3500)
         assert page.locator("[data-libv=table]").count() == 1 and page.locator(".poster").count() == 0
         browser.close()
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_adult_toggle(live_server, ui_lib, viewport):
+    """The 18+ button in the header hides and shows 18+ series; a series can be marked 18+ on its page."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        page.goto(live_server + "/#/series/2")
+        page.wait_for_selector("#adultMark")
+        assert page.locator("#adultMark").inner_text() == "Not 18+"
+        page.click("#adultMark")
+        page.wait_for_selector("#adultMark.adult")
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+        assert page.locator(".poster .pill.adult").count() == 1
+        toggle = page.locator("#adultToggle")
+        assert toggle.is_visible() and "on" in toggle.get_attribute("class")
+        shot(page, viewport, "adult-shown")
+
+        toggle.click()
+        page.wait_for_function("document.querySelectorAll('.poster').length === 1")
+        assert "on" not in toggle.get_attribute("class")
+        assert ui_lib.app_settings.show_adult is False
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        shot(page, viewport, "adult-hidden")
+
+        page.goto(live_server + "/#/settings")
+        page.wait_for_selector('input[name="show_adult"]', state="attached")
+        assert not page.locator('input[name="show_adult"]').is_checked()
+        page.locator('input[name="show_adult"] + span').click()
+        page.click("#save")
+        page.wait_for_selector(".toast")
+        page.wait_for_function("document.querySelector('#adultToggle').classList.contains('on')")
+        assert ui_lib.app_settings.show_adult is True
+        assert not errors, errors
+        browser.close()

@@ -29,6 +29,7 @@ class IndexerSummary:
     latest_chapter: float | None = None
     alt_titles: list[str] = field(default_factory=list)
     description: str | None = None
+    adult: bool = False  # 18+ (see manhuascraper.adult)
 
 
 @dataclass
@@ -47,6 +48,7 @@ class IndexerSeries:
     type: str | None = None
     year: str | None = None
     latest_chapter: float | None = None
+    adult: bool = False  # 18+ (see manhuascraper.adult)
 
 
 class Indexer(abc.ABC):
@@ -54,6 +56,9 @@ class Indexer(abc.ABC):
     name: str
     base_url: str
     rate_limit: float = 1.0
+    #: Also return 18+ series in searches. The library sets this from the
+    #: "Show 18+ content" setting, for indexers that leave them out by default.
+    include_adult: bool = True
     #: Hosts whose images browsers can't load directly (hotlink protection);
     #: the web UI fetches covers from these through the app instead.
     proxied_image_hosts: tuple[str, ...] = ()

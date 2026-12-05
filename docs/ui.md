@@ -11,6 +11,7 @@ The web UI runs at `http://<host>:8787`. It works the same on a desktop browser 
 
 - **Search** (press <kbd>/</kbd> anywhere) finds series in your library as you type. Use the arrow keys and <kbd>Enter</kbd> to jump to one. On the Library page it also filters the grid. If nothing matches, it offers to search the sites instead.
 - **Activity chip**: while a chapter downloads, the header shows which one and its page progress. Click it to open the queue.
+- **18+** button shows or hides 18+ series and sites everywhere (red: shown, struck through: hidden). It is the same switch as Settings, *Show 18+ content*. See [18+ content](adult-content.md).
 - **Theme** button switches between dark and light. Settings > Interface also has a *System* option that follows your device.
 - **Log out** (the door icon) ends the session. It is hidden when no password was needed (home network access, or `MANHUASCRAPER_AUTH=external`).
 
@@ -80,7 +81,7 @@ A grey corner on a poster means the series is not monitored. **Update All** chec
 
 ## Series page
 
-The header shows the cover, status, type, authors and artists, the chapter count (and MangaUpdates' latest chapter number), the sites it is on, when it was last checked, the library folder and the description. The badge after the type (*Matched*, *Needs a match*, ...) opens the MangaUpdates entry picker; see [Metadata and sites](metadata-and-sites.md#fixing-a-wrong-match). The bookmark button next to the title (or **Monitor / Unmonitor** in the toolbar) turns monitoring on or off: a monitored series downloads new chapters by itself.
+The header shows the cover, status, type, authors and artists, the chapter count (and MangaUpdates' latest chapter number), the sites it is on, when it was last checked, the library folder and the description. The badge after the type (*Matched*, *Needs a match*, ...) opens the MangaUpdates entry picker; see [Metadata and sites](metadata-and-sites.md#fixing-a-wrong-match). The bookmark button next to the title (or **Monitor / Unmonitor** in the toolbar) turns monitoring on or off: a monitored series downloads new chapters by itself. The **18+ / Not 18+** chip marks the series as 18+ or not, over what MangaUpdates or MangaDex say.
 
 Toolbar:
 
@@ -162,7 +163,7 @@ Download single chapters, a selection, or everything in the list at once.
 
 ## Settings and System
 
-**Settings** has the check interval, the **Sites** download order (move a site up or down, switch a site off), the metadata settings (*Also look on MangaDex*, refresh interval), retry behaviour, **Download speed** per site (chapters and pages at once, images per second; see [Download speed](configuration.md#download-speed)), and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
+**Settings** has the check interval, **Show 18+ content**, the **Sites** download order (move a site up or down, switch a site off), the metadata settings (*Also look on MangaDex*, refresh interval), retry behaviour, **Download speed** per site (chapters and pages at once, images per second; see [Download speed](configuration.md#download-speed)), and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
 
 **Security** has the login settings: ask for the login always or not on the home network, log out (this or every other device), change the user name or password (needs the current one), and the API key with **Copy** and **New key**. See [Login and API key](security.md#settings--security).
 

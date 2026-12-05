@@ -37,6 +37,13 @@ The library, a series with its chapters, the download queue and the wanted list,
 | `webtoons` | [WEBTOON](https://www.webtoons.com/en/) | Official English Naver Webtoon. Originals only (not Canvas); only free episodes, never Fast Pass |
 | `comizy` | [Comizy](https://comizy.io) | Formerly MangaBuddy. Page data and its chapter API; chapters without a number (notices) are skipped |
 | `mangadex` | [MangaDex](https://mangadex.org) | Official API, English chapters hosted on MangaDex only (no external or licensed-away chapters) |
+| `manga18fx` | [Manga18fx](https://manga18fx.com) | 18+. Korean raw uploads are skipped |
+| `manhwa18cc` | [Manhwa18.cc](https://manhwa18.cc) | 18+. Sister site of Manga18fx (same site software, its own image servers) |
+| `hentai20` | [Hentai20](https://hentai20.io) | 18+ |
+| `hentara` | [Hentara](https://hentara.com) | 18+, many uncensored. The JSON files its app reads |
+| `manhwa18com` | [Manhwa18.com](https://manhwa18.com) | 18+, original-quality pages (large, so gentler download defaults) |
+
+18+ sites are only searched for series marked 18+, and are hidden with everything else 18+ when *Show 18+ content* is off. See [18+ content](docs/adult-content.md).
 
 Each site is a plugin. To add one, see [Writing a source](docs/writing-a-source.md).
 
@@ -70,6 +77,7 @@ The first visit asks you to create a login (also the first visit after updating 
 | [Installing](docs/install.md) | TrueNAS SCALE, Docker Compose, `docker run`, Python, updates, backups, troubleshooting |
 | [Configuration](docs/configuration.md) | Environment variables, settings, files in the data folder |
 | [Metadata and sites](docs/metadata-and-sites.md) | MangaUpdates, how series are found on the sites, download order, fixing wrong matches, upgrading from 0.3 |
+| [18+ content](docs/adult-content.md) | Which series count as 18+, showing and hiding them, the 18+ download sites |
 | [Import lists](docs/import-lists.md) | Adding your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, the schedule, how entries are matched, writing a list provider |
 | [Web UI](docs/ui.md) | Every page of the UI: library views, series pages, adding, queue, wanted, settings |
 | [Login and API key](docs/security.md) | The first-run login, updating from 0.x, home network access, the API key, a forgotten password, reverse proxies |
