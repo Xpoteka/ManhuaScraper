@@ -144,14 +144,11 @@ def reader_export(db_path: Path, guard: Auth) -> dict:
 
     Accounts carry their password hash (PBKDF2-SHA256, ``pbkdf2_sha256$iterations$salt$hash``), so
     everyone signs in to ManhuaReader with the password they had. Before 2.3.0 there was one account,
-    the login (user 1), which owns every row.
+    the login (user 1), which owns every row; it is only exported when there are rows. An install that
+    never had reader state exports nothing.
     """
     users = [{k: u.get(k) for k in ("id", "username", "password_hash", "role", "allow_adult", "show_adult",
                                     "created_at")} for u in guard.former_users]
-    if not users and guard.owner is not None:
-        o = guard.owner
-        users = [{"id": o.id, "username": o.username, "password_hash": o.password_hash, "role": "admin",
-                  "allow_adult": True, "show_adult": None, "created_at": o.created_at}]
     progress: list[dict] = []
     shelf: list[dict] = []
     if db_path.exists():
@@ -172,6 +169,16 @@ def reader_export(db_path: Path, guard: Auth) -> dict:
                     f'SELECT user_id, series_id, added_at FROM "{name}" ORDER BY user_id, series_id')]
         finally:
             con.close()
+    if not users and (progress or shelf) and guard.owner is not None:
+        # 2.1.0 and 2.2.0 had one account, the login: its progress comes with it
+        o = guard.owner
+        users = [{"id": o.id, "username": o.username, "password_hash": o.password_hash, "role": "admin",
+                  "allow_adult": True, "show_adult": None, "created_at": o.created_at}]
+    if not users and (progress or shelf) and guard.owner is not None:
+        # 2.1.0 and 2.2.0 had one account, the login: its progress comes with it
+        o = guard.owner
+        users = [{"id": o.id, "username": o.username, "password_hash": o.password_hash, "role": "admin",
+                  "allow_adult": True, "show_adult": None, "created_at": o.created_at}]
     return {"app": "ManhuaScraper", "version": __version__, "exported_at": _iso(datetime.now(timezone.utc)),
             "users": users, "progress": progress, "shelf": shelf}
 

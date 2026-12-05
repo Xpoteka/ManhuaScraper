@@ -301,6 +301,12 @@ def test_start_up_renames_the_2x_tables(library):
     assert "legacy_read_progress" in tables and "read_progress" not in tables
 
 
-def test_fresh_install_exports_nothing(client):
+def test_fresh_install_exports_nothing(client, library):
     out = client.get("/api/content/reader-export").json()
     assert out["users"] == [] and out["progress"] == [] and out["shelf"] == []
+    # nor does an install with a login but no reader state
+    app = create_app(library, start_background=False, auth=True)
+    app.state.auth.setup("owner", PASSWORD)
+    c = TestClient(app)
+    out = c.get("/api/content/reader-export", headers={"X-Api-Key": app.state.auth.config.api_key}).json()
+    assert out["users"] == []
