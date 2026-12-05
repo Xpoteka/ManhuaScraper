@@ -15,24 +15,14 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | `{"ok": true}`. Open; used by the container health check. |
-| `GET` | `/api/auth/status` | Open. `{"enabled", "configured", "authenticated", "username", "role"}`: whether logins are on (`false` with `MANHUASCRAPER_AUTH=external`), whether an admin login exists, whether this request is let in, and the user name and role for a logged-in browser. |
+| `GET` | `/api/auth/status` | Open. `{"enabled", "configured", "authenticated", "username"}`: whether logins are on (`false` with `MANHUASCRAPER_AUTH=external`), whether the login exists, whether this request is let in, and the user name for a logged-in browser. |
 | `POST` | `/api/auth/setup` | Open, only while there is no login: `{"username", "password", "required"}` creates it and logs in (sets the cookie). `409` once a login exists, `400` for a short password or empty user name. |
-| `POST` | `/api/auth/login` | Open. `{"username", "password", "remember": false}` sets the `ms_session` cookie (30 days with `remember`). `401` for a wrong password, `403` for a reader account (they only use ManhuaReader), `429` with `Retry-After` after 10 wrong ones in 15 minutes. |
+| `POST` | `/api/auth/login` | Open. `{"username", "password", "remember": false}` sets the `ms_session` cookie (30 days with `remember`). `401` for a wrong password, `429` with `Retry-After` after 10 wrong ones in 15 minutes. |
 | `POST` | `/api/auth/logout` | Open. Removes the cookie. |
-| `GET` | `/api/auth/settings` | `{"enabled", "username", "user_id", "required", "api_key", "min_password"}` for the logged-in admin. `required` is always `enabled`. |
-| `PUT` | `/api/auth/settings` | Your own `username` and/or `password` with `current_password` (`required` only accepts `enabled`). A new password ends your other sessions; this request gets a new cookie. |
+| `GET` | `/api/auth/settings` | `{"enabled", "username", "required", "api_key", "min_password"}`. `required` is always `enabled`. |
+| `PUT` | `/api/auth/settings` | The `username` and/or `password` with `current_password` (`required` only accepts `enabled`). A new password ends your other sessions; this request gets a new cookie. |
 | `POST` | `/api/auth/apikey` | Make a new API key (the old one stops working). Returns the settings. |
-| `POST` | `/api/auth/logout-everywhere` | End every other session of your own account (browsers and reader apps). |
-
-**Users** (2.3.0). Admins only, like every endpoint outside `/api/reader/*`: a reader's token gets `403` here.
-
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/api/users` | `[{"id", "username", "role", "admin", "allow_adult", "show_adult", "has_password", "created_at", "you", "chapters_read", "last_read_at"}]`. `role` is `admin` or `reader`; `show_adult` is the user's own choice in ManhuaReader (`null`: follow `show_adult` in the settings). |
-| `POST` | `/api/users` | `{"username", "password", "role": "reader", "allow_adult": false}` adds a user (`201`). `400` for a taken name or short password. |
-| `PUT` | `/api/users/{id}` | Any of `username`, `password` (signs their devices out), `role`, `allow_adult`. `400` when it would leave no admin. |
-| `POST` | `/api/users/{id}/logout` | Sign the user out on every device. |
-| `DELETE` | `/api/users/{id}` | Remove the user and their reading progress. Not yourself, not the last admin. |
+| `POST` | `/api/auth/logout-everywhere` | End every other browser session. |
 
 ## Sources, indexer and search
 
@@ -160,57 +150,44 @@ See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`
 | `POST` | `/api/importlists/items/{id}/ignore` | `{"ignored": true}` stops importing the entry; `false` looks at it again at the next sync. |
 | `POST` | `/api/importlists/items/{id}/retry` | Look the entry up again now; also adds back a series deleted from the library. |
 
-## Reader (ManhuaReader)
+## Content (ManhuaReader)
 
-The endpoints the [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) apps use (web, Android, iOS). They only see downloaded chapters, and 18+ series are left out while `show_adult` is off.
-
-**Signing in.** `POST /api/reader/login` turns a ManhuaScraper user name and password (admin or reader) into a device token. Send it as `Authorization: Bearer <token>`, or as `?token=<token>` on `GET` requests (page images, which can't carry headers). A token lasts a year; a new password or signing the user out everywhere ends their tokens. The API key works as a token too, as the first admin. An admin's token works on the rest of the API as well; a reader's only here.
-
-**Per user.** Reading progress (`progress`, `read`, `next`, `/continue`) is the signed-in user's own. 18+ series are hidden for users an admin hasn't allowed them for, and otherwise follow the user's own choice (`PUT /api/reader/me`) or the global `show_adult`.
-
-**CORS.** The reader's web app runs on its own address, so `/api/reader/*` (only) answers cross-origin requests from any origin, without credentials. A request from another web site only gets in with a token or the API key: the browser's ManhuaScraper cookie is ignored for it, so a hostile page can't read your library.
+ManhuaScraper is not ManhuaReader's backend. [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) has its own server, with its own accounts, reading progress and "My library", and reads the library's content from these read-only endpoints with the API key (3.0.0; before, `/api/reader/*` also kept users and progress here). They answer every series, also 18+ ones, with `adult` flags: ManhuaReader decides per account what to show. No CORS: only ManhuaReader's server calls them, not a browser. Paths in the answers (`cover`, `poster`, art, page `url`) are paths of this API.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/reader/server` | Open. `{"app": "ManhuaScraper", "version", "auth", "configured", "authenticated"}`: lets an app check an address before signing in. |
-| `POST` | `/api/reader/login` | Open. `{"username", "password", "device"}` returns `{"token", "username", "user_id", "role", "expires_in", "version"}`. `401` wrong password, `429` after 10 wrong ones, `409` while no login exists. `token` is `null` when the app's logins are off (`MANHUASCRAPER_AUTH=external`). |
-| `GET` | `/api/reader/me` | Checks the token: `{"id", "username", "role", "admin", "version", "via", "show_adult", "allow_adult", "show_adult_choice", "can_change_password"}`, or `401`. `show_adult` is what this user sees now; `allow_adult` whether they may choose 18+; `show_adult_choice` their choice (`null`: the global setting). |
-| `PUT` | `/api/reader/me` | The user's own settings: `{"show_adult": true}` / `false`, or `{"reset_show_adult": true}` to follow the global setting again (`403` for 18+ when not allowed); `{"password", "current_password"}` (and/or `username`) changes their login, signs their other devices out and returns a new `token` for this one. `400` with logins off or with the API key. |
-| `GET` | `/api/reader/library?scope=server&all=false` | The server library: series with downloaded chapters, A to Z (`all=true`: every series). `scope=mine` (2.4.0): the user's own library instead, every series they added (downloaded or not). Each: `{"id", "title", "cover", "poster", "type", "status", "year", "genres", "adult", "chapters", "read", "unread", "last_read_at", "latest_chapter", "next", "in_library"}`. `in_library` (2.4.0) is whether the series is in the user's own library. `poster` (2.2.0) is a sharper cover (`/art/poster`), or `null`: use `cover` then. `next` is where to continue: `{"id", "number", "title", "volume", "label", "progress"}`, or `null` when everything is read. `title` is the chapter's name ("The Weakest Hunter"), never just "Chapter 12"; `null` when no site names it. |
-| `PUT` | `/api/reader/shelf/{series_id}` | Adds a series to the user's own library (2.4.0): `{"series_id", "in_library": true, "added_at"}`. Adding it again changes nothing. |
-| `DELETE` | `/api/reader/shelf/{series_id}` | Takes it out again (the series stays on the server, and so does its reading progress): `{"series_id", "in_library": false, "added_at": null}`. |
-| `GET` | `/api/reader/continue?limit=20` | Series read most recently that still have something to read, same shape. |
-| `GET` | `/api/reader/updates?limit=50&scope=server` | Chapters downloaded most recently: `{"id", "number", "title", "volume", "label", "progress", "series_id", "series_title", "cover", "poster", "downloaded_at", "in_library"}`. `scope=mine` (2.4.0): only series in the user's own library. |
-| `GET` | `/api/reader/series/{id}` | The library entry plus `description`, `authors`, `artists`, `alt_titles`, `url`, `total_chapters`, the rich metadata below, and `chapter_list` (downloaded chapters, oldest first, each with `title`, `volume`, `pages`, `published_at` and `progress`). |
-| `GET` | `/api/reader/series/{id}/cover` | The saved cover, `404` until there is one. |
-| `GET` | `/api/reader/series/{id}/art/{name}?v=` | A picture of the series: `banner`, `poster`, `character-N`, `staff-N`, `relation-N`. Use the paths the series gives; `v` changes with the picture. Fetched from AniList or MangaDex on first use, then served from `<data>/artwork`. Cached 30 days (`immutable`). |
-| `GET` | `/api/reader/chapters/{id}` | `{"id", "series_id", "series_title", "number", "label", "version", "pages", "prev", "next", "progress"}`. `pages` is `[{"index", "width", "height", "url"}]` in reading order (natural sort of the CBZ's images); sizes let the reader lay out pages before they load. `404` when the chapter isn't downloaded, `500` when its CBZ is damaged. |
-| `GET` | `/api/reader/chapters/{id}/pages/{index}?v=<version>` | One page image, straight from the CBZ. Cached for 30 days (`immutable`, with an `ETag`); the `v` changes when the chapter is downloaded again. |
-| `GET` | `/api/reader/chapters/{id}/file` | The CBZ file. |
-| `PUT` | `/api/reader/progress/{chapter_id}` | `{"page": 4, "pages": 30, "completed": null}` saves where the reader is (`page` counts from 0). Reaching the last page marks the chapter read; opening it again later keeps it read. Returns `{"page", "pages", "completed", "updated_at"}`. |
-| `POST` | `/api/reader/progress` | Mark read or unread: `{"chapter_ids": [1, 2], "read": true}`, or a series' downloaded chapters `{"series_id": 3, "up_to": 25}` (`up_to` left out: all of them). Unread deletes the progress. Returns `{"changed": 2}`. |
+| `GET` | `/api/content/server` | `{"app": "ManhuaScraper", "version", "api": 1, "extra_metadata"}`: lets ManhuaReader check the address and the key. `api` changes when an answer changes in a way ManhuaReader must know. |
+| `GET` | `/api/content/series?all=false` | Series with downloaded chapters, A to Z (`all=true`: every series). Each: `{"id", "title", "cover", "poster", "type", "status", "year", "genres", "adult", "latest_chapter", "chapter_list"}`. `chapter_list` is the downloaded chapters, oldest first: `{"id", "number", "title", "volume", "label", "pages", "published_at"}`. `title` is the chapter's name ("The Weakest Hunter"), never just "Chapter 12"; `null` when no site names it. `poster` is a sharper cover (`/art/poster`), or `null`: use `cover` then. |
+| `GET` | `/api/content/updates?limit=50&series=1,2` | Chapters downloaded most recently, newest first (still downloaded): a chapter plus `series_id`, `series_title`, `adult`, `cover`, `poster`, `downloaded_at`. `series`: only these series (empty: none). `limit` up to 500. |
+| `GET` | `/api/content/series/{id}` | The series plus `description`, `authors`, `artists`, `alt_titles`, `url`, `total_chapters` (also those not downloaded) and the rich metadata below. |
+| `GET` | `/api/content/series/{id}/cover` | The saved cover, `404` until there is one. |
+| `GET` | `/api/content/series/{id}/art/{name}?v=` | A picture of the series: `banner`, `poster`, `character-N`, `staff-N`, `relation-N`. Use the paths the series gives; `v` changes with the picture. Fetched from AniList or MangaDex on first use, then served from `<data>/artwork`. Cached 30 days (`immutable`). |
+| `GET` | `/api/content/chapters/{id}` | The chapter plus `series_id`, `series_title`, `adult`, `version`, `pages` (count), `page_list`, `prev` and `next` (the neighbouring downloaded chapters, or `null`). `page_list` is `[{"index", "width", "height", "url"}]` in reading order (natural sort of the CBZ's images); sizes let the reader lay out pages before they load. `404` when the chapter isn't downloaded, `500` when its CBZ is damaged. |
+| `GET` | `/api/content/chapters/{id}/pages/{index}?v=<version>` | One page image, straight from the CBZ. Cached for 30 days (`immutable`, with an `ETag`); the `v` changes when the chapter is downloaded again. |
+| `GET` | `/api/content/chapters/{id}/file` | The CBZ file. |
+| `GET` | `/api/content/reader-export` | What 2.1.0 to 2.4.x kept for ManhuaReader, for it to import once: `{"users": [{"id", "username", "password_hash", "role", "allow_adult", "show_adult", "created_at"}], "progress": [{"user_id", "chapter_id", "series_id", "page", "pages", "completed", "updated_at"}], "shelf": [{"user_id", "series_id", "added_at"}]}`. Empty lists on an install that never had them. Same as `manhuascraper reader-export`. |
 
 ### Rich metadata (2.2.0)
 
-`GET /api/reader/series/{id}` also returns what ManhuaScraper found on AniList, MangaDex and MangaUpdates (see [Artwork, cast and chapter names](metadata-and-sites.md#artwork-cast-and-chapter-names-220)). Every field can be `null` or empty: the apps must cope with series nobody describes.
+`GET /api/content/series/{id}` also returns what ManhuaScraper found on AniList, MangaDex and MangaUpdates (see [Artwork, cast and chapter names](metadata-and-sites.md#artwork-cast-and-chapter-names-220)). Every field can be `null` or empty: the apps must cope with series nobody describes.
 
 ```json
 {
-  "poster": "/api/reader/series/1/art/poster?v=3f2a…", "banner": "/api/reader/series/1/art/banner?v=9c1d…",
+  "poster": "/api/content/series/1/art/poster?v=3f2a…", "banner": "/api/content/series/1/art/banner?v=9c1d…",
   "color": "#e4a15d", "score": 84, "rating": 8.47, "popularity": 290471, "favourites": 33246,
   "start_date": "2018-03-04", "end_date": "2023-05-31", "volumes": 15,
   "publishers": [{"name": "Daum", "type": "Original"}],
-  "tags": [{"name": "Dungeon", "rank": 95, "category": "Setting-Scene", "spoiler": false, "description": "…"}],
-  "characters": [{"name": "Jin-U Seong", "native": "성진우", "role": "Main", "image": "/api/reader/series/1/art/character-0?v=…", "url": "https://anilist.co/character/129928"}],
-  "staff": [{"name": "Seong-Rak Jang", "native": "장성락", "role": "Art (chs 1-179)", "image": "/api/reader/series/1/art/staff-2?v=…", "url": "…"}],
-  "relations": [{"relation": "Sequel", "title": "Solo Leveling: Ragnarok", "type": "Manga", "format": "MANGA", "image": "…", "url": "…", "series_id": 12}],
+  "tags": [{"name": "Dungeon", "rank": 95, "category": "Setting-Scene", "spoiler": false, "description": "…", "adult": false}],
+  "characters": [{"name": "Jin-U Seong", "native": "성진우", "role": "Main", "image": "/api/content/series/1/art/character-0?v=…", "url": "https://anilist.co/character/129928"}],
+  "staff": [{"name": "Seong-Rak Jang", "native": "장성락", "role": "Art (chs 1-179)", "image": "/api/content/series/1/art/staff-2?v=…", "url": "…"}],
+  "relations": [{"relation": "Sequel", "title": "Solo Leveling: Ragnarok", "type": "Manga", "format": "MANGA", "image": "…", "url": "…", "series_id": 12, "adult": false}],
   "links": [{"site": "AniList", "url": "https://anilist.co/manga/105398", "type": "info"}, {"site": "Tappytoon", "url": "…", "type": "streaming"}],
   "metadata": "ready"
 }
 ```
 
 - `score` is AniList's average (0 to 100); `rating` is MangaUpdates' rating out of 10.
-- `tags` are AniList's, best ranked first, with `spoiler` set on spoilers (hide them until asked). Without an AniList entry they are MangaUpdates' categories, with `rank` `null`. 18+ tags and 18+ related series are left out while `show_adult` is off.
+- `tags` are AniList's, best ranked first, with `spoiler` set on spoilers (hide them until asked). Without an AniList entry they are MangaUpdates' categories, with `rank` `null`. 18+ tags and 18+ related series have `adult: true`.
 - `staff` falls back to `authors` (role `Story`) and `artists` (role `Art`) without AniList. `characters` needs AniList.
 - `relations[].series_id` is set when the related series is in the library.
 - `metadata` is `ready`, `pending` (the first look-up is running: ask again in a minute) or `off` (switched off in Settings).

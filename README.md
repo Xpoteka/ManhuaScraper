@@ -17,8 +17,7 @@ Features:
 - Retries failed downloads, skips premium / early-access chapters until they unlock
 - Statistics: library size, downloads per day, chapters per state, disk space
 - Login with a user name and password (created on the first visit), on every device, also at home; an API key for scripts and the calendar feed
-- Several users: admins run ManhuaScraper, readers only sign in to ManhuaReader; each with their own reading progress and 18+ choice
-- Read your library in [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) (web, Android, iOS) with reading progress synced through ManhuaScraper's reader API
+- Read your library in [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) (web, Android, iOS), which keeps its own accounts and reading progress and reads the library through ManhuaScraper's read-only content API
 - Each site is a plugin, so new sites are one module
 
 ## Web UI
@@ -82,7 +81,7 @@ The first visit asks you to create a login (also the first visit after updating 
 | [18+ content](docs/adult-content.md) | Which series count as 18+, showing and hiding them, the 18+ download sites |
 | [Import lists](docs/import-lists.md) | Adding your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, the schedule, how entries are matched, writing a list provider |
 | [Web UI](docs/ui.md) | Every page of the UI: library views, series pages, adding, queue, wanted, settings |
-| [Users, login and API key](docs/security.md) | The first-run login, users and roles, the API key, a forgotten password, reverse proxies |
+| [Login and API key](docs/security.md) | The first-run login, the API key, ManhuaReader, a forgotten password, reverse proxies |
 | [Usage](docs/usage.md) | Monitor modes, chapter states, the queue and retries, library layout and `ComicInfo.xml`, Komga / Kavita, deleting, the command line |
 | [HTTP API](docs/api.md) | Every endpoint, for scripts and automations |
 | [Writing a source](docs/writing-a-source.md) | Adding a new site, as a built-in module or a separate plugin package |

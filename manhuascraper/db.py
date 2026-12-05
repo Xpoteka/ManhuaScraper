@@ -323,43 +323,10 @@ class ImportListItem(Base):
     import_list: Mapped[ImportList] = relationship(back_populates="items")
 
 
-class ReadProgress(Base):
-    """How far one user got in one chapter in the reader (ManhuaReader).
-
-    ``user_id`` is a user of ``auth.json`` (users are not in the database; 2.3.0).
-    Before 2.3.0 there was one user: their rows belong to user 1, the first admin.
-    ``page`` is the last page seen (0 = first). ``completed`` stays set when a
-    finished chapter is opened again; only "mark as unread" clears it.
-    """
-
-    __tablename__ = "read_progress"
-
-    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
-    series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
-    page: Mapped[int] = mapped_column(Integer, default=0)
-    pages: Mapped[int | None] = mapped_column(Integer)
-    completed: Mapped[bool] = mapped_column(Boolean, default=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-
-
-class ShelfEntry(Base):
-    """A series a reader added to their own library in ManhuaReader ("My library").
-
-    The server library is every series ManhuaScraper has; the shelf is the part
-    a user follows. ``user_id`` is the reader's account id (1 = the owner).
-    """
-
-    __tablename__ = "reader_shelf"
-
-    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), primary_key=True, index=True)
-    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
 #: Bumped whenever existing tables change; see :mod:`manhuascraper.migrations`.
-#: New tables (import lists in 0.8.0, reading progress in 2.1.0, series extras in 2.2.0, the reader shelf in 2.4.0)
-#: are created at start-up and need no bump.
+#: New tables (import lists in 0.8.0, series extras in 2.2.0) are created at start-up and need no bump.
+#: The reading progress and reader shelf of 2.1.0 to 2.4.x became ``legacy_*`` tables in 3.0.0
+#: (ManhuaReader keeps reading state now; see :mod:`manhuascraper.content`).
 SCHEMA_VERSION = 1
 
 

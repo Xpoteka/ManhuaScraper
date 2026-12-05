@@ -895,8 +895,3 @@ table.list.items .poster-cell > span { min-width: 0; overflow: hidden; }
   .cf-cond .cf-value { grid-column: 1 / -1; }
   .cf-cond .cf-btns { grid-column: 1 / -1; justify-content: flex-end; }
 }
-
-/* Settings › Users */
-.user-form { display: flex; flex-direction: column; gap: 14px; }
-.user-form .auth-field .faint { font-weight: 400; }
-.user-form .check-row { font-size: 14px; }

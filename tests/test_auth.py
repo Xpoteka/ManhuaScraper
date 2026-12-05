@@ -198,7 +198,7 @@ def test_first_visit_after_update_asks_for_a_login(client):
     assert r.status_code == 401 and r.json()["setup_required"] is True
     assert client.post("/api/chapters/queue", json={"ids": []}).status_code == 401
     st = client.get("/api/auth/status").json()
-    assert st == {"enabled": True, "configured": False, "authenticated": False, "username": None, "role": None}
+    assert st == {"enabled": True, "configured": False, "authenticated": False, "username": None}
     page = client.get("/login")
     assert page.status_code == 200 and 'id="form"' in page.text and "Create your login" in page.text
     assert client.post("/api/auth/login", json={"username": "a", "password": "b"}).status_code == 409
@@ -387,6 +387,6 @@ def test_cli_show_reset_and_new_key(tmp_path, monkeypatch):
     assert runner.invoke(cli_app, ["auth", "reset"], input="n\n").exit_code == 1
     assert g.configured
     r = runner.invoke(cli_app, ["auth", "reset", "--yes"])
-    assert r.exit_code == 0 and "login removed" in r.output and not g.configured
+    assert r.exit_code == 0 and "Login removed" in r.output and not g.configured
     r = runner.invoke(cli_app, ["auth", "new-api-key"])
     assert r.exit_code == 0 and r.output.strip() == g.config.api_key
