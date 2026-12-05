@@ -193,7 +193,7 @@ def test_use_site_details_clears_the_warning(library, demo_indexer, demo_site):
 
 @pytest.fixture
 def client(library):
-    return TestClient(create_app(library, start_background=False))
+    return TestClient(create_app(library, start_background=False, auth=False))
 
 
 def test_api_searches_links_and_adds_from_the_fallback(client, library, demo_indexer, fallback):

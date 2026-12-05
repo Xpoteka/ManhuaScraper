@@ -20,5 +20,5 @@ RUN pip install . && mkdir -p /config /library && chmod 777 /config /library
 
 VOLUME ["/config", "/library"]
 EXPOSE 8787
-HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request,os;urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"MANHUASCRAPER_PORT\"]}/api/status')"
+HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request,os;urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"MANHUASCRAPER_PORT\"]}/api/health')"
 CMD ["manhuascraper", "serve"]

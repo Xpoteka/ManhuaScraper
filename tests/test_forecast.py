@@ -253,7 +253,7 @@ def dated(library, demo_site):
 
 def test_series_page_has_a_forecast(dated):
     lib, sid, now, last = dated
-    client = TestClient(create_app(lib, start_background=False))
+    client = TestClient(create_app(lib, start_background=False, auth=False))
     fc = client.get(f"/api/series/{sid}").json()["forecast"]
     assert fc["status"] == ON_SCHEDULE and fc["next_chapter"] == 11 and fc["rhythm"] == "every week"
     assert datetime.fromisoformat(fc["next_at"]) == last + timedelta(days=7)
@@ -261,7 +261,7 @@ def test_series_page_has_a_forecast(dated):
 
 def test_calendar_api(dated):
     lib, sid, now, last = dated
-    client = TestClient(create_app(lib, start_background=False))
+    client = TestClient(create_app(lib, start_background=False, auth=False))
     start = (now - timedelta(days=10)).date().isoformat()
     end = (now + timedelta(days=20)).date().isoformat()
     data = client.get(f"/api/calendar?start={start}&end={end}").json()
@@ -295,7 +295,7 @@ def test_calendar_watch_list_and_known_dates(dated):
 
 def test_ical_feed(dated):
     lib, sid, now, last = dated
-    client = TestClient(create_app(lib, start_background=False))
+    client = TestClient(create_app(lib, start_background=False, auth=False))
     # The series is unmonitored: left out unless asked for.
     assert "BEGIN:VEVENT" not in client.get("/api/calendar.ics").text
     res = client.get("/api/calendar.ics?unmonitored=true&days=30")

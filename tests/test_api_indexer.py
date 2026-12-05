@@ -12,7 +12,7 @@ from manhuascraper.web import create_app
 
 @pytest.fixture
 def client(library):
-    return TestClient(create_app(library, start_background=False))
+    return TestClient(create_app(library, start_background=False, auth=False))
 
 
 def ids(client, sid):

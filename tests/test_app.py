@@ -35,7 +35,7 @@ def test_add_download_and_monitor(library, demo_site):
 
 
 def test_web_api_walkthrough(library):
-    client = TestClient(create_app(library, start_background=False))
+    client = TestClient(create_app(library, start_background=False, auth=False))
     res = client.get("/api/search", params={"source": "demo", "q": "tower"}).json()
     assert res[0]["series_id"] == "tower" and res[0]["library_id"] is None
 

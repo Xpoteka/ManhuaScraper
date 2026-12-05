@@ -831,3 +831,22 @@ table.list.items .poster-cell > span { min-width: 0; overflow: hidden; }
   table.list.items .poster-cell img, table.list.items .poster-cell .cover-fallback { display: none; }
   table.list.items .poster-cell .ellipsis { white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* ---------------------------------------------------------------- login and first-run setup */
+.auth-page { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+  padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+.auth-box { width: 100%; max-width: 400px; }
+.auth-logo { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 20px; font-weight: 700; margin-bottom: 18px; }
+.auth-logo img { width: 34px; height: 34px; }
+.auth-card .card-body { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.auth-card h1 { font-size: 20px; margin: 0; }
+.auth-card p { margin: 0; }
+.auth-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.auth-field .input { width: 100%; font-size: 16px; }
+#setupFields { display: flex; flex-direction: column; gap: 14px; }
+.auth-remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.auth-error { padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, .12); color: var(--err); font-size: 13px; }
+.auth-submit { width: 100%; justify-content: center; padding: 10px 14px; font-size: 15px; }
+.auth-foot { text-align: center; margin-top: 14px; line-height: 1.5; }
+.apikey-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.apikey-row .input { flex: 1 1 260px; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

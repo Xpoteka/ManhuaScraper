@@ -13,7 +13,7 @@ from manhuascraper.web import create_app
 @pytest.fixture
 def client(library):
     stats._size_cache.clear()
-    return TestClient(create_app(library, start_background=False))
+    return TestClient(create_app(library, start_background=False, auth=False))
 
 
 def add(client, monitor="all"):

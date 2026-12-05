@@ -293,7 +293,7 @@ def test_delete_list_keeps_series(library, mgr, fake_list):
 
 @pytest.fixture
 def client(library, mgr):
-    return TestClient(create_app(library, start_background=False))
+    return TestClient(create_app(library, start_background=False, auth=False))
 
 
 def wait_sync(library):
