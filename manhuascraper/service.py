@@ -578,12 +578,15 @@ class Library:
         # 2. Find the series on sites it is not linked to yet.
         with self.Session() as session:
             s = session.get(Series, series_id)
-            title, alts = s.title, list(s.alt_titles or [])
+            title, alts, adult = s.title, list(s.alt_titles or []), bool(s.adult)
             links = {lk.source: (lk.source_series_id, lk.manual, lk.last_searched_at) for lk in s.links}
+        available = sources.available()
         for key in self.enabled_sources():
             sid_, manual, searched = links.get(key, (None, False, None))
             if sid_ or manual:
                 continue
+            if available[key].adult and not adult:
+                continue  # 18+ sites are only searched for 18+ series (a link can still be set by hand)
             if not (search_sources or force_metadata or _older_than(searched, hours)):
                 continue
             try:

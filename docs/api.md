@@ -28,10 +28,10 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/sources` | Installed sites in download order: `[{"key", "name", "url", "lang", "enabled"}]` |
+| `GET` | `/api/sources` | Installed sites in download order: `[{"key", "name", "url", "lang", "enabled", "adult"}]`. 18+ sites are left out while `show_adult` is off. |
 | `GET` | `/api/indexer` | The main metadata indexer: `{"key": "mangaupdates", "name", "url", "all": [{"key", "name", "url"}]}`. `all` is the main indexer, then the fallbacks (MangaDex). |
 | `GET` | `/api/indexer/search?q=<text>&indexer=<key>` | Search MangaUpdates, or the indexer named by `indexer` (e.g. `mangadex`). A link to any indexer as `q` returns that entry. Returns `[{"indexer", "indexer_id", "title", "cover_url", "url", "year", "type", "latest_chapter", "alt_titles", "description", "library_id"}]`. |
-| `GET` | `/api/search?source=<key>&q=<text>&page=1` | Search one site (used to fix a series' link to that site). An empty `q` lists popular series. A full URL as `q` looks up that series on whichever site it belongs to. Returns `[{"source", "series_id", "title", "cover_url", "url", "library_id"}]`. |
+| `GET` | `/api/search?source=<key>&q=<text>&page=1` | Search one site (used to fix a series' link to that site). An empty `q` lists popular series. A full URL as `q` looks up that series on whichever site it belongs to. Returns `[{"source", "series_id", "title", "cover_url", "url", "library_id"}]`. An 18+ site answers `403` while `show_adult` is off. |
 
 ## Series
 
@@ -40,7 +40,7 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | `GET` | `/api/series` | All series, sorted by title, with chapter counts and `filters`: the keys of the library filters the series is in (`monitored`, `unmonitored`, `ongoing`, `completed`, `hiatus`, `cancelled`, `missing`, `queued`, `failed`, `downloaded`, `review`, `nosite`). Counts: `chapter_count` (all), `downloaded_count`, `missing_count` (can be downloaded, not queued yet), `queued_count` (queued or downloading), `retrying_count` (the queued ones waiting for another try after a failure), `failed_count`, `locked_count`, `ignored_count`, `unavailable_count` (no site offers it any more), `available_count` (what a complete series has: all but locked, ignored and unavailable). Also `latest_chapter_at`. |
 | `POST` | `/api/series` | Add a series. Body `{"indexer_id": "19455438921", "monitor": "all"}` (add `"indexer": "mangadex"` for a MangaDex id), or from a site `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`. `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
 | `GET` | `/api/series/{id}` | Series details, the same counts as `/api/series`, site `links` and `chapters` (newest first, each with its `releases`). |
-| `PATCH` | `/api/series/{id}` | Change `{"monitored": true}` and/or `{"preferred_source": "asurascans"}` (`""` = default order). Returns the series. |
+| `PATCH` | `/api/series/{id}` | Change `{"monitored": true}`, `{"preferred_source": "asurascans"}` (`""` = default order) and/or `{"adult": true}` (mark 18+ by hand; `adult_source` becomes `manual`). Returns the series, or `{"id", "adult": true, "hidden": true}` when it was just marked 18+ while those are hidden. |
 | `DELETE` | `/api/series/{id}?delete_files=false` | Remove a series. With `delete_files=true` it also deletes the files it downloaded (see [Removing a series](usage.md#removing-a-series)). Returns 204. |
 | `POST` | `/api/series/{id}/refresh` | Re-read metadata and every site now. Returns `{"new_chapters": 2}`. |
 | `PUT` | `/api/series/{id}/indexer` | Link to a MangaUpdates entry: `{"indexer_id": "..."}`, another indexer's entry: `{"indexer": "mangadex", "indexer_id": "<uuid>"}`, or any indexer link `{"url": "https://mangadex.org/title/..."}`. `409` with `{"detail": {"message", "series_id", "title"}}` when another series already has it. |
@@ -61,7 +61,7 @@ A series looks like this:
   "cover": "/api/series/1/cover", "description": "...",
   "authors": ["Momo (III)"], "artists": ["Pikapi"], "genres": ["Action"], "alt_titles": ["Wu Lian Dian Feng"],
   "status": "hiatus", "type": "Manhua", "year": "2018", "latest_chapter": 3844,
-  "monitored": true, "preferred_source": null, "folder": "Martial Peak",
+  "monitored": true, "preferred_source": null, "adult": false, "adult_source": "auto", "folder": "Martial Peak",
   "sources": ["mangahub", "asurascans"],
   "links": [{"source": "mangahub", "series_id": "martial-peak", "title": "Martial Peak", "url": "...",
              "manual": false, "score": 1.0, "last_checked_at": "...", "error": null}],
@@ -69,7 +69,7 @@ A series looks like this:
 }
 ```
 
-`status` is one of `ongoing`, `completed`, `hiatus`, `cancelled`, `unknown`. `index_state` is `linked`, `pending` (not matched yet), `review` (no confident match: pick one) or `none` (the user chose no indexer). `library_title` is the name used for files and `ComicInfo.xml`. A link with `series_id: null` means the series was not found on that site (or was unlinked when `manual` is true).
+`status` is one of `ongoing`, `completed`, `hiatus`, `cancelled`, `unknown`. `index_state` is `linked`, `pending` (not matched yet), `review` (no confident match: pick one) or `none` (the user chose no indexer). `library_title` is the name used for files and `ComicInfo.xml`. `adult` is true for 18+ series; `adult_source` is `auto` (from the indexer or the site's genres) or `manual` (set by hand). While `show_adult` is off, 18+ series are left out of every list (series, queue, wanted, history, calendar, statistics titles) and their pages and covers answer `404`. A link with `series_id: null` means the series was not found on that site (or was unlinked when `manual` is true).
 
 A chapter:
 
@@ -140,10 +140,10 @@ See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/stats?days=30&refresh=false` | Library statistics: `series` (total, monitored, complete, `by_status`, `by_type`, needs_match), `chapters` (total, `by_state`, locked, ignored, pages), `sites` (`source`, `series` linked, chapters `downloaded`), `files` (total `size` in bytes, `average_chapter`, `missing_files`, `measured_at`, `largest` series), `disk` (`total`, `used`, `free` of the library's disk), `activity` (per day for `days` days, 7 to 365: `downloaded`, `failed`), `added` (series added per day) and the top `genres`. File sizes are cached for 10 minutes; `refresh=true` measures again. |
-| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading", "import_lists"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. |
+| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading", "import_lists", "show_adult"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. |
 | `POST` | `/api/system/check-now` | Check all monitored series now. |
 | `GET` | `/api/settings` | Settings plus `library_dir` and `data_dir`. |
-| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1), `fallback_indexers`, `download_limits`, `import_lists_interval_hours` (≥ 1). See [Configuration](configuration.md). |
+| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1), `fallback_indexers`, `download_limits`, `import_lists_interval_hours` (≥ 1), `show_adult`. See [Configuration](configuration.md). |
 
 ## Examples
 

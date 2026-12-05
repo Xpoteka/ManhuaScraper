@@ -1,0 +1,110 @@
+{
+ "episode": {
+  "id": "a92e830f-64b6-4b12-b631-b3eee8d8d515",
+  "title": "",
+  "episode_number": 308,
+  "thumbnail_url": "https://cdn.hentara.com/secret-class/chapter-308/001.jpg",
+  "created_at": "2026-07-30T14:55:16.698Z"
+ },
+ "comic": {
+  "id": "eb11a8ca-d026-4354-965c-a689a1528435",
+  "title": "Secret Class",
+  "slug": "secret-class",
+  "thumbnail_url": "https://cdn.hentara.com/secret-class/thumbnail.png"
+ },
+ "pages": [
+  {
+   "page_number": 1,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/001.jpg"
+  },
+  {
+   "page_number": 2,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/002.jpg"
+  },
+  {
+   "page_number": 3,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/003.jpg"
+  },
+  {
+   "page_number": 4,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/004.jpg"
+  },
+  {
+   "page_number": 5,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/005.jpg"
+  },
+  {
+   "page_number": 6,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/006.jpg"
+  },
+  {
+   "page_number": 7,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/007.jpg"
+  },
+  {
+   "page_number": 8,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/008.jpg"
+  },
+  {
+   "page_number": 9,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/009.jpg"
+  },
+  {
+   "page_number": 10,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/010.jpg"
+  },
+  {
+   "page_number": 11,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/011.jpg"
+  },
+  {
+   "page_number": 12,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/012.jpg"
+  },
+  {
+   "page_number": 13,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/013.jpg"
+  },
+  {
+   "page_number": 14,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/014.jpg"
+  },
+  {
+   "page_number": 15,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/015.jpg"
+  },
+  {
+   "page_number": 16,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/016.jpg"
+  },
+  {
+   "page_number": 17,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/017.jpg"
+  },
+  {
+   "page_number": 18,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/018.jpg"
+  },
+  {
+   "page_number": 19,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/019.jpg"
+  },
+  {
+   "page_number": 20,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/020.jpg"
+  },
+  {
+   "page_number": 21,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/021.jpg"
+  },
+  {
+   "page_number": 22,
+   "image_url": "https://cdn.hentara.com/secret-class/chapter-308/022.jpg"
+  }
+ ],
+ "navigation": {
+  "prev_episode": 307,
+  "next_episode": null,
+  "total_episodes": 308
+ }
+}

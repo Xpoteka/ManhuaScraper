@@ -31,6 +31,7 @@ Set these on the container or in your shell. They are read at start-up.
 | `fallback_indexers` | `["mangadex"]` | Indexers tried, in order, for series MangaUpdates does not list. `[]` turns the fallback off (Settings, *Also look on MangaDex*). |
 | `download_limits` | each site's defaults | Per site download speed (Settings, *Download speed*). See [Download speed](#download-speed). |
 | `import_lists_interval_hours` | `6` | How often every import list is read again for new series. Minimum 1. See [Import lists](import-lists.md). |
+| `show_adult` | `true` | Show 18+ series, covers, search results and the 18+ sites. `false` hides them everywhere (downloads keep running). See [18+ content](adult-content.md). |
 
 `settings.json` looks like this, and you may edit it while the app is stopped:
 
@@ -44,7 +45,8 @@ Set these on the container or in your shell. They are read at start-up.
   "metadata_refresh_hours": 24,
   "fallback_indexers": ["mangadex"],
   "download_limits": {"mangahub": {"chapters": 3, "pages": 4, "images_per_second": 10}},
-  "import_lists_interval_hours": 6
+  "import_lists_interval_hours": 6,
+  "show_adult": true
 }
 ```
 

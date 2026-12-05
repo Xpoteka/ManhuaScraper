@@ -221,3 +221,19 @@ def test_stats_leave_out_hidden_titles_and_genres(client, library, two_series):
     st = client.get("/api/stats").json()
     assert "Smut" not in {g["genre"] for g in st["genres"]}
     assert st["series"]["total"] == 2  # totals still count the whole library
+
+
+def test_adult_sites_are_only_searched_for_adult_series(library, adult_site, demo_indexer):
+    from manhuascraper.db import SeriesSource
+
+    normal = library.add_series("1", MonitorMode.NONE)  # the demo index entry is not 18+
+    demo_indexer.state.results = [adult_hit("The Tower: Return?", "2")]
+    adult = library.add_series("2", MonitorMode.NONE)
+    with library.Session() as s:
+        links = {(lk.series_id, lk.source): lk.source_series_id for lk in s.scalars(select(SeriesSource))}
+    assert (normal, "demo18") not in links and links[(normal, "demo")] == "tower"
+    assert links[(adult, "demo18")] == "tower"
+    # By hand it still works.
+    library.set_source_link(normal, "demo18", "tower")
+    with library.Session() as s:
+        assert any(lk.source == "demo18" and lk.source_series_id for lk in s.get(Series, normal).links)

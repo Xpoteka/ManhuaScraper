@@ -49,6 +49,8 @@ Nothing touches the network. The pieces:
 | --- | --- |
 | `tests/conftest.py` | `DemoSite` and `DemoSite2`, fake sources whose chapter lists, locked chapters and failures tests can change; `DemoIndexer`, a fake MangaUpdates; `library` fixture (a `Library` in a temp folder, no background threads, real sites switched off); `drain()` runs the queue. |
 | `test_sources_fixtures.py` | Both sites against **recorded real responses** in `tests/fixtures/`. |
+| `test_adult.py` | 18+ content: which genres and MangaDex ratings make a series 18+, the hand override surviving refreshes, the upgrade tagging existing series, and *Show 18+ content* hiding 18+ series and sites from every list, page, cover, search, the calendar and statistics while downloads go on. |
+| `test_adult_sources.py` | Manga18fx, Manhwa18.cc, Hentai20, Hentara and Manhwa18.com against recorded real pages and JSON: search (raw uploads and sidebars left out), series details, chapter numbers (324.5 from `chapter-3245-net-99597`), dates, page images, links and errors. |
 | `test_comizy.py` | Comizy against recorded real pages and API answers: search without raw uploads, the full chapter list from the API, chapter numbers from names, notices skipped, duplicates, page images, links. |
 | `test_mangadex_source.py` | MangaDex as a download site against recorded API answers: the English feed and its paging, external/unavailable/empty chapters left out, one upload per chapter number, at-home page URLs, links. |
 | `test_webtoons.py` | WEBTOON against recorded real pages: search without Canvas, the episode API and its fallback to the series page, chapter numbers (specials, seasons that restart at Ep. 1), page images, links. |
