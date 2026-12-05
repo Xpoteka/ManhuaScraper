@@ -53,7 +53,7 @@ def test_login_from_before_2_3_becomes_admin_1_and_its_tokens_keep_working(tmp_p
 
     g = Auth(path)
     assert [(u.id, u.username, u.role, u.may_see_adult) for u in g.users] == [(1, "Owner", ADMIN, True)]
-    assert g.configured and g.config.required == "disabled_for_local" and g.config.api_key == "k" * 32
+    assert g.configured and g.config.required == "enabled" and g.config.api_key == "k" * 32
     assert g.session_user(old_token).id == 1
     data = json.loads(path.read_text())
     assert data["users"][0]["id"] == 1 and data["next_user_id"] == 2
@@ -275,15 +275,11 @@ def test_sign_out_a_users_devices(admin, app):
     assert admin.get("/api/users").status_code == 200  # this browser stays logged in
 
 
-def test_api_key_and_home_network_act_as_the_owner(app, admin, series):
+def test_api_key_acts_as_the_owner(app, admin, series):
     admin.post("/api/users", json={"username": "alice", "password": PASSWORD})
     key = app.state.auth.config.api_key
     r = TestClient(app, client=("93.184.216.34", 50003)).get("/api/reader/me", headers={"X-Api-Key": key})
     assert r.json()["username"] == "owner" and r.json()["via"] == "apikey"
-    app.state.auth.set_required("disabled_for_local")
-    home = TestClient(app, client=("192.168.1.20", 50004))
-    assert home.get("/api/reader/me").json()["username"] == "owner"
-    assert home.get("/api/auth/settings").json()["username"] == "owner"
 
 
 def test_logins_off_uses_the_owners_progress(library):

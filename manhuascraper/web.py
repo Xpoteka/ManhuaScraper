@@ -448,8 +448,6 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             via = "token"
         elif not cross and (user := guard.session_user(request.cookies.get(authmod.COOKIE))):
             via = "session"
-        elif not cross and guard.local_bypass(_client_host(request)):
-            via, user = "local", guard.owner
         elif path.startswith("/api/") or request.method not in ("GET", "HEAD"):
             return JSONResponse({"detail": "Log in first, or send the API key (X-Api-Key header or ?apikey=)",
                                  "setup_required": not guard.configured}, status_code=401,
@@ -476,13 +474,13 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                             max_age=authmod.REMEMBER_SECONDS if remember else None)
 
     def _logged_in(request: Request) -> bool:
-        if not enforce or guard.local_bypass(_client_host(request)):
+        if not enforce:
             return True
         user = guard.session_user(request.cookies.get(authmod.COOKIE))
         return bool(user and user.is_admin)
 
     def _me(request: Request):
-        """Who is making this request (the owner on the home network or with the API key; None with logins off)."""
+        """Who is making this request (the owner with the API key; None with logins off)."""
         return getattr(request.state, "user", None)
 
     @app.get("/api/health", include_in_schema=False)
@@ -496,8 +494,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         session = guard.session_user(request.cookies.get(authmod.COOKIE)) if enforce else None
         return {"enabled": enforce, "configured": guard.configured, "authenticated": logged_in,
                 "username": session.username if session else None,
-                "role": session.role if session else None,
-                "local_bypass": enforce and guard.local_bypass(_client_host(request))}
+                "role": session.role if session else None}
 
     @app.post("/api/auth/setup")
     def auth_setup(body: SetupIn, request: Request, response: Response):

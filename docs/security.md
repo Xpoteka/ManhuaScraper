@@ -11,8 +11,7 @@ Since 1.0.0 ManhuaScraper asks for a user name and password, like Sonarr's *Form
 A new install, or the first start after updating from a 0.x version, has no login yet. The first visit to the web UI opens **Create your login**. This first login is an admin:
 
 1. Choose a user name and a password (at least 8 characters), twice.
-2. Choose when to ask for it: **Always** (the default), or **Only from outside my home network** (see [below](#not-on-my-home-network)).
-3. **Create login**. You are logged in and land on the page you opened.
+2. **Create login**. You are logged in and land on the page you opened.
 
 Nothing else changes: series, settings and the download queue stay as they were, and downloads keep running before the login is created. Until then, every page shows the setup screen and the API answers `401`, so create the login right after updating.
 
@@ -28,7 +27,6 @@ After 10 wrong passwords from one address within 15 minutes, that address has to
 
 | Setting | What it does |
 | --- | --- |
-| Ask for the login | **Always**, or **Not on my home network**. Takes effect right away. |
 | Sessions | **Log out**, and **Log out other devices**: ends every other session of your own account (browsers and reader apps), not other users'. |
 | User name and password | Change your own; needs the current password. A new password logs your other devices out. |
 | API key | Shows the key, **Copy**, and **New key** (the old key stops working at once). |
@@ -51,15 +49,13 @@ After 10 wrong passwords from one address within 15 minutes, that address has to
 
 **18+ per user.** A user who may see 18+ series chooses in ManhuaReader's settings: show them, hide them, or follow **Show 18+ content** in ManhuaScraper (the default). A user who may not never sees 18+ series in ManhuaReader, whatever the global setting. The web UI keeps using the global **Show 18+ content** switch.
 
-The API key and the home-network bypass act as the first admin.
+The API key acts as the first admin.
 
 From the shell: `manhuascraper auth users` lists the users, `manhuascraper auth passwd NAME` sets a password.
 
-## Not on my home network
+## Always a login
 
-With **Not on my home network**, requests from private addresses need no password and act as the first admin: `127.0.0.1`, `192.168.x.x`, `10.x.x.x`, `172.16.x.x` to `172.31.x.x`, link-local and IPv6 private addresses (`fc00::/7`, `fe80::/10`). Everything else must log in.
-
-ManhuaScraper uses the address the connection comes from. Behind a reverse proxy on the same network, every visitor (also from the internet) arrives from the proxy's private address, so keep **Always** there. The same goes for a VPN or Tailscale exit on your network if you don't want those devices let in. With other users on your home network, choose **Always** too, or anyone there can open the web UI as admin. (ManhuaReader always signs in, whatever this setting.)
+Every browser needs the login, also on your home network. Before 2.4.1 there was a choice to skip it for devices with a private address (**Not on my home network**); it was removed because, with several users, it let anyone on the network in as admin. After updating, an install that used it asks for the login again: log in with your admin user name and password (forgotten: see [below](#forgot-the-password)). **Keep me logged in for 30 days** keeps you from typing it often.
 
 ## API key
 
@@ -76,7 +72,7 @@ The key is created on first start and kept in `auth.json`. See it in **Settings 
 
 [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) signs in with a ManhuaScraper user name and password, admin or reader. Each device gets its own token, kept by the app and valid for a year; the password itself is never stored on the device. A new password, **Log out other devices** or **Sign out their devices** signs that user's reader apps out. Tokens made before 2.3.0 keep working (they belong to the first admin). With `MANHUASCRAPER_AUTH=external` the apps can sign in with the API key instead, and everyone shares the first admin's progress.
 
-The reader's web app runs on another address, so `/api/reader/*` accepts requests from other web sites (CORS), but only with a token or the API key. Those requests never get in through your browser's ManhuaScraper cookie or the "not on the home network" setting, so a page you happen to visit can't read your library.
+The reader's web app runs on another address, so `/api/reader/*` accepts requests from other web sites (CORS), but only with a token or the API key. Those requests never get in through your browser's ManhuaScraper cookie, so a page you happen to visit can't read your library.
 
 ## Forgot the password
 
@@ -108,7 +104,7 @@ If Authelia, Authentik or a similar proxy already asks for a login in front of M
 | `next_user_id` | The id the next user gets. |
 | `api_key` | 32 hex characters. |
 | `secret` | Signs the session cookies and device tokens. A new one (a reset) ends every session of every user. |
-| `required` | `enabled` (always) or `disabled_for_local`. |
+| `required` | Always `enabled`. (`disabled_for_local` from before 2.4.1 is switched to `enabled` on start.) |
 
 The session cookie (`ms_session`) is `HttpOnly` and `SameSite=Lax`, and `Secure` when the page is served over HTTPS (also when a proxy sends `X-Forwarded-Proto: https`). It holds an expiry time, the user's id and a fingerprint of their login, signed with `secret`, so a new password or user name ends that user's old sessions.
 

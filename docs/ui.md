@@ -13,11 +13,11 @@ The web UI runs at `http://<host>:8787`. It works the same on a desktop browser 
 - **Activity chip**: while a chapter downloads, the header shows which one and its page progress. Click it to open the queue.
 - **18+** button shows or hides 18+ series and sites everywhere (red: shown, struck through: hidden). It is the same switch as Settings, *Show 18+ content*. See [18+ content](adult-content.md).
 - **Theme** button switches between dark and light. Settings > Interface also has a *System* option that follows your device.
-- **Log out** (the door icon) ends the session. It is hidden when no password was needed (home network access, or `MANHUASCRAPER_AUTH=external`).
+- **Log out** (the door icon) ends the session. It is hidden when no password was needed (`MANHUASCRAPER_AUTH=external`).
 
 ## Login
 
-The first visit (also the first after updating from 0.x) shows **Create your login**: a user name, a password twice, and whether to ask for it always or only from outside the home network. After that, a logged-out browser gets the **Log in** page, with *Keep me logged in for 30 days*. Both go back to the page you opened. See [Login and API key](security.md).
+The first visit (also the first after updating from 0.x) shows **Create your login**: a user name, a password twice. After that, a logged-out browser gets the **Log in** page, with *Keep me logged in for 30 days*. Both go back to the page you opened. See [Login and API key](security.md).
 
 ## Library
 
@@ -167,7 +167,7 @@ The sidebar's last group is **Settings**, **Security**, **Statistics** and **Sys
 
 **Settings** has the check interval, **Show 18+ content**, the **Sites** download order (move a site up or down, switch a site off), the metadata settings (*Also look on MangaDex*, refresh interval), retry behaviour, **Download speed** per site (chapters and pages at once, images per second; see [Download speed](configuration.md#download-speed)), and the folders in use (these come from environment variables, see [Configuration](configuration.md)). Settings that live on the server need **Save Changes**. The *Interface* section (theme, default library view, poster size) is stored in your browser and applies right away.
 
-**Security** has the login settings: ask for the login always or not on the home network, log out (this or every other device), change the user name or password (needs the current one), and the API key with **Copy** and **New key**. See [Login and API key](security.md#settings--security).
+**Security** has the login settings: log out (this or every other device), change the user name or password (needs the current one), and the API key with **Copy** and **New key**. See [Login and API key](security.md#settings--security).
 
 **Import Lists** (under **Library** in the sidebar, and on the Add New page) lists your AniList, MyAnimeList, MangaUpdates, Kitsu and MangaDex lists with how many series each added, found already in the library or could not find, and when it was last read. **Add List** opens a dialog: pick the site, fill in your user name, tick the reading states and types to import, choose how new series are monitored, and press **Test** to see how many series the list has before adding it. A list's page shows every entry and what happened to it, with **Find** for entries that were not found. See [Import lists](import-lists.md).
 

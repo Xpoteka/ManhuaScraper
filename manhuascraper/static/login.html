@@ -31,12 +31,7 @@
         <div id="setupFields" hidden>
           <label class="auth-field"><span>Repeat password</span>
             <input class="input" type="password" name="confirm" id="confirm" autocomplete="new-password"></label>
-          <label class="auth-field"><span>Ask for the login</span>
-            <select class="input" name="required" id="required">
-              <option value="enabled">Always</option>
-              <option value="disabled_for_local">Only from outside my home network</option>
-            </select></label>
-          <p class="muted small" style="margin:4px 0 0">You can change this, the password and the API key later in Settings › Security.</p>
+          <p class="muted small" style="margin:4px 0 0">You can change the password and see the API key later in Settings › Security.</p>
         </div>
         <label class="auth-remember" id="rememberRow"><input type="checkbox" name="remember" id="remember" checked> Keep me logged in for 30 days</label>
         <div class="auth-error" id="error" role="alert" hidden></div>
@@ -78,7 +73,7 @@
         if (!username || !password) return fail("Enter a user name and a password.");
         if (setup && password !== $("confirm").value) return fail("The two passwords are not the same.");
         $("submit").disabled = true;
-        const body = setup ? { username, password, required: $("required").value } : { username, password, remember: $("remember").checked };
+        const body = setup ? { username, password } : { username, password, remember: $("remember").checked };
         try {
           const r = await fetch(setup ? "/api/auth/setup" : "/api/auth/login",
             { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

@@ -24,7 +24,7 @@ Everything lives under ``/api/reader``:
 The reader's web app runs on its own address, so these paths answer CORS
 requests from any origin. That is safe because a request from another web
 site only gets in with a token or the API key: the browser's ManhuaScraper
-cookie and the "no login on the home network" bypass are ignored for it
+cookie is ignored for it
 (see ``web.require_login``). 18+ series are hidden here whenever "Show 18+
 content" is off, like everywhere else.
 """
@@ -211,7 +211,7 @@ def router(lib, guard: Auth, *, enforce: bool, hide_adult: Callable[[], bool]) -
     api = APIRouter(prefix="/api/reader", tags=["reader"])
 
     def current():
-        """The signed-in user (the owner with the API key or on the home network; None with logins off)."""
+        """The signed-in user (the owner with the API key; None with logins off)."""
         return authmod.current_user.get()
 
     def user_id() -> int:

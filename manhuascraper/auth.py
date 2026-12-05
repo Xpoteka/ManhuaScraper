@@ -11,7 +11,9 @@ Everything lives in ``auth.json`` in the data folder, next to the database:
 * the API key, for scripts and the iCal feed (``X-Api-Key`` header or
   ``?apikey=``),
 * a random secret that signs the session cookie, and
-* whether a login is also needed from the home network.
+* ``required``: always ``enabled``. Before 2.4.1 it could be
+  ``disabled_for_local`` (no password from the home network); that choice
+  is gone and such a file is switched to ``enabled`` when it is read.
 
 A fresh install, or an update from a version without logins, has no user
 yet: the web UI then asks to create one before anything else works.
@@ -28,7 +30,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import ipaddress
 import json
 import os
 import secrets
@@ -39,10 +40,9 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-#: Where a login is needed.
+#: Where a login is needed: everywhere. "disabled_for_local" (no login from the home network) was removed in 2.4.1.
 REQUIRED_ALWAYS = "enabled"
-REQUIRED_NOT_LOCAL = "disabled_for_local"
-REQUIRED_CHOICES = (REQUIRED_ALWAYS, REQUIRED_NOT_LOCAL)
+REQUIRED_CHOICES = (REQUIRED_ALWAYS,)
 
 COOKIE = "ms_session"
 #: "Remember me" keeps the session for this long; without it the cookie lasts until the browser closes
@@ -93,17 +93,6 @@ def _DUMMY_HASH() -> str:  # noqa: N802
 
 def new_api_key() -> str:
     return secrets.token_hex(16)
-
-
-def is_local_address(host: str | None) -> bool:
-    """True for loopback and private network addresses (192.168.x.x, 10.x.x.x, fd00::/8 ...)."""
-    try:
-        ip = ipaddress.ip_address((host or "").split("%")[0])
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
 ADMIN = "admin"
@@ -218,7 +207,8 @@ class Auth:
             cfg = AuthConfig(**{k: v for k, v in data.items() if k in AuthConfig.__dataclass_fields__})
             repair = False
             if cfg.required not in REQUIRED_CHOICES:
-                cfg.required = REQUIRED_ALWAYS
+                cfg.required = REQUIRED_ALWAYS  # also "disabled_for_local" from before 2.4.1
+                repair = True
             if not cfg.api_key or not cfg.secret:
                 cfg.api_key = cfg.api_key or new_api_key()
                 cfg.secret = cfg.secret or secrets.token_hex(32)
@@ -318,7 +308,7 @@ class Auth:
         """Create the admin login. Only while no admin can log in (first start, or after a reset)."""
         username = self._check_new(username, password)
         if required is not None and required not in REQUIRED_CHOICES:
-            raise AuthError(f"Unknown choice: {required}")
+            raise AuthError("A login is always needed")
         with self._lock:
             if self.configured:
                 raise AuthError("A login already exists")
@@ -422,7 +412,7 @@ class Auth:
 
     def set_required(self, required: str, save: bool = True) -> None:
         if required not in REQUIRED_CHOICES:
-            raise AuthError(f"Unknown choice: {required}")
+            raise AuthError("A login is always needed")
         self.config.required = required
         if save:
             self._save()
@@ -517,9 +507,6 @@ class Auth:
 
     def check_token(self, token: str | None) -> bool:
         return self.token_user(token) is not None
-
-    def local_bypass(self, host: str | None) -> bool:
-        return self.configured and self.config.required == REQUIRED_NOT_LOCAL and is_local_address(host)
 
     # ------------------------------------------------------------------ brute force
 

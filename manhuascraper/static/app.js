@@ -1710,8 +1710,6 @@ async function securityPage() {
     <div class="page page-narrow">
       ${a.enabled ? `
       <div class="card"><div class="card-head"><h3>Authentication</h3><span class="muted small" id="whoami">Logged in as <b>${esc(a.username || "")}</b></span></div><div class="card-body">
-        ${row("Ask for the login", `<div class="seg" id="required">${[["enabled", "Always"], ["disabled_for_local", "Not on my home network"]].map(([k, l]) => `<button type="button" data-req="${k}" class="${a.required === k ? "on" : ""}">${l}</button>`).join("")}</div>`,
-          "“Not on my home network” lets devices with a private address (192.168.x.x, 10.x.x.x, 172.16-31.x.x) in without a password. Behind a reverse proxy every visitor looks local, so keep “Always” there.")}
         ${row("Sessions", `<button class="btn" id="logout">${icon("x")} Log out</button> <button class="btn" id="logoutAll">Log out other devices</button>`)}
       </div></div>
       <form class="card" id="credForm"><div class="card-head"><h3>User name and password</h3></div><div class="card-body">
@@ -1740,15 +1738,6 @@ async function securityPage() {
     catch (e) { toast(e.message, "error"); }
   };
   if (!a.enabled) return;
-  $("#required").onclick = async e => {
-    const b = e.target.closest("[data-req]");
-    if (!b || b.classList.contains("on")) return;
-    try {
-      authCache = await api("/auth/settings", { method: "PUT", body: { required: b.dataset.req } });
-      $$("[data-req]").forEach(x => x.classList.toggle("on", x === b));
-      toast("Saved", "success");
-    } catch (e) { toast(e.message, "error"); }
-  };
   $("#logout").onclick = () => logOut();
   $("#logoutAll").onclick = async () => {
     try { await api("/auth/logout-everywhere", { method: "POST" }); toast("Every other device is logged out", "success"); }
@@ -2827,7 +2816,7 @@ $("#menuToggle").innerHTML = icon("menu");
 $(".search-ico").innerHTML = icon("search");
 applyTheme();
 $("#logoutBtn").innerHTML = icon("logout");
-// The log-out button only makes sense with a password session (not with logins off, or on the home network when that needs none).
+// The log-out button only makes sense with a password session (not with logins off).
 fetch("/api/auth/status").then(r => r.json()).then(st => { $("#logoutBtn").hidden = !st.username; }).catch(() => {});
 setInterval(pollStatus, 3000);
 pollStatus();

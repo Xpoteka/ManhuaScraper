@@ -15,12 +15,12 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | `{"ok": true}`. Open; used by the container health check. |
-| `GET` | `/api/auth/status` | Open. `{"enabled", "configured", "authenticated", "username", "role", "local_bypass"}`: whether logins are on (`false` with `MANHUASCRAPER_AUTH=external`), whether an admin login exists, whether this request is let in, the user name and role for a logged-in browser, and whether it was let in because it comes from the home network. |
+| `GET` | `/api/auth/status` | Open. `{"enabled", "configured", "authenticated", "username", "role"}`: whether logins are on (`false` with `MANHUASCRAPER_AUTH=external`), whether an admin login exists, whether this request is let in, and the user name and role for a logged-in browser. |
 | `POST` | `/api/auth/setup` | Open, only while there is no login: `{"username", "password", "required"}` creates it and logs in (sets the cookie). `409` once a login exists, `400` for a short password or empty user name. |
 | `POST` | `/api/auth/login` | Open. `{"username", "password", "remember": false}` sets the `ms_session` cookie (30 days with `remember`). `401` for a wrong password, `403` for a reader account (they only use ManhuaReader), `429` with `Retry-After` after 10 wrong ones in 15 minutes. |
 | `POST` | `/api/auth/logout` | Open. Removes the cookie. |
-| `GET` | `/api/auth/settings` | `{"enabled", "username", "user_id", "required", "api_key", "min_password"}` for the logged-in admin. `required` is `enabled` or `disabled_for_local`. |
-| `PUT` | `/api/auth/settings` | Any of `required`; your own `username` and/or `password` with `current_password`. A new password ends your other sessions; this request gets a new cookie. |
+| `GET` | `/api/auth/settings` | `{"enabled", "username", "user_id", "required", "api_key", "min_password"}` for the logged-in admin. `required` is always `enabled`. |
+| `PUT` | `/api/auth/settings` | Your own `username` and/or `password` with `current_password` (`required` only accepts `enabled`). A new password ends your other sessions; this request gets a new cookie. |
 | `POST` | `/api/auth/apikey` | Make a new API key (the old one stops working). Returns the settings. |
 | `POST` | `/api/auth/logout-everywhere` | End every other session of your own account (browsers and reader apps). |
 
@@ -168,7 +168,7 @@ The endpoints the [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) apps u
 
 **Per user.** Reading progress (`progress`, `read`, `next`, `/continue`) is the signed-in user's own. 18+ series are hidden for users an admin hasn't allowed them for, and otherwise follow the user's own choice (`PUT /api/reader/me`) or the global `show_adult`.
 
-**CORS.** The reader's web app runs on its own address, so `/api/reader/*` (only) answers cross-origin requests from any origin, without credentials. A request from another web site only gets in with a token or the API key: the browser's ManhuaScraper cookie and the home-network login bypass are ignored for it, so a hostile page can't read your library.
+**CORS.** The reader's web app runs on its own address, so `/api/reader/*` (only) answers cross-origin requests from any origin, without credentials. A request from another web site only gets in with a token or the API key: the browser's ManhuaScraper cookie is ignored for it, so a hostile page can't read your library.
 
 | Method | Path | Description |
 | --- | --- | --- |
