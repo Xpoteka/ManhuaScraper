@@ -490,3 +490,92 @@ def test_browser_calendar(live_server, viewport):
 
         assert not errors, errors
         browser.close()
+
+
+class UiList:
+    """Registered as an import list provider for the browser test."""
+
+    @staticmethod
+    def make():
+        from manhuascraper.lists.base import ListEntry, ListField, ListProvider
+
+        class _UiList(ListProvider):
+            key = "uilist"
+            name = "UI List"
+            base_url = "https://list.example"
+            description = "A list for the browser test."
+            fields = [ListField("username", "User name", "Your name there.", "e.g. kenny")]
+
+            def __init__(self, http=None):
+                super().__init__(NoHttp())
+
+            def fetch(self, settings):
+                return [ListEntry("t", "The Tower: Return?", status="reading", kind="Manhwa"),
+                        ListEntry("u", "Unknown Comic", status="reading", kind="Manhua"),
+                        ListEntry("d", "Dropped One", status="dropped", kind="Manga")]
+
+        return _UiList
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_import_lists(live_server, ui_lib, viewport):
+    """Add an import list, test it, sync it, and fix an entry that was not found."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from manhuascraper import lists
+
+    lists.available()
+    lists._registry["uilist"] = UiList.make()
+    try:
+        with sync_api.sync_playwright() as pw:
+            browser = _chromium(pw)
+            page = browser.new_page(viewport=viewport)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+
+            page.goto(live_server + "/#/settings/lists")
+            page.wait_for_selector("#addList2")
+            shot(page, viewport, "lists-empty")
+            page.click("#addList")
+            page.click("[data-prov=uilist]")
+            page.fill("[name=f_username]", "kenny")
+            page.click("#lTest")
+            page.wait_for_selector(".test-out.ok")
+            assert "Found 3 series" in page.inner_text(".test-out")
+            shot(page, viewport, "lists-add")
+            page.click("#lSave")
+            page.wait_for_selector(".list-card")
+            for _ in range(100):
+                if not ui_lib.import_lists.running:
+                    break
+                time.sleep(0.05)
+            page.wait_for_function("() => document.querySelector('.list-counts')?.textContent.includes('not found')")
+            shot(page, viewport, "lists")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+
+            page.click(".list-card")
+            page.wait_for_selector("table.list.items")
+            assert page.locator("table.list.items tbody tr").count() == 3
+            shot(page, viewport, "list-items")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            page.click("tr:has-text('Unknown Comic') [data-act=find]")
+            page.wait_for_selector("#mxRes [data-pick]")
+            shot(page, viewport, "list-find")
+            page.click("#mxRes [data-pick]")
+            page.wait_for_selector(".toast.success")
+            with ui_lib.Session() as session:
+                from manhuascraper.db import ImportListItem
+                states = {i.external_id: i.state.value for i in session.scalars(select(ImportListItem))}
+            assert states["u"] in ("added", "existing") and states["d"] == "filtered"
+
+            page.click("#edit")
+            page.wait_for_selector("#listForm")
+            page.click("[data-st=dropped]")
+            page.click("#lSave")
+            page.wait_for_selector(".toast.success")
+
+            page.goto(live_server + "/#/system")
+            page.wait_for_selector("#runLists")
+            assert not errors, errors
+            browser.close()
+    finally:
+        lists._registry.pop("uilist", None)

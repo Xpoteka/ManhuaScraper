@@ -197,6 +197,8 @@ const routes = [
   [/^\/wanted\/?(missing)?$/, p => wantedPage("missing", p), "missing"],
   [/^\/wanted\/failed$/, () => wantedPage("failed"), "failed"],
   [/^\/settings$/, settingsPage, "settings"],
+  [/^\/settings\/lists$/, importListsPage, "lists"],
+  [/^\/settings\/lists\/(\d+)$/, importListPage, "lists"],
   [/^\/system$/, systemPage, "system"],
   [/^\/statistics$/, () => statsPage(), "stats"],
 ];
@@ -458,7 +460,8 @@ async function addPage() {
         <h1>Add New Series</h1>
         <p>Search ${esc(indexer.name)} by title (or paste its link). ManhuaScraper takes the details from there and finds the chapters on
           ${esc(sources.filter(x => x.enabled).map(x => x.name).join(", "))}. You can also paste a link to a series on one of those sites.
-          ${all.length > 1 ? `Not on ${esc(indexer.name)}? Search ${esc(all.slice(1).map(x => x.name).join(" or "))} instead.` : ""}</p>
+          ${all.length > 1 ? `Not on ${esc(indexer.name)}? Search ${esc(all.slice(1).map(x => x.name).join(" or "))} instead.` : ""}
+          Keep your list on AniList, MyAnimeList or MangaUpdates? <a href="#/settings/lists">Import it</a>.</p>
         ${all.length > 1 ? `<div class="seg" id="addIx" role="group" aria-label="Search in" style="margin-bottom:10px">${all.map(x => `<button type="button" data-ix="${esc(x.key)}" class="${x.key === addState.indexer ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>` : ""}
         <form class="add-form" id="addForm">
           <input class="input big" type="search" id="addQuery" placeholder="e.g. Martial Peak, or https://…" autocomplete="off" enterkeyhint="search">
@@ -1302,7 +1305,7 @@ async function settingsPage() {
   const row = (name, ctl, help = "") => `<div class="setting"><div class="name">${name}</div><div class="ctl">${ctl}</div>${help ? `<div class="help">${help}</div>` : ""}</div>`;
   view.innerHTML = `
     <div class="toolbar"><button class="tbtn" id="save" disabled>${icon("save")}Save Changes</button><div class="spacer"></div>
-      <div class="seg"><a href="#/settings" class="on">Settings</a><a href="#/system">System</a><a href="#/statistics">Statistics</a></div></div>
+      ${settingsTabs("settings")}</div>
     <div class="page page-narrow">
       <form id="form">
       <div class="card"><div class="card-head"><h3>Monitoring</h3></div><div class="card-body">
@@ -1395,6 +1398,296 @@ async function settingsPage() {
   segPick("#psize", "psize", v => { ui.posterSize = v; });
 }
 
+// ================================================================== import lists
+
+const settingsTabs = on => `<div class="seg">${[["#/settings", "Settings", "settings"], ["#/settings/lists", "Import Lists", "lists"], ["#/system", "System", "system"], ["#/statistics", "Statistics", "stats"]]
+  .map(([h, l, k]) => `<a href="${h}" class="${k === on ? "on" : ""}">${l}</a>`).join("")}</div>`;
+
+let listMeta = null;
+async function getListMeta() {
+  if (!listMeta) listMeta = await api("/importlists/providers");
+  return listMeta;
+}
+const ITEM_STATES = {
+  added: ["Added", "ok"], existing: ["In library", "source"], unmatched: ["Not found", "warning"], new: ["Waiting", "queued"],
+  filtered: ["Skipped", "skipped"], ignored: ["Ignored", "skipped"], removed: ["Removed", "skipped"],
+};
+const KIND_NAMES = { manga: "Manga", manhwa: "Manhwa", manhua: "Manhua", "one-shot": "One-shot", other: "Other" };
+const MONITOR_NAMES = { all: "All chapters", future: "Future chapters", none: "None" };
+
+function listSyncLine(data, l) {
+  const s = data.syncing;
+  if (s && s.list_id === l.id) return `<span class="pill queued">${s.step === "reading" ? "Reading the list…" : `Adding ${s.done + 1} of ${s.total}`}</span>`;
+  if (l.last_error) return `<span class="err-text">${esc(l.last_error)}</span>`;
+  return `<span class="muted small">${l.last_sync_at ? `Synced ${ago(l.last_sync_at)}` : l.enabled ? "Not synced yet" : "Off"}</span>`;
+}
+
+async function importListsPage() {
+  const hash = location.hash;
+  view.innerHTML = `
+    <div class="toolbar"><button class="tbtn" id="addList">${icon("plus")}Add List</button><button class="tbtn" id="syncAll">${icon("refresh")}Sync All Now</button>
+      <div class="spacer"></div>${settingsTabs("lists")}</div>
+    <div class="page page-narrow" id="lists"></div>`;
+  const draw = async () => {
+    const [data, meta] = await Promise.all([api("/importlists"), getListMeta()]);
+    if (location.hash !== hash) return;
+    const box = $("#lists");
+    const scroll = window.scrollY;
+    box.innerHTML = `
+      <p class="muted" style="margin-top:0">Import the series you keep on ${meta.providers.map(p => esc(p.name)).join(", ")}. Every series on the list is found on the metadata index and added to the library;
+        the lists are read again every ${plural(data.interval_hours, "hour")} for series you added there since.</p>
+      ${data.lists.length ? `<div class="list-cards">${data.lists.map(l => {
+        const c = l.counts || {};
+        return `<a class="card list-card ${l.enabled ? "" : "off"}" href="#/settings/lists/${l.id}">
+          <div class="card-head"><h3 class="ellipsis">${esc(l.name)}</h3><span class="pill source plain">${esc(l.provider_name)}</span>${l.enabled ? "" : `<span class="pill skipped plain">off</span>`}</div>
+          <div class="card-body"><div class="list-counts">
+            <span><b>${c.added || 0}</b> added</span><span><b>${c.existing || 0}</b> in library</span>
+            ${c.unmatched ? `<span class="warn-text"><b>${c.unmatched}</b> not found</span>` : ""}${c.new ? `<span><b>${c.new}</b> waiting</span>` : ""}
+            <span class="faint">${c.total || 0} on the list</span></div>
+            <div class="list-meta">${listSyncLine(data, l)}<span class="faint small">Monitor: ${esc(MONITOR_NAMES[l.monitor] || l.monitor)}</span></div></div></a>`;
+      }).join("")}</div>` : `<div class="card">${emptyState("book", "No import lists yet", "Add your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, and its series show up in the library.", `<button class="btn primary" id="addList2">${icon("plus")} Add List</button>`)}</div>`}
+      <div class="card"><div class="card-head"><h3>Schedule</h3></div><div class="card-body">
+        <div class="setting"><div class="name">Read the lists again every</div>
+          <div class="ctl"><input class="input" type="number" id="ivl" min="1" value="${data.interval_hours}" style="width:110px"> <span class="muted">hours</span><button class="btn small" id="ivlSave" disabled>Save</button></div>
+          <div class="help">New series on a list are added at the next sync. ${data.next_run ? `Next sync ${ago(data.next_run)}.` : ""} Removing a series from the library does not bring it back, and removing it from the list keeps it in the library.</div></div>
+      </div></div>`;
+    window.scrollTo(0, scroll);
+    if ($("#addList2")) $("#addList2").onclick = () => listDialog(null, draw);
+    $("#ivl").oninput = () => { $("#ivlSave").disabled = false; };
+    $("#ivlSave").onclick = async () => {
+      try { await api("/settings", { method: "PUT", body: { import_lists_interval_hours: +$("#ivl").value } }); toast("Saved", "success"); draw(); } catch (e) { toast(e.message, "error"); }
+    };
+  };
+  $("#addList").onclick = () => listDialog(null, draw);
+  $("#syncAll").onclick = async () => {
+    const r = await api("/importlists/sync", { method: "POST" });
+    toast(r.started ? "Reading every list now" : "A sync is already running");
+    setTimeout(draw, 1000);
+  };
+  await draw();
+  every(4000, () => location.hash === hash && !document.querySelector(".modal") && document.activeElement?.id !== "ivl" && draw());
+}
+
+/** Add a list (l = null) or edit one. */
+async function listDialog(l, done) {
+  const meta = await getListMeta();
+  let prov = l ? meta.providers.find(p => p.key === l.provider) : meta.providers[0];
+  const statuses = new Set(l ? l.statuses : meta.default_statuses);
+  const kinds = new Set(l ? l.kinds : []);
+  const fieldsHtml = p => p.fields.map(f => `<label class="field"><span>${esc(f.label)}</span>
+      <input class="input" name="f_${esc(f.name)}" value="${esc((l && l.provider === p.key && l.settings[f.name]) || "")}" placeholder="${esc(f.placeholder || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" ${f.required ? "required" : ""}>
+      ${f.help ? `<small class="muted">${esc(f.help)}</small>` : ""}</label>`).join("");
+  modal({
+    title: l ? `Edit ${l.name}` : "Add import list",
+    body: `
+      ${l ? "" : `<div class="field"><span>Where is your list?</span><div class="provider-pick" id="provPick">${meta.providers.map(p => `<button type="button" data-prov="${esc(p.key)}" class="${p.key === prov.key ? "on" : ""}">${esc(p.name)}</button>`).join("")}</div></div>`}
+      <p class="muted small" id="provDesc" style="margin-top:0">${esc(prov.description)}</p>
+      <form id="listForm" autocomplete="off">
+        <div id="provFields">${fieldsHtml(prov)}</div>
+        <label class="field"><span>Name</span><input class="input" name="name" value="${esc(l ? l.name : "")}" placeholder="Optional, e.g. My AniList"></label>
+        <div class="field" id="stField" ${prov.has_statuses ? "" : "hidden"}><span>Import series that are</span><div class="check-chips">
+          ${meta.statuses.map(s => `<label><input type="checkbox" data-st="${s.key}" ${statuses.has(s.key) ? "checked" : ""}><span>${esc(s.name)}</span></label>`).join("")}</div></div>
+        <div class="field"><span>Only these types</span><div class="check-chips">
+          ${meta.kinds.map(k => `<label><input type="checkbox" data-kind="${k}" ${kinds.has(k) ? "checked" : ""}><span>${esc(KIND_NAMES[k] || k)}</span></label>`).join("")}</div>
+          <small class="muted">Leave all unticked to import every type. Novels are never imported.</small></div>
+        <label class="field"><span>Monitor new series</span><select class="input" name="monitor">
+          ${Object.entries(MONITOR_NAMES).map(([k, n]) => `<option value="${k}" ${(l ? l.monitor : "all") === k ? "selected" : ""}>${n}</option>`).join("")}</select>
+          <small class="muted">All chapters downloads every chapter of each added series. Series already in the library are left as they are.</small></label>
+        ${l ? `<label class="field row"><input type="checkbox" name="enabled" ${l.enabled ? "checked" : ""}><span>Sync this list on the schedule</span></label>` : ""}
+      </form>
+      <div id="testOut" class="test-out" hidden></div>`,
+    foot: `<button class="btn ghost" id="lTest">${icon("search")} Test</button><div class="spacer"></div><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="lSave">${icon("save")} ${l ? "Save" : "Add List"}</button>`,
+    onMount: (bg, close) => {
+      const form = $("#listForm", bg);
+      const settings = () => Object.fromEntries(prov.fields.map(f => [f.name, form[`f_${f.name}`].value.trim()]));
+      if ($("#provPick", bg)) $("#provPick", bg).onclick = e => {
+        const b = e.target.closest("[data-prov]");
+        if (!b) return;
+        prov = meta.providers.find(p => p.key === b.dataset.prov);
+        $$("[data-prov]", bg).forEach(x => x.classList.toggle("on", x === b));
+        $("#provDesc", bg).textContent = prov.description;
+        $("#provFields", bg).innerHTML = fieldsHtml(prov);
+        $("#stField", bg).hidden = !prov.has_statuses;
+        $("#testOut", bg).hidden = true;
+      };
+      $("#lTest", bg).onclick = async e => {
+        const btn = e.currentTarget, out = $("#testOut", bg);
+        btn.disabled = true;
+        out.hidden = false;
+        out.className = "test-out";
+        out.innerHTML = `<span class="spinner"></span> Reading the list…`;
+        try {
+          const r = await api("/importlists/test", { method: "POST", body: { provider: prov.key, settings: settings() } });
+          const st = Object.entries(r.statuses || {}).map(([k, n]) => `${n} ${esc((meta.statuses.find(s => s.key === k) || {}).name || k).toLowerCase()}`).join(", ");
+          out.className = "test-out ok";
+          out.innerHTML = `${icon("check")} <div><b>Found ${r.count} series</b>${st ? ` (${st})` : ""}${r.sample.length ? `<div class="muted small">${r.sample.map(esc).join(" · ")}${r.count > r.sample.length ? " …" : ""}</div>` : ""}</div>`;
+        } catch (err) {
+          out.className = "test-out bad";
+          out.innerHTML = `${icon("alert")} <div>${esc(err.message)}</div>`;
+        } finally { btn.disabled = false; }
+      };
+      $("#lSave", bg).onclick = async e => {
+        const btn = e.currentTarget;
+        const body = {
+          name: form.name.value.trim() || null, settings: settings(), monitor: form.monitor.value,
+          statuses: $$("[data-st]", bg).filter(i => i.checked).map(i => i.dataset.st),
+          kinds: $$("[data-kind]", bg).filter(i => i.checked).map(i => i.dataset.kind),
+        };
+        if (prov.has_statuses && !body.statuses.length) return toast("Tick at least one reading state", "error");
+        btn.disabled = true;
+        try {
+          if (l) {
+            await api(`/importlists/${l.id}`, { method: "PATCH", body: { ...body, enabled: form.enabled.checked } });
+            toast("Saved", "success");
+          } else {
+            const created = await api("/importlists", { method: "POST", body: { ...body, provider: prov.key } });
+            await api(`/importlists/${created.id}/sync`, { method: "POST" });
+            toast(`Added ${created.name}; reading it now`, "success");
+          }
+          close();
+          done && done();
+        } catch (err) { toast(err.message, "error"); btn.disabled = false; }
+      };
+    },
+  });
+}
+
+async function importListPage(id) {
+  const hash = location.hash;
+  let filter = "all";
+  const meta = await getListMeta();
+  view.innerHTML = `
+    <div class="toolbar"><a class="tbtn" href="#/settings/lists">${icon("chevron", "flip")}Import Lists</a><div class="sep"></div>
+      <button class="tbtn" id="sync">${icon("refresh")}Sync Now</button><button class="tbtn" id="edit">${icon("settings")}Edit</button><button class="tbtn" id="del">${icon("trash")}Delete</button>
+      <div class="spacer"></div>${settingsTabs("lists")}</div>
+    <div class="page" id="lp"></div>`;
+  let l, items = [];
+  const draw = async () => {
+    const all = await api("/importlists");
+    [l, items] = await Promise.all([api(`/importlists/${id}`), api(`/importlists/${id}/items`)]);
+    if (location.hash !== hash) return;
+    const counts = items.reduce((a, i) => ((a[i.state] = (a[i.state] || 0) + 1), a), {});
+    const shown = items.filter(i => filter === "all" || i.state === filter);
+    const stName = k => (meta.statuses.find(s => s.key === k) || {}).name || "";
+    const scroll = window.scrollY;
+    $("#lp").innerHTML = `
+      <div class="list-head"><div style="min-width:0"><h1 class="ellipsis">${esc(l.name)}</h1>
+        <div class="muted small">${esc(l.provider_name)} · ${Object.values(l.settings).map(esc).join(" · ")} · Monitor: ${esc(MONITOR_NAMES[l.monitor] || l.monitor)}${l.kinds.length ? ` · Only ${l.kinds.map(k => KIND_NAMES[k] || k).join(", ")}` : ""}</div>
+        <div style="margin-top:6px">${listSyncLine(all, l)}</div></div></div>
+      <div class="chapter-tools"><div class="seg" id="itFilter">
+        ${["all", "added", "existing", "unmatched", "new", "filtered", "ignored", "removed"].filter(k => k === "all" || counts[k] || k === filter)
+          .map(k => `<button data-f="${k}" class="${filter === k ? "on" : ""}">${k === "all" ? "All" : ITEM_STATES[k][0]} <span class="count">${k === "all" ? items.length : counts[k] || 0}</span></button>`).join("")}</div></div>
+      ${shown.length ? `<div class="table-wrap"><table class="list items">
+        <thead><tr><th>Series</th><th class="hide-sm">On the list</th><th>Result</th><th class="act"></th></tr></thead><tbody>
+        ${shown.map(i => `<tr>
+          <td><div class="poster-cell">${cover(i.cover_url || "", i.title)}<span style="min-width:0"><span class="ellipsis" style="display:block">${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener" style="color:var(--text)">${esc(i.title)}</a>` : esc(i.title)}</span>
+            <span class="faint small">${[i.kind, i.status ? stName(i.status) : ""].filter(Boolean).map(esc).join(" · ")}</span></span></div></td>
+          <td class="hide-sm muted small">${i.note ? esc(i.note) : ""}</td>
+          <td><span class="pill ${ITEM_STATES[i.state][1]}">${ITEM_STATES[i.state][0]}</span>${i.series_id ? `<div class="small ellipsis"><a href="#/series/${i.series_id}">${esc(i.series_title || "Open")}</a></div>` : ""}</td>
+          <td class="act nowrap">${itemActions(i)}</td></tr>`).join("")}
+        </tbody></table></div>`
+        : `<div class="card">${emptyState("book", items.length ? "Nothing here" : l.last_sync_at ? "The list is empty" : "Not read yet", items.length ? "" : "Use Sync Now to read it.")}</div>`}`;
+    window.scrollTo(0, scroll);
+  };
+  const itemActions = i => {
+    const b = (act, label, cls = "") => `<button class="btn small ${cls}" data-act="${act}" data-id="${i.id}">${label}</button>`;
+    if (i.state === "unmatched") return b("find", "Find", "primary") + b("ignore", "Ignore", "ghost");
+    if (i.state === "filtered") return b("find", "Add anyway", "ghost");
+    if (i.state === "ignored") return b("unignore", "Unignore", "ghost");
+    if (i.state === "removed") return b("retry", "Add again", "ghost");
+    return "";
+  };
+  $("#lp").onclick = async e => {
+    const f = e.target.closest("[data-f]");
+    if (f) { filter = f.dataset.f; return draw(); }
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const item = items.find(x => x.id === +btn.dataset.id);
+    const act = btn.dataset.act;
+    if (act === "find") return matchDialog(item, draw);
+    btn.disabled = true;
+    try {
+      if (act === "ignore" || act === "unignore") await api(`/importlists/items/${item.id}/ignore`, { method: "POST", body: { ignored: act === "ignore" } });
+      if (act === "retry") {
+        btn.innerHTML = `<span class="spinner"></span>`;
+        const r = await api(`/importlists/items/${item.id}/retry`, { method: "POST" });
+        toast(r.series_id ? `Added ${r.series_title || item.title}` : `${item.title}: ${r.note || "not found"}`, r.series_id ? "success" : "info");
+        libraryCache.at = 0;
+      }
+      draw();
+    } catch (err) { toast(err.message, "error"); btn.disabled = false; }
+  };
+  $("#sync").onclick = async () => {
+    const r = await api(`/importlists/${id}/sync`, { method: "POST" });
+    toast(r.started ? "Reading the list now" : "A sync is already running");
+    setTimeout(draw, 1000);
+  };
+  $("#edit").onclick = () => listDialog(l, draw);
+  $("#del").onclick = async () => {
+    const ok = await confirmDialog({ title: "Delete import list", ok: "Delete", danger: true, text: `Stop importing from ${esc(l.name)}? Series it added stay in the library.` });
+    if (!ok) return;
+    await api(`/importlists/${id}`, { method: "DELETE" });
+    toast("Import list deleted", "success");
+    location.hash = "#/settings/lists";
+  };
+  await draw();
+  every(5000, () => location.hash === hash && !document.querySelector(".modal") && draw());
+}
+
+/** Pick the metadata entry for a list entry that was not found automatically. */
+async function matchDialog(item, done) {
+  const indexer = await getIndexer();
+  const all = indexer.all || [indexer];
+  let ix = indexer.key;
+  modal({
+    title: `Find ${item.title}`,
+    body: `
+      <p class="muted small" style="margin-top:0">Pick the right series, and it is added to the library. Search by title or paste a ${esc(all.map(x => x.name).join(" or "))} link.
+        ${item.alt_titles.length ? `<br>Also known as: ${esc(item.alt_titles.slice(0, 5).join(" · "))}` : ""}</p>
+      ${all.length > 1 ? `<div class="seg" id="mxPick" role="group" aria-label="Search in" style="margin-bottom:10px">${all.map(x => `<button type="button" data-ix="${esc(x.key)}" class="${x.key === ix ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>` : ""}
+      <form class="add-form compact" id="mxForm"><input class="input" id="mxQ" type="search" value="${esc(item.title)}"><button class="btn primary">${icon("search")}</button></form>
+      <div id="mxRes" class="results compact"></div>`,
+    foot: `<div class="spacer"></div><button class="btn ghost" data-close>Close</button>`,
+    onMount: (bg, close) => {
+      const search = async () => {
+        const box = $("#mxRes", bg);
+        box.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+        try {
+          const rows = await api(`/indexer/search?q=${encodeURIComponent($("#mxQ", bg).value.trim())}&indexer=${encodeURIComponent(ix)}`);
+          box.innerHTML = rows.length ? rows.map((r, i) => `<div class="result">
+              <div class="art">${cover(r.cover_url || "", r.title)}</div>
+              <div style="min-width:0"><div class="t">${esc(r.title)}</div>
+                <div class="muted small">${[r.type, r.year, r.latest_chapter ? `${num(r.latest_chapter)} ch` : ""].filter(Boolean).map(esc).join(" · ")}
+                  ${r.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener">open</a>` : ""}</div></div>
+              <div class="actions">${r.library_id ? `<button class="btn small" data-pick="${i}">In library</button>` : `<button class="btn small primary" data-pick="${i}">Add</button>`}</div></div>`).join("")
+            : emptyState("search", "No results", "Try another title, or another index above.");
+          $$("[data-pick]", box).forEach(b => b.onclick = async () => {
+            const r = rows[+b.dataset.pick];
+            b.disabled = true;
+            b.innerHTML = `<span class="spinner"></span>`;
+            try {
+              await api(`/importlists/items/${item.id}/match`, { method: "POST", body: { indexer_id: r.indexer_id, indexer: r.indexer } });
+              close();
+              libraryCache.at = 0;
+              toast(r.library_id ? `${r.title} is in the library` : `Added ${r.title}`, "success");
+              done();
+            } catch (e) { toast(e.message, "error"); b.disabled = false; b.textContent = "Add"; }
+          });
+        } catch (e) { box.innerHTML = emptyState("alert", "Search failed", esc(e.message)); }
+      };
+      $("#mxForm", bg).onsubmit = e => { e.preventDefault(); search(); };
+      if ($("#mxPick", bg)) $("#mxPick", bg).onclick = e => {
+        const b = e.target.closest("[data-ix]");
+        if (!b || b.dataset.ix === ix) return;
+        ix = b.dataset.ix;
+        $$("[data-ix]", bg).forEach(x => x.classList.toggle("on", x === b));
+        search();
+      };
+      search();
+    },
+  });
+}
+
 async function systemPage() {
   const hash = location.hash;
   const draw = async () => {
@@ -1418,7 +1711,10 @@ async function systemPage() {
           <thead><tr><th>Task</th><th class="hide-sm">Interval</th><th>Last run</th><th>Next run</th><th class="act"></th></tr></thead>
           <tbody><tr><td>Check monitored series for new chapters</td><td class="hide-sm muted">${s.check_interval_minutes} min</td>
             <td class="muted nowrap">${st.last_check ? ago(st.last_check) : "never"}</td><td class="muted nowrap">${st.next_check ? ago(st.next_check) : "soon"}</td>
-            <td class="act"><button class="btn small" id="runNow">${icon("play")} Run now</button></td></tr></tbody></table></div></div>
+            <td class="act"><button class="btn small" id="runNow">${icon("play")} Run now</button></td></tr>
+            <tr><td><a href="#/settings/lists">Sync import lists</a>${st.import_lists && st.import_lists.syncing ? ` <span class="pill queued">${esc(st.import_lists.syncing.name)}</span>` : ""}</td><td class="hide-sm muted">${s.import_lists_interval_hours} h</td>
+            <td class="muted nowrap">${st.import_lists && st.import_lists.last_run ? ago(st.import_lists.last_run) : "never"}</td><td class="muted nowrap">${st.import_lists && st.import_lists.next_run ? ago(st.import_lists.next_run) : "—"}</td>
+            <td class="act"><button class="btn small" id="runLists">${icon("play")} Run now</button></td></tr></tbody></table></div></div>
       <div class="card"><div class="card-head"><h3>Sources</h3><span class="muted small">${sources.length} installed</span></div>
         <div class="table-wrap" style="border:0;border-radius:0"><table class="list">
           <thead><tr><th>Site</th><th class="hide-sm">Key</th><th class="hide-sm">Language</th><th>Series</th></tr></thead>
@@ -1430,10 +1726,11 @@ async function systemPage() {
       </dl></div></div>`;
     if ($("#reviewLink")) $("#reviewLink").onclick = () => { ui.filter = "review"; saveUi(); };
     $("#runNow").onclick = async () => { await api("/system/check-now", { method: "POST" }); toast("Checking all monitored series for new chapters"); setTimeout(draw, 1500); };
+    $("#runLists").onclick = async () => { const r = await api("/importlists/sync", { method: "POST" }); toast(r.started ? "Reading every import list now" : "A sync is already running"); setTimeout(draw, 1500); };
   };
   view.innerHTML = `
     <div class="toolbar"><button class="tbtn" id="rf">${icon("refresh")}Refresh</button><div class="spacer"></div>
-      <div class="seg"><a href="#/settings">Settings</a><a href="#/system" class="on">System</a><a href="#/statistics">Statistics</a></div></div>
+      ${settingsTabs("system")}</div>
     <div class="page page-narrow" id="sys"></div>`;
   $("#rf").onclick = draw;
   await draw();
@@ -1583,7 +1880,7 @@ async function statsPage(daysArg) {
   };
   view.innerHTML = `
     <div class="toolbar"><button class="tbtn" id="rf">${icon("refresh")}Refresh</button><div class="spacer"></div>
-      <div class="seg"><a href="#/settings">Settings</a><a href="#/system">System</a><a href="#/statistics" class="on">Statistics</a></div></div>
+      ${settingsTabs("stats")}</div>
     <div class="page" id="stats"></div>`;
   $("#rf").onclick = () => draw();
   await draw();

@@ -41,6 +41,7 @@ from .db import (
     ChapterRelease,
     DownloadState,
     Event,
+    ImportListItem,
     IndexState,
     Series,
     SeriesSource,
@@ -48,6 +49,7 @@ from .db import (
     utcnow,
 )
 from .downloader import Downloader, chapter_filename, safe_name
+from .importlists import ImportLists
 from .indexers.base import Indexer, IndexerSeries, IndexerSummary
 from .matching import AUTO_LINK, best_score, raw_score, search_terms
 from .sources.base import ChapterInfo, SeriesDetails, SeriesSummary, Source, SourceError
@@ -89,6 +91,8 @@ class AppSettings:
     #: Per-site download limits, e.g. ``{"mangahub": {"chapters": 3, "pages": 4,
     #: "images_per_second": 10}}``. Sites not listed use their own defaults.
     download_limits: dict[str, dict] = field(default_factory=dict)
+    #: How often each import list (AniList, MyAnimeList ...) is read again for new series.
+    import_lists_interval_hours: int = 6
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -164,6 +168,7 @@ class Library:
         self.next_monitor_run: datetime | None = None
         self.monitor_progress: tuple[int, int] | None = None
         self._retries: dict[int, int] = {}
+        self.import_lists = ImportLists(self)
 
     # ------------------------------------------------------------ sources and indexer
 
@@ -875,6 +880,9 @@ class Library:
                 self._update_chapter_from_releases(ch, order)
             src_folder = self.downloader.series_dir(src)
             self._event(session, "merged", f"Merged {src.title} into {dst.title}", "info", dst)
+            # Import lists keep pointing at the series that is kept.
+            session.execute(update(ImportListItem).where(ImportListItem.series_id == source_id)
+                            .values(series_id=target_id))
             session.delete(src)
         dst_folder.mkdir(parents=True, exist_ok=True)
         for old, new in moves:
@@ -1060,6 +1068,7 @@ class Library:
         self.app_settings.save(self.app_settings_path)
         self._apply_download_limits()
         self._wake_monitor.set()
+        self.import_lists.wake()
         return self.app_settings
 
     def _apply_download_limits(self) -> None:
@@ -1309,21 +1318,24 @@ class Library:
         with self.Session.begin() as session:
             session.execute(update(Chapter).where(Chapter.state == DownloadState.DOWNLOADING)
                             .values(state=DownloadState.QUEUED))
-        t = threading.Thread(target=self._monitor_loop, name="monitor", daemon=True)
-        t.start()
-        self._threads.append(t)
+        for target, name in ((self._monitor_loop, "monitor"), (self.import_lists.loop, "import-lists")):
+            t = threading.Thread(target=target, name=name, daemon=True)
+            t.start()
+            self._threads.append(t)
         self._ensure_workers()
 
     def stop(self) -> None:
         self._stop.set()
         self._wake_worker.set()
         self._wake_monitor.set()
+        self.import_lists.wake()
         for t in self._threads:
             t.join(timeout=10)
         for src in self._sources.values():
             src.close()
         for idx in self._indexers.values():
             idx.close()
+        self.import_lists.close()
 
 
 def _release_json(r: ChapterRelease) -> dict:

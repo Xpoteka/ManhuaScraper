@@ -14,8 +14,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, forecast, indexers, sources, stats
-from .db import Chapter, DownloadState, Event, IndexState, Series, SeriesSource
+from . import __version__, forecast, indexers, lists, sources, stats
+from .db import Chapter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
+from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
 log = logging.getLogger(__name__)
@@ -244,6 +245,70 @@ class SettingsIn(BaseModel):
     fallback_indexers: list[str] | None = None
     #: Per site: {"chapters": int, "pages": int, "images_per_second": float}
     download_limits: dict[str, dict[str, float]] | None = None
+    import_lists_interval_hours: int | None = None
+
+
+class ImportListIn(BaseModel):
+    provider: str
+    settings: dict[str, str] = {}
+    name: str | None = None
+    statuses: list[str] | None = None
+    monitor: str = MonitorMode.ALL
+    kinds: list[str] = []
+    enabled: bool = True
+
+
+class ImportListPatch(BaseModel):
+    name: str | None = None
+    settings: dict[str, str] | None = None
+    statuses: list[str] | None = None
+    monitor: str | None = None
+    kinds: list[str] | None = None
+    enabled: bool | None = None
+
+
+class ImportListTest(BaseModel):
+    provider: str
+    settings: dict[str, str] = {}
+
+
+class ImportItemMatch(BaseModel):
+    indexer_id: str | None = None
+    indexer: str | None = None  # default: the main indexer
+    url: str | None = None
+
+
+class ImportItemIgnore(BaseModel):
+    ignored: bool = True
+
+
+def provider_json(cls) -> dict:
+    return {"key": cls.key, "name": cls.name, "url": cls.base_url, "description": cls.description,
+            "has_statuses": cls.has_statuses,
+            "fields": [{"name": f.name, "label": f.label, "help": f.help, "placeholder": f.placeholder,
+                        "required": f.required} for f in cls.fields]}
+
+
+def import_list_json(il: ImportList, counts: dict[str, int] | None = None) -> dict:
+    cls = lists.available().get(il.provider)
+    return {"id": il.id, "name": il.name, "provider": il.provider, "provider_name": cls.name if cls else il.provider,
+            "settings": il.settings or {}, "enabled": il.enabled, "statuses": il.statuses or [],
+            "monitor": il.monitor, "kinds": il.kinds or [], "created_at": il.created_at,
+            "last_sync_at": il.last_sync_at, "last_error": il.last_error, "counts": counts or {}}
+
+
+def import_item_json(it: ImportListItem, series_title: str | None = None) -> dict:
+    state = it.state.value
+    if it.state == ImportItemState.ADDED and it.series_id is None:
+        state = "removed"  # added once, then deleted from the library: not added again
+    cover = it.cover_url
+    if cover and urllib.parse.urlparse(cover).hostname in getattr(indexers.available().get("mangadex"),
+                                                                  "proxied_image_hosts", ()):
+        cover = _image_link("mangadex", cover)
+    return {"id": it.id, "list_id": it.list_id, "external_id": it.external_id, "title": it.title,
+            "alt_titles": it.alt_titles or [], "status": it.status, "kind": it.kind, "url": it.url,
+            "cover_url": cover, "state": state, "series_id": it.series_id, "series_title": series_title,
+            "note": it.note, "first_seen_at": it.first_seen_at, "checked_at": it.checked_at}
 
 
 def create_app(library: Library | None = None, start_background: bool = True) -> FastAPI:
@@ -566,6 +631,8 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
                 raise HTTPException(400, f"Unknown site(s): {', '.join(unknown)}")
         for k in body.fallback_indexers or []:
             _check_indexer(k)
+        if body.import_lists_interval_hours is not None and body.import_lists_interval_hours < MIN_INTERVAL_HOURS:
+            raise HTTPException(400, f"Import lists sync at most every {MIN_INTERVAL_HOURS} hour(s)")
         if body.download_limits is not None:
             unknown = [k for k in body.download_limits if k not in sources.available()]
             if unknown:
@@ -582,6 +649,134 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
                                            for k, v in lim.items()} for site, lim in body.download_limits.items()}
         lib.save_app_settings(**body.model_dump())
         return get_settings()
+
+    # ---------------------------------------------------------------- import lists
+
+    def _list_counts(session) -> dict[int, dict[str, int]]:
+        out: dict[int, dict[str, int]] = {}
+        rows = session.execute(select(ImportListItem.list_id, ImportListItem.state,
+                                      ImportListItem.series_id.is_(None), func.count())
+                               .group_by(ImportListItem.list_id, ImportListItem.state,
+                                         ImportListItem.series_id.is_(None)))
+        for lid, state, no_series, n in rows:
+            key = "removed" if state == ImportItemState.ADDED and no_series else state.value
+            c = out.setdefault(lid, {})
+            c[key] = c.get(key, 0) + n
+            c["total"] = c.get("total", 0) + n
+        return out
+
+    def _import_list(list_id: int) -> dict:
+        with lib.Session() as session:
+            il = session.get(ImportList, list_id)
+            if il is None:
+                raise HTTPException(404, "Import list not found")
+            return import_list_json(il, _list_counts(session).get(il.id))
+
+    @app.get("/api/importlists/providers")
+    def import_list_providers():
+        """The kinds of lists that can be added, with the settings each one needs."""
+        return {"providers": [provider_json(c) for c in lists.available().values()],
+                "statuses": [{"key": k, "name": lists.STATUS_NAMES[k]} for k in lists.STATUSES],
+                "default_statuses": lists.DEFAULT_STATUSES, "kinds": KINDS}
+
+    @app.get("/api/importlists")
+    def import_lists_all():
+        with lib.Session() as session:
+            counts = _list_counts(session)
+            items = [import_list_json(il, counts.get(il.id))
+                     for il in session.scalars(select(ImportList).order_by(func.lower(ImportList.name)))]
+        il_mgr = lib.import_lists
+        return {"lists": items, "syncing": il_mgr.progress, "running": il_mgr.running,
+                "interval_hours": lib.app_settings.import_lists_interval_hours,
+                "last_run": il_mgr.last_run, "next_run": il_mgr.next_run}
+
+    @app.post("/api/importlists", status_code=201)
+    def import_list_create(body: ImportListIn):
+        list_id = _run(lib.import_lists.create, body.provider, body.settings, body.name, body.statuses,
+                       body.monitor, body.kinds, body.enabled)
+        return _import_list(list_id)
+
+    @app.post("/api/importlists/test")
+    def import_list_test(body: ImportListTest):
+        """Read a list without saving it, to check the user name or link."""
+        try:
+            return lib.import_lists.test(body.provider, body.settings)
+        except lists.ListError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.post("/api/importlists/sync")
+    def import_lists_sync_all():
+        return {"started": lib.import_lists.sync_in_background()}
+
+    @app.get("/api/importlists/{list_id}")
+    def import_list_get(list_id: int):
+        return _import_list(list_id)
+
+    @app.patch("/api/importlists/{list_id}")
+    def import_list_patch(list_id: int, body: ImportListPatch):
+        _run(lib.import_lists.update, list_id, **body.model_dump())
+        return _import_list(list_id)
+
+    @app.delete("/api/importlists/{list_id}", status_code=204)
+    def import_list_delete(list_id: int):
+        _run(lib.import_lists.delete, list_id)
+
+    @app.post("/api/importlists/{list_id}/sync")
+    def import_list_sync(list_id: int):
+        _import_list(list_id)
+        return {"started": lib.import_lists.sync_in_background(list_id)}
+
+    @app.get("/api/importlists/{list_id}/items")
+    def import_list_items(list_id: int, state: str | None = None):
+        """The entries of a list and what happened to each. ``state`` filters (``removed`` = deleted series)."""
+        _import_list(list_id)
+        with lib.Session() as session:
+            q = (select(ImportListItem, Series.title).outerjoin(Series, Series.id == ImportListItem.series_id)
+                 .where(ImportListItem.list_id == list_id).order_by(func.lower(ImportListItem.title)))
+            if state == "removed":
+                q = q.where(ImportListItem.state == ImportItemState.ADDED, ImportListItem.series_id.is_(None))
+            elif state:
+                try:
+                    q = q.where(ImportListItem.state == ImportItemState(state))
+                except ValueError as exc:
+                    raise HTTPException(400, f"Unknown state: {state}") from exc
+            return [import_item_json(it, title) for it, title in session.execute(q)]
+
+    def _item_json(item_id: int) -> dict:
+        with lib.Session() as session:
+            it = session.get(ImportListItem, item_id)
+            if it is None:
+                raise HTTPException(404, "Entry not found")
+            title = session.scalar(select(Series.title).where(Series.id == it.series_id)) if it.series_id else None
+            return import_item_json(it, title)
+
+    @app.post("/api/importlists/items/{item_id}/ignore")
+    def import_item_ignore(item_id: int, body: ImportItemIgnore):
+        _run(lib.import_lists.ignore_item, item_id, body.ignored)
+        return _item_json(item_id)
+
+    @app.post("/api/importlists/items/{item_id}/retry")
+    def import_item_retry(item_id: int):
+        _run(lib.import_lists.retry_item, item_id)
+        return _item_json(item_id)
+
+    @app.post("/api/importlists/items/{item_id}/match")
+    def import_item_match(item_id: int, body: ImportItemMatch):
+        key, iid = _check_indexer(body.indexer), body.indexer_id
+        if not iid and body.url:
+            for k in ([key] if key else lib.indexer_keys()):
+                iid = lib.indexer_for(k).id_from_url(body.url)
+                if iid:
+                    key = k
+                    break
+        if not iid:
+            raise HTTPException(400, "Give an indexer id or a link to the series page")
+        _run(lib.import_lists.match_item, item_id, iid, key)
+        return _item_json(item_id)
 
     @app.post("/api/system/check-now")
     def check_now():
@@ -628,6 +823,8 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
         return {"version": __version__, "last_check": lib.last_monitor_run, "next_check": lib.next_monitor_run,
                 "checking": {"done": prog[0], "total": prog[1]} if prog else None,
                 "needs_review": review, "pending_match": pending,
+                "import_lists": {"syncing": lib.import_lists.progress, "last_run": lib.import_lists.last_run,
+                                 "next_run": lib.import_lists.next_run},
                 "downloading": lib.current.__dict__ if lib.current else None,
                 "downloads": _active(), "speed": lib.download_speed(),
                 "slowed_down": {k: sum(getattr(h, "throttled", 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())

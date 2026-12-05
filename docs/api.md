@@ -95,15 +95,35 @@ A chapter:
 
 `GET /api/series/{id}` includes `forecast`: `status` (`on_schedule`, `delayed`, `hiatus`, `ended`, `unknown`), `hiatus_source` (`indexer` or `detected`), `note`, `last_release_at`, `last_chapter`, `next_chapter`, `next_at`, `next_kind` (`known` or `estimate`), `next_source`, `confidence`, `interval_days`, `rhythm` ("every week"), `releases` (how many it is based on), `expected_at` and `overdue_days`. Chapter releases carry `free_at` when a locked chapter has a known free date.
 
+## Import lists
+
+See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`, `unmatched`, `filtered`, `ignored`, or `removed` (added, then deleted from the library).
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/importlists/providers` | The kinds of lists (`key`, `name`, `url`, `description`, `has_statuses`, `fields`: `name`, `label`, `help`, `placeholder`, `required`), the reading `statuses`, `default_statuses` and the `kinds` a list can be limited to. |
+| `GET` | `/api/importlists` | `{"lists", "syncing", "running", "interval_hours", "last_run", "next_run"}`. Each list: `id`, `name`, `provider`, `provider_name`, `settings`, `enabled`, `statuses`, `kinds`, `monitor`, `last_sync_at`, `last_error`, `counts` by entry state plus `total`. `syncing` is `{"list_id", "name", "step", "done", "total"}` while a sync runs. |
+| `POST` | `/api/importlists` | Add a list: `{"provider": "anilist", "settings": {"username": "kenny"}, "name": null, "statuses": ["reading", "planning", "completed", "paused"], "kinds": [], "monitor": "all", "enabled": true}`. 201 with the list; 400 for unknown values, a missing field or a list that is already set up. It is read at the next scheduler tick; `POST /api/importlists/{id}/sync` reads it now. |
+| `POST` | `/api/importlists/test` | `{"provider", "settings"}`: read a list without saving it. Returns `{"count", "statuses", "sample", "settings"}` (cleaned settings), 422 with a readable message when the list cannot be read. |
+| `GET` | `/api/importlists/{id}` | One list. |
+| `PATCH` | `/api/importlists/{id}` | Change any of `name`, `settings`, `statuses`, `kinds`, `monitor`, `enabled`. New settings (another user) forget the old entries; new filters look at skipped entries again. |
+| `DELETE` | `/api/importlists/{id}` | Remove a list (204). Series it added stay. |
+| `POST` | `/api/importlists/{id}/sync` | Read one list now, in the background: `{"started": false}` when a sync is already running. |
+| `POST` | `/api/importlists/sync` | Read every enabled list now. |
+| `GET` | `/api/importlists/{id}/items?state=` | The entries, A to Z: `id`, `external_id`, `title`, `alt_titles`, `status`, `kind`, `url`, `cover_url`, `state`, `series_id`, `series_title`, `note`, `first_seen_at`, `checked_at`. |
+| `POST` | `/api/importlists/items/{id}/match` | `{"indexer_id", "indexer"}` or `{"url"}` (a MangaUpdates or MangaDex link): add the entry as that series (or link it to the one already in the library). |
+| `POST` | `/api/importlists/items/{id}/ignore` | `{"ignored": true}` stops importing the entry; `false` looks at it again at the next sync. |
+| `POST` | `/api/importlists/items/{id}/retry` | Look the entry up again now; also adds back a series deleted from the library. |
+
 ## System
 
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/stats?days=30&refresh=false` | Library statistics: `series` (total, monitored, complete, `by_status`, `by_type`, needs_match), `chapters` (total, `by_state`, locked, ignored, pages), `sites` (`source`, `series` linked, chapters `downloaded`), `files` (total `size` in bytes, `average_chapter`, `missing_files`, `measured_at`, `largest` series), `disk` (`total`, `used`, `free` of the library's disk), `activity` (per day for `days` days, 7 to 365: `downloaded`, `failed`), `added` (series added per day) and the top `genres`. File sizes are cached for 10 minutes; `refresh=true` measures again. |
-| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading"}`. `checking` is `{"done", "total"}` while a check runs. Used by the container health check. |
+| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading", "import_lists"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. Used by the container health check. |
 | `POST` | `/api/system/check-now` | Check all monitored series now. |
 | `GET` | `/api/settings` | Settings plus `library_dir` and `data_dir`. |
-| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1). See [Configuration](configuration.md). |
+| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1), `fallback_indexers`, `download_limits`, `import_lists_interval_hours` (≥ 1). See [Configuration](configuration.md). |
 
 ## Examples
 

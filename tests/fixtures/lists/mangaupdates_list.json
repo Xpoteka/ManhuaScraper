@@ -1,0 +1,66 @@
+{
+ "total_hits": 3,
+ "page": 1,
+ "per_page": 100,
+ "list": {
+  "list_id": 0,
+  "title": "Reading List",
+  "description": "You are currently reading these series",
+  "type": "read",
+  "icon": null,
+  "custom": false,
+  "options": {
+   "public": true,
+   "sort": "title",
+   "show_rating": true,
+   "show_status": true,
+   "show_comment": "text",
+   "show_per_page": -1,
+   "show_latest_chapter": true
+  }
+ },
+ "results": [
+  {
+   "series_id": 72212253419,
+   "series_title": "Adamasu no Majotachi",
+   "series_url": "https://www.mangaupdates.com/series/x69b7cb/adamasu-no-majotachi",
+   "volume": 1,
+   "chapter": 35,
+   "metadata": {
+    "user_rating": null,
+    "user_comment": {
+     "comment_id": null,
+     "comment_preview": null
+    }
+   }
+  },
+  {
+   "series_id": 72857501873,
+   "series_title": "Air Gear",
+   "series_url": "https://www.mangaupdates.com/series/xgxh48h/air-gear",
+   "volume": 21,
+   "chapter": 218,
+   "metadata": {
+    "user_rating": 9,
+    "user_comment": {
+     "comment_id": null,
+     "comment_preview": null
+    }
+   }
+  },
+  {
+   "series_id": 12192626598,
+   "series_title": "Ayu Mayu",
+   "series_url": "https://www.mangaupdates.com/series/5ln6aw6/ayu-mayu",
+   "volume": 1,
+   "chapter": 1,
+   "metadata": {
+    "user_rating": null,
+    "user_comment": {
+     "comment_id": null,
+     "comment_preview": null
+    }
+   }
+  }
+ ]
+}

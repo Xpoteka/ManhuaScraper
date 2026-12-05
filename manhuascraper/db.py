@@ -192,7 +192,73 @@ class Event(Base):
     message: Mapped[str] = mapped_column(Text)
 
 
-#: Bumped whenever the tables change; see :mod:`manhuascraper.migrations`.
+class ImportItemState(str, enum.Enum):
+    NEW = "new"  # not handled yet
+    ADDED = "added"  # added to the library by this list
+    EXISTING = "existing"  # was already in the library
+    UNMATCHED = "unmatched"  # not found on the indexer; tried again later, or the user picks a match
+    FILTERED = "filtered"  # its reading state or type is not imported by this list
+    IGNORED = "ignored"  # the user chose not to import it
+
+
+class ImportList(Base):
+    """A reading list on another site (AniList, MyAnimeList ...) whose series are added to the library."""
+
+    __tablename__ = "import_lists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    provider: Mapped[str] = mapped_column(String(64))
+    #: What the provider needs to read the list (user name, list link ...). Never a password.
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    #: Reading states to import (see ``lists.STATUSES``).
+    statuses: Mapped[list[str]] = mapped_column(JSON, default=list)
+    #: How new series are added: all, future or none (``service.MonitorMode``).
+    monitor: Mapped[str] = mapped_column(String(16), default="all")
+    #: Import only these types (Manga, Manhwa, Manhua ...); empty = every comic.
+    kinds: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+    items: Mapped[list["ImportListItem"]] = relationship(
+        back_populates="import_list", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class ImportListItem(Base):
+    """One series on an import list, and what ManhuaScraper did with it.
+
+    An item stays ``added`` after the user deletes its series from the
+    library (``series_id`` becomes NULL), so the next sync does not add it
+    again, like Sonarr's import list exclusions.
+    """
+
+    __tablename__ = "import_list_items"
+    __table_args__ = (UniqueConstraint("list_id", "external_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("import_lists.id", ondelete="CASCADE"), index=True)
+    external_id: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str] = mapped_column(String(500))
+    alt_titles: Mapped[list[str]] = mapped_column(JSON, default=list)
+    status: Mapped[str | None] = mapped_column(String(32))
+    kind: Mapped[str | None] = mapped_column(String(64))
+    url: Mapped[str | None] = mapped_column(String(1000))
+    cover_url: Mapped[str | None] = mapped_column(String(1000))
+    ids: Mapped[dict] = mapped_column(JSON, default=dict)
+    state: Mapped[ImportItemState] = mapped_column(Enum(ImportItemState), default=ImportItemState.NEW, index=True)
+    series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id", ondelete="SET NULL"), index=True)
+    note: Mapped[str | None] = mapped_column(Text)  # why it is unmatched, best guess ...
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    import_list: Mapped[ImportList] = relationship(back_populates="items")
+
+
+#: Bumped whenever existing tables change; see :mod:`manhuascraper.migrations`.
+#: New tables (import lists in 0.8.0) are created at start-up and need no bump.
 SCHEMA_VERSION = 1
 
 

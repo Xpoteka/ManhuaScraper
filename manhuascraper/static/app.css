@@ -762,3 +762,43 @@ svg.i.flip { transform: scaleX(-1); }
   .watch .watch-note { display: block; }
   .page-head .muted.small { display: none; }
 }
+
+/* ---------------------------------------------------------------- import lists */
+.list-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.list-cards .card { margin: 0; color: var(--text); display: block; }
+.list-card:hover { text-decoration: none; border-color: var(--border-strong); }
+.list-card.off { opacity: .6; }
+.list-card .card-head h3 { flex: 1; min-width: 0; }
+.list-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 0 6px; font-size: 13px; color: var(--muted); }
+.list-counts b { color: var(--text); }
+.list-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; padding: 0 0 12px; }
+.warn-text, .list-counts .warn-text b { color: var(--warn); }
+.list-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 14px; }
+.list-head h1 { margin: 0 0 4px; font-size: 22px; }
+table.list.items td { vertical-align: middle; }
+.provider-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.provider-pick button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); cursor: pointer; }
+.provider-pick button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.check-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.check-chips label { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 999px; cursor: pointer; font-size: 13px; }
+.check-chips label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.modal .field.row { flex-direction: row; align-items: center; gap: 8px; }
+.modal .field small { font-size: 12px; }
+.test-out { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 13px; }
+.test-out.ok { background: rgba(34, 197, 94, .12); }
+.test-out.ok > svg { color: var(--ok); }
+.test-out.bad { background: rgba(239, 68, 68, .12); color: var(--err); }
+
+@media (max-width: 720px) {
+  table.list.items td.act { white-space: normal; width: 1%; }
+  table.list.items td.act .btn { display: block; width: 100%; margin: 3px 0; }
+  table.list.items .poster-cell { gap: 8px; }
+  .list-head h1 { font-size: 19px; }
+}
+/* The series column takes what is left and long titles are cut, so the buttons always fit. */
+table.list.items td:first-child { max-width: 0; width: 60%; }
+table.list.items .poster-cell > span { min-width: 0; overflow: hidden; }
+@media (max-width: 720px) {
+  table.list.items .poster-cell img, table.list.items .poster-cell .cover-fallback { display: none; }
+  table.list.items .poster-cell .ellipsis { white-space: normal; overflow-wrap: anywhere; }
+}
