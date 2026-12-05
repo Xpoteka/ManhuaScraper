@@ -173,6 +173,19 @@ def test_hidden_adult_series_disappear_everywhere(client, library, two_series):
     assert any(e["series_id"] == adult for e in client.get("/api/calendar").json()["entries"])
 
 
+def test_filters_use_the_adult_flag_and_skip_hidden_series(client, two_series):
+    adult, normal = two_series
+    cond = [{"key": "adult", "type": "equal", "value": [True]}]
+    fid = client.post("/api/customfilter", json={"type": "series", "label": "18+", "filters": cond}).json()["id"]
+    assert [s["id"] for s in client.get("/api/series", params={"filter": fid}).json()] == [adult]
+    info = client.get("/api/filters").json()
+    assert info["total"] == 2 and info["counts"][str(fid)] == 1
+    hide(client)
+    assert client.get("/api/series", params={"filter": fid}).json() == []
+    info = client.get("/api/filters").json()
+    assert info["total"] == 1 and str(fid) not in info["counts"]
+
+
 def test_hiding_does_not_stop_downloads(client, library, two_series):
     adult, _ = two_series
     hide(client)
