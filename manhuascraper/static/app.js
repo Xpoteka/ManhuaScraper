@@ -47,6 +47,8 @@ const ICONS = {
   book: '<path d="M2 5c3-1.5 6-1.5 10 1 4-2.5 7-2.5 10-1v14c-3-1.5-6-1.5-10 1-4-2.5-7-2.5-10-1z"/><path d="M12 6v14"/>',
   checks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  week: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M9 9v11M15 9v11"/>',
+  day: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M5 9h14M9 13h6M9 16.5h4"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 const hydrateIcons = (root = document) => $$("[data-icon]", root).forEach(el => { el.outerHTML = icon(el.dataset.icon); });
@@ -1951,6 +1953,7 @@ function forecastText(fc) {
   return `<span class="muted">Not enough releases to estimate</span>`;
 }
 
+const CAL_VIEWS = [["month", "grid", "Month"], ["week", "week", "Week"], ["day", "day", "Day"], ["agenda", "table", "Agenda"]];
 let calAnchor = null; // the day the calendar shows (month view: its month; agenda: from this day)
 
 async function calendarPage() {
@@ -1964,8 +1967,11 @@ async function calendarPage() {
   let selected = null; // selected day in the month view
   let data = null, showAllWatch = false;
 
+  if (!CAL_VIEWS.some(([k]) => k === ui.calView)) ui.calView = "month";
   const range = () => {
     if (ui.calView === "agenda") return [addDays(calAnchor, -1), addDays(calAnchor, 35)];
+    if (ui.calView === "week") return [mondayOf(calAnchor), addDays(mondayOf(calAnchor), 7)];
+    if (ui.calView === "day") return [startOfDay(calAnchor), addDays(startOfDay(calAnchor), 1)];
     const first = new Date(calAnchor.getFullYear(), calAnchor.getMonth(), 1);
     const start = mondayOf(first);
     const last = new Date(calAnchor.getFullYear(), calAnchor.getMonth() + 1, 0);
@@ -1980,6 +1986,11 @@ async function calendarPage() {
   };
   const title = () => {
     if (ui.calView === "month") return calAnchor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    if (ui.calView === "day") return calAnchor.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    if (ui.calView === "week") {
+      const a = mondayOf(calAnchor), b = addDays(a, 6);
+      return `${a.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${b.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+    }
     const [a, b] = range();
     return `${addDays(a, 1).toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${addDays(b, -1).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
   };
@@ -2019,8 +2030,49 @@ async function calendarPage() {
     }
     const sel = selected && days[selected];
     return `<div class="cal-month" role="grid" aria-label="${esc(title())}">${heads.map(h => `<div class="cal-head" role="columnheader">${esc(h)}</div>`).join("")}${cells}</div>
-      ${selected ? `<div class="card cal-day"><div class="card-head"><h3>${esc(dayName(new Date(selected + "T00:00")))}</h3><span class="spacer" style="flex:1"></span><button class="btn small ghost" id="calClose">${icon("x")}</button></div>
+      ${selected ? `<div class="card cal-day"><div class="card-head"><h3>${esc(dayName(new Date(selected + "T00:00")))}</h3><span class="spacer" style="flex:1"></span><button class="btn small ghost" data-openday="${selected}">Open day</button><button class="btn small ghost" id="calClose" aria-label="Close">${icon("x")}</button></div>
         <div class="cal-list">${sel ? sel.map(row).join("") : `<p class="muted" style="padding:6px 18px">Nothing on this day.</p>`}</div></div>` : ""}`;
+  };
+
+  // Series that owe a chapter: shown on top of today's Day view.
+  const lateNow = () => data.watch.filter(w => w.status === "delayed" && (!ui.calMonitored || w.monitored) && ui.calEstimates)
+    .map(w => ({ series_id: w.series_id, title: w.title, monitored: w.monitored, kind: "late", at: w.expected_at,
+      numbers: [w.next_chapter], confidence: w.confidence || "low", overdue_days: w.overdue_days || 0 }));
+
+  const renderWeek = days => {
+    const [start] = range();
+    const today = dayKey(new Date());
+    let cols = "";
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(start, i), k = dayKey(d), list = days[k] || [];
+      cols += `<section class="cal-wday ${k === today ? "today" : ""}" aria-label="${esc(dayName(d))}">
+        <button class="cal-wday-head" data-openday="${k}" title="Open this day">
+          <span class="wd">${esc(d.toLocaleDateString(undefined, { weekday: "short" }))}</span><span class="dn">${d.getDate()}</span>
+          <span class="wn">${list.length ? `${list.length} ${list.length === 1 ? "entry" : "entries"}` : ""}</span></button>
+        <div class="cal-wday-body">${list.length ? list.map(row).join("") : `<p class="cal-none">Nothing</p>`}</div></section>`;
+    }
+    return `<div class="cal-week">${cols}</div>`;
+  };
+
+  const renderDay = days => {
+    const k = dayKey(calAnchor);
+    const isToday = k === dayKey(new Date());
+    const list = days[k] || [];
+    const late = isToday ? lateNow().filter(l => !list.some(e => e.kind === "late" && e.series_id === l.series_id)) : [];
+    const groups = [
+      ["Late", late.concat(list.filter(e => e.kind === "late")), "late-group"],
+      ["Known dates", list.filter(e => e.kind === "known"), ""],
+      ["Came out", list.filter(e => e.kind === "released"), ""],
+      ["Estimated", list.filter(e => e.kind === "estimate"), ""],
+    ].filter(([, l]) => l.length);
+    if (!groups.length) return emptyState("clock", isToday ? "Nothing today" : "Nothing on this day", "No releases, known dates or estimates.");
+    const withTime = e => {
+      const r = row(e);
+      return e.kind === "known" || e.kind === "released"
+        ? r.replace('<span class="side">', `<span class="side"><span class="small muted">${esc(fmtTime(parseDate(e.at)))}</span>`) : r;
+    };
+    return groups.map(([h, l, cls]) => `<div class="cal-group ${cls}"><h2 class="section">${h} <span class="count">${l.length}</span></h2>
+      <div class="card cal-list">${l.map(withTime).join("")}</div></div>`).join("");
   };
 
   const renderAgenda = days => {
@@ -2046,11 +2098,13 @@ async function calendarPage() {
     return `<div class="card watch"><div class="card-head"><h3>Delayed and on hiatus</h3><span class="muted small">${list.length} series</span></div>
       <table class="list"><tbody>${shown.map(w => {
         const [cls, label] = watchLabel(w);
-        return `<tr><td><a class="poster-cell" href="#/series/${w.series_id}">${cover(`/api/series/${w.series_id}/cover`, w.title)}<span>${esc(w.title)}
+        const last = `${w.last_chapter != null ? `Ch. ${num(w.last_chapter)} · ` : ""}${w.last_release_at ? ago(w.last_release_at) : "no dates"}`;
+        return `<tr><td><a class="poster-cell" href="#/series/${w.series_id}">${cover(`/api/series/${w.series_id}/cover`, w.title)}<span class="watch-main">${esc(w.title)}
+            <span class="show-sm watch-sub"><span class="pill ${cls}">${label}</span> <span class="small muted">${esc(last)}</span></span>
             <span class="small muted show-sm watch-note">${esc(w.note || "")}</span></span></a></td>
-          <td class="nowrap"><span class="pill ${cls}" title="${esc(w.hiatus_source === "indexer" ? "Your metadata source lists this series as on hiatus" : w.status === "delayed" ? "Later than usual" : "Much later than usual")}">${label}</span></td>
+          <td class="nowrap hide-sm"><span class="pill ${cls}" title="${esc(w.hiatus_source === "indexer" ? "Your metadata source lists this series as on hiatus" : w.status === "delayed" ? "Later than usual" : "Much later than usual")}">${label}</span></td>
           <td class="hide-sm muted small">${esc(w.note || (w.hiatus_source === "indexer" ? "Listed as on hiatus" : ""))}</td>
-          <td class="act muted small nowrap" title="${esc(fmtDate(w.last_release_at, true))}">${w.last_chapter != null ? `Ch. ${num(w.last_chapter)} · ` : ""}${w.last_release_at ? ago(w.last_release_at) : "no dates"}</td></tr>`;
+          <td class="act muted small nowrap hide-sm" title="${esc(fmtDate(w.last_release_at, true))}">${esc(last)}</td></tr>`;
       }).join("")}</tbody></table>
       ${list.length > shown.length ? `<div class="card-body"><button class="link-btn" id="watchAll">Show all ${list.length}</button></div>` : ""}</div>`;
   };
@@ -2068,7 +2122,7 @@ async function calendarPage() {
         <span><i class="known"></i>Known date</span><span><i class="estimate"></i>Estimate</span><span><i class="late"></i>Late</span>
         <span class="spacer"></span><span class="muted cal-summary">${summary}</span>
       </div>
-      ${ui.calView === "month" ? renderMonth(days) : renderAgenda(days)}
+      ${({ month: renderMonth, week: renderWeek, day: renderDay, agenda: renderAgenda })[ui.calView](days)}
       ${renderWatch()}`;
   };
 
@@ -2088,8 +2142,8 @@ async function calendarPage() {
       <button class="tbtn" id="calNext" aria-label="Next">${icon("chevron")}Next</button>
       <div class="spacer"></div>
       <div class="seg" role="group" aria-label="View">
-        ${[["month", "grid", "Month"], ["agenda", "table", "Agenda"]].map(([k, ic, l]) =>
-          `<button data-calview="${k}" class="${ui.calView === k ? "on" : ""}" aria-pressed="${ui.calView === k}">${icon(ic)}<span class="hide-sm">${l}</span></button>`).join("")}
+        ${CAL_VIEWS.map(([k, ic, l]) =>
+          `<button data-calview="${k}" class="${ui.calView === k ? "on" : ""}" aria-pressed="${ui.calView === k}" title="${l}" aria-label="${l}">${icon(ic)}<span class="hide-sm">${l}</span></button>`).join("")}
       </div>
       <div class="sep"></div>
       <details class="menu" id="calOpts"><summary class="tbtn">${icon("filter")}Options</summary>
@@ -2105,22 +2159,31 @@ async function calendarPage() {
     </div>`;
 
   const move = dir => {
-    calAnchor = ui.calView === "month" ? new Date(calAnchor.getFullYear(), calAnchor.getMonth() + dir, 1) : addDays(calAnchor, 35 * dir);
+    const step = { week: 7, day: 1, agenda: 35 }[ui.calView];
+    calAnchor = ui.calView === "month" ? new Date(calAnchor.getFullYear(), calAnchor.getMonth() + dir, 1) : addDays(calAnchor, step * dir);
     selected = null;
     load();
   };
   $("#calPrev").onclick = () => move(-1);
   $("#calNext").onclick = () => move(1);
   $("#calToday").onclick = () => { calAnchor = startOfDay(new Date()); selected = ui.calView === "month" ? dayKey(calAnchor) : null; load(); };
+  const setView = (v, anchor) => {
+    const [a, b] = range();
+    ui.calView = v; saveUi();
+    $$("[data-calview]").forEach(x => { const on = x.dataset.calview === v; x.classList.toggle("on", on); x.setAttribute("aria-pressed", String(on)); });
+    const today = startOfDay(new Date());
+    // Keep today when it is on screen, else the day the old view was showing.
+    if (anchor) calAnchor = anchor;
+    else if (today >= a && today < b) calAnchor = today;
+    selected = null;
+    window.scrollTo(0, 0);
+    return load();
+  };
   view.onclick = e => {
     const v = e.target.closest("[data-calview]");
-    if (v) {
-      ui.calView = v.dataset.calview; saveUi();
-      $$("[data-calview]").forEach(b => { b.classList.toggle("on", b === v); b.setAttribute("aria-pressed", String(b === v)); });
-      if (ui.calView === "agenda" && calAnchor.getDate() === 1) calAnchor = startOfDay(new Date());
-      selected = null;
-      return load();
-    }
+    if (v) return setView(v.dataset.calview);
+    const od = e.target.closest("[data-openday]");
+    if (od) return setView("day", new Date(od.dataset.openday + "T00:00"));
     const o = e.target.closest("[data-opt]");
     if (o) {
       ui[o.dataset.opt] = !ui[o.dataset.opt]; saveUi();

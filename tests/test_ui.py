@@ -474,6 +474,38 @@ def test_browser_calendar(live_server, viewport):
         page.click("#calToday")
         page.wait_for_function("t => document.querySelector('#calTitle').textContent === t", arg=title)
 
+        # Week view: seven days, today marked; a day header opens the Day view.
+        page.click("[data-calview=week]")
+        page.wait_for_selector(".cal-week")
+        assert page.locator(".cal-wday").count() == 7
+        assert page.locator(".cal-wday.today").count() == 1
+        assert page.locator(".cal-wday .cal-row.estimate").count() > 0
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "week view too wide"
+        shot(page, viewport, "calendar-week")
+        week_title = page.locator("#calTitle").inner_text()
+        page.click("#calNext")
+        page.wait_for_function("t => document.querySelector('#calTitle').textContent !== t", arg=week_title)
+        page.click("#calToday")
+        page.wait_for_function("t => document.querySelector('#calTitle').textContent === t", arg=week_title)
+        page.click(".cal-wday.today .cal-wday-head")
+        page.wait_for_selector("[data-calview=day].on")
+        # Day view: today's releases grouped, with their time; Next moves one day.
+        page.wait_for_selector(".cal-group h2:has-text('Came out')")
+        assert page.locator(".cal-row.rel-missing, .cal-row.rel-done").count() == 2
+        shot(page, viewport, "calendar-day")
+        day_title = page.locator("#calTitle").inner_text()
+        page.click("#calNext")
+        page.wait_for_function("t => document.querySelector('#calTitle').textContent !== t", arg=day_title)
+        page.wait_for_selector(".cal-group h2:has-text('Estimated')")
+        assert page.locator(".cal-row.estimate").count() == 2
+        page.click("#calToday")
+        page.wait_for_function("t => document.querySelector('#calTitle').textContent === t", arg=day_title)
+        page.click("[data-calview=month]")
+        page.wait_for_selector(".cal-month")
+        page.click(".cal-cell.today .cal-date")
+        page.click(".cal-day [data-openday]")
+        page.wait_for_function("t => document.querySelector('#calTitle').textContent === t", arg=day_title)
+
         # iCal subscription address.
         page.click("#calIcal")
         page.wait_for_selector("#icalUrl")
