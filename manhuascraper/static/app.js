@@ -46,6 +46,7 @@ const ICONS = {
   save: '<path d="M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h7M8 21v-7h8v7"/>',
   book: '<path d="M2 5c3-1.5 6-1.5 10 1 4-2.5 7-2.5 10-1v14c-3-1.5-6-1.5-10 1-4-2.5-7-2.5-10-1z"/><path d="M12 6v14"/>',
   checks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 const hydrateIcons = (root = document) => $$("[data-icon]", root).forEach(el => { el.outerHTML = icon(el.dataset.icon); });
@@ -188,6 +189,7 @@ let routeToken = 0;
 const routes = [
   [/^\/?$/, libraryPage, "series"],
   [/^\/add$/, addPage, "add"],
+  [/^\/calendar$/, calendarPage, "calendar"],
   [/^\/series\/(\d+)$/, seriesPage, "series"],
   [/^\/activity\/?(queue)?$/, queuePage, "queue"],
   [/^\/activity\/history$/, historyPage, "history"],
@@ -212,7 +214,7 @@ async function route() {
   const [pathname] = path.split("?");
   closeSidebar();
   closeSearch();
-  view.onclick = view.onchange = null;
+  view.onclick = view.onchange = view.onkeydown = null;
   libFilterHook = null;
   for (const [re, fn, nav] of routes) {
     const m = pathname.match(re);
@@ -646,7 +648,9 @@ async function seriesPage(id) {
             <div class="chips"><span class="pill ${s.status}">${esc(s.status)}</span>
               ${s.type ? `<span class="pill source plain">${esc(s.type)}</span>` : ""}
               <button class="pill ${icls} pill-btn" id="pickIndex" title="${s.index_state === "linked" ? `Details from ${esc(s.indexer_name)}` : s.index_state === "none" ? "Details from the download site" : "No metadata match yet"}. Click to change.">${esc(s.index_state === "linked" && s.indexer !== indexer.key ? `Matched · ${s.indexer_name}` : ilabel)}</button>
-              ${s.monitored ? `<span class="pill ok plain">Monitored</span>` : `<span class="pill plain">Unmonitored</span>`}</div>
+              ${s.monitored ? `<span class="pill ok plain">Monitored</span>` : `<span class="pill plain">Unmonitored</span>`}
+              ${s.forecast?.status === "delayed" ? `<a class="pill warning" href="#/calendar" title="${esc(s.forecast.note || "")}">Delayed</a>` : ""}
+              ${s.forecast?.status === "hiatus" && s.forecast.hiatus_source === "detected" && s.status !== "hiatus" ? `<a class="pill hiatus" href="#/calendar" title="${esc(s.forecast.note || "")}">Probably on hiatus</a>` : ""}</div>
             ${progressBar(have, downloadable.length, st.cls)}
           </div>
           ${s.index_state === "review" ? `<div class="notice warning">${icon("alert")}<span>ManhuaScraper could not tell which ${esc(indexerNames(indexer).join(" or "))} entry this is. <button class="link-btn" id="pickIndex2">Pick the right one</button>, or <button class="link-btn" id="useSite">keep the details from ${esc(sitesLabel(s))}</button> if it is not listed there.</span></div>` : ""}
@@ -656,6 +660,8 @@ async function seriesPage(id) {
             <div><b>Chapters</b><span>${s.chapters.length}${locked ? ` (${locked} locked)` : ""}${s.latest_chapter ? ` <span class="muted">· ${esc(s.indexer_name || indexer.name)}: ${num(s.latest_chapter)}</span>` : ""}</span></div>
             ${s.year ? `<div><b>Year</b><span>${esc(s.year)}</span></div>` : ""}
             ${latest ? `<div><b>Latest</b><span>Ch. ${num(latest.number)} · ${ago(latest.published_at)}</span></div>` : ""}
+            ${s.forecast && s.forecast.status !== "ended" ? `<div><b>Next</b><span title="${esc(s.forecast.note || (s.forecast.rhythm ? `Usually ${s.forecast.rhythm}, from ${s.forecast.releases} releases` : ""))}">${forecastText(s.forecast)}</span></div>` : ""}
+            ${s.forecast?.rhythm ? `<div><b>Releases</b><span>${esc(s.forecast.rhythm[0].toUpperCase() + s.forecast.rhythm.slice(1))}</span></div>` : ""}
             <div><b>Sites</b><span>${esc(sitesLabel(s))}</span></div>
             <div><b>Last checked</b><span>${ago(s.last_checked_at)}</span></div>
             <div><b>Folder</b><span>${esc(s.folder || "")}</span></div>
@@ -1582,6 +1588,284 @@ async function statsPage(daysArg) {
   $("#rf").onclick = () => draw();
   await draw();
   every(60000, () => location.hash === hash && draw());
+}
+
+// ================================================================== calendar
+
+const CAL_KIND = {
+  released: "Released",
+  known: "Free on the site",
+  estimate: "Estimate",
+  late: "Late",
+};
+const CONF_LABEL = { high: "High confidence", medium: "Medium confidence", low: "Low confidence" };
+const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const startOfDay = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const mondayOf = d => addDays(startOfDay(d), -((d.getDay() + 6) % 7));
+const fmtTime = d => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** "Ch. 12", "Ch. 12–14", or "Ch. 3, 7 (2)" for a gap. */
+function chLabel(numbers) {
+  if (!numbers?.length) return "";
+  if (numbers.length === 1) return `Ch. ${num(numbers[0])}`;
+  const a = numbers[0], b = numbers[numbers.length - 1];
+  return b - a === numbers.length - 1 ? `Ch. ${num(a)}–${num(b)}` : `Ch. ${num(a)}–${num(b)} (${numbers.length})`;
+}
+
+/** What a calendar entry looks like: CSS class, short text, longer explanation. */
+function calEntry(e) {
+  const at = parseDate(e.at);
+  const ch = chLabel(e.numbers);
+  if (e.kind === "released") {
+    const want = e.numbers.length - (e.locked || 0) - (e.ignored || 0);
+    const done = want > 0 && e.downloaded >= want;
+    const cls = done ? "rel-done" : e.locked >= e.numbers.length ? "rel-locked" : !e.monitored ? "rel-off" : "rel-missing";
+    const state = done ? "downloaded" : e.locked >= e.numbers.length ? "locked on the site" : `${e.downloaded} of ${want} downloaded`;
+    return { cls, ch, tip: `${e.title} · ${ch} · out ${fmtDate(e.at, true)} · ${state}`, badge: done ? "Downloaded" : e.locked >= e.numbers.length ? "Locked" : e.monitored ? "Missing" : "Not monitored" };
+  }
+  if (e.kind === "known") {
+    return { cls: "known", ch, time: fmtTime(at), badge: `Free at ${fmtTime(at)}`,
+      tip: `${e.title} · ${ch} · free${e.source ? ` on ${sourceName(e.source)}` : ""} at ${fmtDate(e.at, true)} (known date)` };
+  }
+  if (e.kind === "late") {
+    return { cls: `late conf-${e.confidence}`, ch, badge: `Late · ${Math.round(e.overdue_days)} d`,
+      tip: `${e.title} · ${ch} · expected around ${fmtDate(e.at)}, ${Math.round(e.overdue_days)} days late` };
+  }
+  return { cls: `estimate conf-${e.confidence}`, ch: `~${ch}`, badge: e.due ? "Due" : CONF_LABEL[e.confidence],
+    tip: `${e.title} · ${ch} · estimated around ${fmtDate(e.at)} from past releases (${CONF_LABEL[e.confidence].toLowerCase()})${e.due ? ", due now" : ""}` };
+}
+
+const confDots = c => `<span class="conf-dots conf-${c}" title="${esc(CONF_LABEL[c] || "")}" aria-label="${esc(CONF_LABEL[c] || "")}"><i></i><i></i><i></i></span>`;
+
+function watchLabel(w) {
+  if (w.status === "delayed") return ["warning", "Delayed"];
+  if (w.hiatus_source === "indexer") return ["hiatus", "On hiatus"];
+  return ["hiatus", "Probably on hiatus"];
+}
+
+function forecastText(fc) {
+  if (!fc) return "";
+  if (fc.next_kind === "known") return `Ch. ${num(fc.next_chapter)} · free ${fmtDate(fc.next_at, true)}${fc.next_source ? ` on ${esc(sourceName(fc.next_source))}` : ""}`;
+  if (fc.status === "delayed") return `<span class="lvl-warning">Late</span> · Ch. ${num(fc.next_chapter)} expected ${ago(fc.expected_at)}`;
+  if (fc.status === "hiatus") return `<span class="lvl-warning">${fc.hiatus_source === "indexer" ? "On hiatus" : "Probably on hiatus"}</span>`;
+  if (fc.next_kind === "estimate") return `~Ch. ${num(fc.next_chapter)} · around ${fmtDate(fc.next_at)} ${confDots(fc.confidence)}`;
+  if (fc.status === "ended") return "No more chapters expected";
+  return `<span class="muted">Not enough releases to estimate</span>`;
+}
+
+let calAnchor = null; // the day the calendar shows (month view: its month; agenda: from this day)
+
+async function calendarPage() {
+  const hash = location.hash;
+  await getSources();
+  if (!ui.calView) ui.calView = innerWidth <= 720 ? "agenda" : "month";
+  if (ui.calMonitored == null) ui.calMonitored = false;
+  if (ui.calReleased == null) ui.calReleased = true;
+  if (ui.calEstimates == null) ui.calEstimates = true;
+  calAnchor = calAnchor || startOfDay(new Date());
+  let selected = null; // selected day in the month view
+  let data = null, showAllWatch = false;
+
+  const range = () => {
+    if (ui.calView === "agenda") return [addDays(calAnchor, -1), addDays(calAnchor, 35)];
+    const first = new Date(calAnchor.getFullYear(), calAnchor.getMonth(), 1);
+    const start = mondayOf(first);
+    const last = new Date(calAnchor.getFullYear(), calAnchor.getMonth() + 1, 0);
+    return [start, addDays(mondayOf(last), 7)];
+  };
+  const visible = e => (!ui.calMonitored || e.monitored) && (ui.calReleased || e.kind !== "released")
+    && (ui.calEstimates || (e.kind !== "estimate" && e.kind !== "late"));
+  const byDay = () => {
+    const out = {};
+    for (const e of data.entries.filter(visible)) (out[dayKey(parseDate(e.at))] ||= []).push(e);
+    return out;
+  };
+  const title = () => {
+    if (ui.calView === "month") return calAnchor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    const [a, b] = range();
+    return `${addDays(a, 1).toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${addDays(b, -1).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+  };
+  const chip = e => {
+    const v = calEntry(e);
+    return `<a class="cal-ev ${v.cls}" href="#/series/${e.series_id}" title="${esc(v.tip)}"><span class="t">${esc(e.title)}</span><span class="c">${esc(v.ch)}${v.time ? ` · ${esc(v.time)}` : ""}</span></a>`;
+  };
+  const row = e => {
+    const v = calEntry(e);
+    const conf = e.kind === "estimate" || e.kind === "late" ? confDots(e.confidence) : "";
+    return `<a class="cal-row ${v.cls}" href="#/series/${e.series_id}" title="${esc(v.tip)}">
+      <span class="poster-cell">${cover(`/api/series/${e.series_id}/cover`, e.title)}</span>
+      <span class="main"><span class="t">${esc(e.title)}</span><span class="c">${esc(v.ch)}${e.kind === "known" && e.source ? ` · ${esc(sourceName(e.source))}` : ""}</span></span>
+      <span class="side"><span class="cal-badge ${v.cls}">${esc(v.badge)}</span>${conf}</span></a>`;
+  };
+  const dayName = d => {
+    const t = startOfDay(new Date());
+    const diff = Math.round((d - t) / 86400000);
+    const base = d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    return diff === 0 ? `Today · ${base}` : diff === 1 ? `Tomorrow · ${base}` : diff === -1 ? `Yesterday · ${base}` : base;
+  };
+
+  const renderMonth = days => {
+    const [start, end] = range();
+    const today = dayKey(new Date());
+    const heads = [...Array(7)].map((_, i) => addDays(start, i).toLocaleDateString(undefined, { weekday: "short" }));
+    let cells = "";
+    for (let d = start; d < end; d = addDays(d, 1)) {
+      const k = dayKey(d), list = days[k] || [];
+      const other = d.getMonth() !== calAnchor.getMonth();
+      const max = 4;
+      cells += `<div class="cal-cell ${other ? "other" : ""} ${k === today ? "today" : ""} ${k === selected ? "sel" : ""}" data-day="${k}" role="gridcell" tabindex="0" aria-label="${esc(d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}: ${list.length} entries">
+        <div class="cal-date">${d.getDate()}</div>
+        <div class="cal-evs">${list.slice(0, max).map(chip).join("")}${list.length > max ? `<button class="cal-more" data-day="${k}">+${list.length - max} more</button>` : ""}</div>
+        <div class="cal-dots">${list.slice(0, 6).map(e => `<i class="${calEntry(e).cls}"></i>`).join("")}${list.length > 6 ? `<b>+${list.length - 6}</b>` : ""}</div>
+      </div>`;
+    }
+    const sel = selected && days[selected];
+    return `<div class="cal-month" role="grid" aria-label="${esc(title())}">${heads.map(h => `<div class="cal-head" role="columnheader">${esc(h)}</div>`).join("")}${cells}</div>
+      ${selected ? `<div class="card cal-day"><div class="card-head"><h3>${esc(dayName(new Date(selected + "T00:00")))}</h3><span class="spacer" style="flex:1"></span><button class="btn small ghost" id="calClose">${icon("x")}</button></div>
+        <div class="cal-list">${sel ? sel.map(row).join("") : `<p class="muted" style="padding:6px 18px">Nothing on this day.</p>`}</div></div>` : ""}`;
+  };
+
+  const renderAgenda = days => {
+    const [start, end] = range();
+    const today = startOfDay(new Date());
+    const late = data.entries.filter(e => e.kind === "late" && visible(e));
+    let out = "";
+    if (late.length && calAnchor <= today) {
+      out += `<div class="cal-group late-group"><h2 class="section">Late</h2><div class="card cal-list">${late.map(row).join("")}</div></div>`;
+    }
+    for (let d = addDays(start, 1); d < end; d = addDays(d, 1)) {
+      const list = (days[dayKey(d)] || []).filter(e => e.kind !== "late");
+      if (!list.length) continue;
+      out += `<div class="cal-group"><h2 class="section">${esc(dayName(d))}</h2><div class="card cal-list">${list.map(row).join("")}</div></div>`;
+    }
+    return out || emptyState("clock", "Nothing in these weeks", "No releases, known dates or estimates. Series need a few dated chapters before ManhuaScraper can estimate the next one.");
+  };
+
+  const renderWatch = () => {
+    const list = data.watch.filter(w => !ui.calMonitored || w.monitored);
+    if (!list.length) return "";
+    const shown = showAllWatch ? list : list.slice(0, 8);
+    return `<div class="card watch"><div class="card-head"><h3>Delayed and on hiatus</h3><span class="muted small">${list.length} series</span></div>
+      <table class="list"><tbody>${shown.map(w => {
+        const [cls, label] = watchLabel(w);
+        return `<tr><td><a class="poster-cell" href="#/series/${w.series_id}">${cover(`/api/series/${w.series_id}/cover`, w.title)}<span>${esc(w.title)}
+            <span class="small muted show-sm watch-note">${esc(w.note || "")}</span></span></a></td>
+          <td class="nowrap"><span class="pill ${cls}" title="${esc(w.hiatus_source === "indexer" ? "Your metadata source lists this series as on hiatus" : w.status === "delayed" ? "Later than usual" : "Much later than usual")}">${label}</span></td>
+          <td class="hide-sm muted small">${esc(w.note || (w.hiatus_source === "indexer" ? "Listed as on hiatus" : ""))}</td>
+          <td class="act muted small nowrap" title="${esc(fmtDate(w.last_release_at, true))}">${w.last_chapter != null ? `Ch. ${num(w.last_chapter)} · ` : ""}${w.last_release_at ? ago(w.last_release_at) : "no dates"}</td></tr>`;
+      }).join("")}</tbody></table>
+      ${list.length > shown.length ? `<div class="card-body"><button class="link-btn" id="watchAll">Show all ${list.length}</button></div>` : ""}</div>`;
+  };
+
+  const render = () => {
+    if (!data) return;
+    const days = byDay();
+    const c = data.counts || {};
+    const summary = [["on_schedule", "on schedule"], ["delayed", "delayed"], ["hiatus", "on hiatus"], ["unknown", "not enough history"], ["ended", "finished"]]
+      .filter(([k]) => c[k]).map(([k, l]) => `<span class="sum-${k}">${fmtNum(c[k])} ${l}</span>`).join(" · ");
+    $("#calTitle").textContent = title();
+    $("#cal").innerHTML = `
+      <div class="cal-legend legend small">
+        <span><i class="rel-done"></i>Downloaded</span><span><i class="rel-missing"></i>Out, not downloaded</span>
+        <span><i class="known"></i>Known date</span><span><i class="estimate"></i>Estimate</span><span><i class="late"></i>Late</span>
+        <span class="spacer"></span><span class="muted cal-summary">${summary}</span>
+      </div>
+      ${ui.calView === "month" ? renderMonth(days) : renderAgenda(days)}
+      ${renderWatch()}`;
+  };
+
+  const load = async () => {
+    const [a, b] = range();
+    const d = await api(`/calendar?start=${encodeURIComponent(a.toISOString())}&end=${encodeURIComponent(b.toISOString())}`);
+    if (location.hash !== hash) return;
+    data = d;
+    render();
+  };
+
+  const optItem = (key, label) => `<button data-opt="${key}"><span class="check">${ui[key] ? icon("check") : ""}</span>${label}</button>`;
+  view.innerHTML = `
+    <div class="toolbar">
+      <button class="tbtn" id="calPrev" aria-label="Previous">${icon("chevron", "flip")}Previous</button>
+      <button class="tbtn" id="calToday">${icon("clock")}Today</button>
+      <button class="tbtn" id="calNext" aria-label="Next">${icon("chevron")}Next</button>
+      <div class="spacer"></div>
+      <div class="seg" role="group" aria-label="View">
+        ${[["month", "grid", "Month"], ["agenda", "table", "Agenda"]].map(([k, ic, l]) =>
+          `<button data-calview="${k}" class="${ui.calView === k ? "on" : ""}" aria-pressed="${ui.calView === k}">${icon(ic)}<span class="hide-sm">${l}</span></button>`).join("")}
+      </div>
+      <div class="sep"></div>
+      <details class="menu" id="calOpts"><summary class="tbtn">${icon("filter")}Options</summary>
+        <div class="menu-pop"><div class="label">Show</div>
+          ${optItem("calMonitored", "Monitored series only")}${optItem("calReleased", "Chapters that came out")}${optItem("calEstimates", "Estimates")}
+        </div></details>
+      <button class="tbtn" id="calIcal">${icon("calendar")}iCal</button>
+    </div>
+    <div class="page">
+      <div class="page-head"><h1 id="calTitle"></h1>
+        <span class="muted small">Estimates come from each series' past releases. Known dates come from the sites (early access ending).</span></div>
+      <div id="cal"><div class="loading"><span class="spinner"></span></div></div>
+    </div>`;
+
+  const move = dir => {
+    calAnchor = ui.calView === "month" ? new Date(calAnchor.getFullYear(), calAnchor.getMonth() + dir, 1) : addDays(calAnchor, 35 * dir);
+    selected = null;
+    load();
+  };
+  $("#calPrev").onclick = () => move(-1);
+  $("#calNext").onclick = () => move(1);
+  $("#calToday").onclick = () => { calAnchor = startOfDay(new Date()); selected = ui.calView === "month" ? dayKey(calAnchor) : null; load(); };
+  view.onclick = e => {
+    const v = e.target.closest("[data-calview]");
+    if (v) {
+      ui.calView = v.dataset.calview; saveUi();
+      $$("[data-calview]").forEach(b => { b.classList.toggle("on", b === v); b.setAttribute("aria-pressed", String(b === v)); });
+      if (ui.calView === "agenda" && calAnchor.getDate() === 1) calAnchor = startOfDay(new Date());
+      selected = null;
+      return load();
+    }
+    const o = e.target.closest("[data-opt]");
+    if (o) {
+      ui[o.dataset.opt] = !ui[o.dataset.opt]; saveUi();
+      o.querySelector(".check").innerHTML = ui[o.dataset.opt] ? icon("check") : "";
+      return render();
+    }
+    if (e.target.closest("#watchAll")) { showAllWatch = true; return render(); }
+    if (e.target.closest("#calClose")) { selected = null; return render(); }
+    if (e.target.closest("a")) return;
+    const cell = e.target.closest("[data-day]");
+    if (cell) {
+      selected = selected === cell.dataset.day ? null : cell.dataset.day;
+      render();
+      if (selected) $(".cal-day")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  };
+  view.onkeydown = e => {
+    const cell = e.target.closest?.(".cal-cell");
+    if (cell && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); cell.click(); }
+  };
+  $("#calIcal").onclick = () => icalDialog();
+  await load();
+  every(5 * 60000, () => location.hash === hash && load());
+}
+
+function icalDialog() {
+  const base = `${location.origin}/api/calendar.ics`;
+  modal({
+    title: "Subscribe in your calendar app",
+    body: `<p style="margin-top:0">Add this address as a calendar subscription (Apple Calendar: File › New Calendar Subscription; Google Calendar: Other calendars › From URL). Known dates are timed events; estimates are all-day events marked “estimate”.</p>
+      <div class="add-form compact"><input class="input" id="icalUrl" readonly value="${esc(base)}"><button class="btn primary" id="icalCopy">Copy</button></div>
+      <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="icalUnmon"> Include series that are not monitored</label>
+      <p class="small muted">Your calendar app has to reach ManhuaScraper at this address, so this works on your home network (or over a VPN).</p>`,
+    onMount: bg => {
+      const url = $("#icalUrl", bg);
+      $("#icalUnmon", bg).onchange = e => { url.value = e.target.checked ? `${base}?unmonitored=true` : base; };
+      $("#icalCopy", bg).onclick = async () => {
+        try { await navigator.clipboard.writeText(url.value); toast("Calendar address copied", "success"); }
+        catch { url.select(); document.execCommand("copy"); toast("Calendar address copied", "success"); }
+      };
+    },
+  });
 }
 
 // ================================================================== chrome: sidebar, search, status

@@ -52,7 +52,7 @@ class UiSite(Source):
 
     def get_series(self, series_id):
         now = datetime.now(timezone.utc)
-        chs = [ChapterInfo(self.key, series_id, f"{series_id}-{n}", float(n), f"Ch {n}", published_at=now - timedelta(days=10 - n))
+        chs = [ChapterInfo(self.key, series_id, f"{series_id}-{n}", float(n), f"Ch {n}", published_at=now - timedelta(days=self.chapters - n, minutes=5))
                for n in range(1, self.chapters + 1)]
         chs.append(ChapterInfo(self.key, series_id, f"{series_id}-99", 99.0, "Locked", locked=True))
         return SeriesDetails(
@@ -349,7 +349,7 @@ def test_browser_smoke(live_server, viewport):
         # Every main page renders without a script error.
         for route, selector in [("#/activity/queue", "#act h2"), ("#/activity/history", "#hist"), ("#/wanted/missing", ".page"),
                                 ("#/add", "#addForm"), ("#/system", "#sys .card"),
-                                ("#/statistics", "#stats .tiles")]:
+                                ("#/statistics", "#stats .tiles"), ("#/calendar", "#cal .cal-legend")]:
             page.goto(f"{live_server}/{route}")
             page.wait_for_selector(selector)
 
@@ -419,3 +419,74 @@ def test_browser_download_speed(live_server, ui_lib, viewport):
     finally:
         for job in jobs:
             ui_lib.active.pop(job[0].id, None)
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_calendar(live_server, viewport):
+    """Month and agenda views: releases that came out, estimates with a confidence, the day list and iCal."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        mobile = viewport["width"] < 700
+
+        page.goto(live_server + "/#/calendar")
+        # Phones start in the agenda, bigger screens in the month grid.
+        page.wait_for_selector(".cal-list" if mobile else ".cal-month")
+        if not mobile:
+            assert page.locator(".cal-cell").count() in (35, 42)
+            assert page.locator(".cal-ev.rel-missing, .cal-ev.rel-done").count() > 0  # chapters that came out
+            assert page.locator(".cal-ev.estimate").count() > 0  # the demo series come out daily
+            assert page.locator(".cal-cell.today").count() == 1
+            shot(page, viewport, "calendar-month")
+            page.click(".cal-cell.today .cal-date")
+            page.wait_for_selector(".cal-day .cal-row")
+            page.click("[data-calview=agenda]")
+        page.wait_for_selector(".cal-group .cal-row")
+        assert page.locator(".cal-row.estimate .conf-dots").count() > 0
+        assert "Today" in page.locator(".cal-group h2").first.inner_text() or page.locator(".cal-group").count()
+        shot(page, viewport, "calendar-agenda")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "page scrolls sideways"
+
+        if mobile:
+            page.click("[data-calview=month]")
+            page.wait_for_selector(".cal-month")
+            assert page.locator(".cal-dots i").count() > 0  # dots instead of chips on phones
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "month grid too wide"
+            page.click(".cal-cell.today")
+            page.wait_for_selector(".cal-day .cal-row")
+            shot(page, viewport, "calendar-month")
+
+        # Options: hide estimates.
+        page.click("#calOpts summary")
+        page.click("[data-opt=calEstimates]")
+        page.wait_for_function("() => !document.querySelector('.cal-ev.estimate, .cal-row.estimate')")
+        page.click("#calOpts summary")
+        page.click("[data-opt=calEstimates]")
+        page.wait_for_function("() => !!document.querySelector('.cal-ev.estimate, .cal-row.estimate')")
+
+        # Next / previous month and back to today.
+        title = page.locator("#calTitle").inner_text()
+        page.click("#calNext")
+        page.wait_for_function("t => document.querySelector('#calTitle').textContent !== t", arg=title)
+        page.click("#calToday")
+        page.wait_for_function("t => document.querySelector('#calTitle').textContent === t", arg=title)
+
+        # iCal subscription address.
+        page.click("#calIcal")
+        page.wait_for_selector("#icalUrl")
+        assert page.input_value("#icalUrl").endswith("/api/calendar.ics")
+        page.check("#icalUnmon")
+        assert page.input_value("#icalUrl").endswith("?unmonitored=true")
+        page.keyboard.press("Escape")
+
+        # The series page shows the next chapter.
+        page.goto(live_server + "/#/series/1")
+        page.wait_for_selector(".hero .facts")
+        facts = page.locator(".hero .facts").inner_text().lower()
+        assert "next" in facts and "~ch. 100" in facts and "every day" in facts
+
+        assert not errors, errors
+        browser.close()

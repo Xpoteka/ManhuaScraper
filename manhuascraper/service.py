@@ -672,6 +672,7 @@ class Library:
                 rel.url = info.url
                 rel.published_at = info.published_at
                 rel.locked = info.locked
+                rel.free_at = info.free_at if info.locked else None
         unlocked: list[Chapter] = []
         order = self.source_order(s.preferred_source)
         for ch in s.chapters:
@@ -1017,6 +1018,7 @@ class Library:
             rel.source_series_id, rel.source_chapter_id = info.series_id, info.chapter_id
             rel.number, rel.title, rel.url = info.number, info.title, info.url
             rel.published_at, rel.locked = info.published_at, info.locked
+            rel.free_at = info.free_at if info.locked else None
             rel.manual, rel.blocked = True, False
             ch.pinned_source = source
             self._update_chapter_from_releases(ch, self.source_order(ch.series.preferred_source, source))

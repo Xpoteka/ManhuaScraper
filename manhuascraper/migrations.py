@@ -44,7 +44,7 @@ def migrate(db_path: str | Path) -> bool:
     con = sqlite3.connect(path)
     try:
         if schema_version(con) >= 1 or "source" not in _columns(con, "series"):
-            return False
+            return _add_new_columns(con)
         backup = path.with_name(path.name + ".pre-0.4.bak")
         if not backup.exists():
             dst = sqlite3.connect(backup)
@@ -58,6 +58,35 @@ def migrate(db_path: str | Path) -> bool:
         return True
     finally:
         con.close()
+
+
+def _add_new_columns(con: sqlite3.Connection) -> bool:
+    """Add columns that newer versions added to an existing table.
+
+    Only for new nullable columns (such as ``chapter_releases.free_at`` in
+    0.8.0): SQLite adds those in place, and older versions simply ignore them.
+    """
+    from sqlalchemy.dialects import sqlite
+
+    from .db import Base
+
+    dialect = sqlite.dialect()
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    changed = False
+    for name, table in Base.metadata.tables.items():
+        if name not in tables:
+            continue  # created by create_all
+        have = set(_columns(con, name))
+        for col in table.columns:
+            if col.name in have:
+                continue
+            if not col.nullable or col.primary_key:
+                raise RuntimeError(f"Can't add the required column {name}.{col.name} in place")
+            con.execute(f'ALTER TABLE "{name}" ADD COLUMN "{col.name}" {col.type.compile(dialect=dialect)}')
+            log.info("Database: added column %s.%s", name, col.name)
+            changed = True
+    con.commit()
+    return changed
 
 
 def _create_new_tables(con: sqlite3.Connection) -> None:

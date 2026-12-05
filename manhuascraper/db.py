@@ -162,6 +162,8 @@ class ChapterRelease(Base):
     url: Mapped[str | None] = mapped_column(String(1000))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: When a locked release turns free, if the site says (shown in the calendar).
+    free_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     manual: Mapped[bool] = mapped_column(Boolean, default=False)  # chosen by the user: refresh keeps it
     blocked: Mapped[bool] = mapped_column(Boolean, default=False)  # wrong chapter: never use this site's copy
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -172,6 +174,7 @@ class ChapterRelease(Base):
         return ChapterInfo(
             source=self.source, series_id=self.source_series_id, chapter_id=self.source_chapter_id,
             number=self.number, title=self.title, published_at=self.published_at, url=self.url, locked=self.locked,
+            free_at=self.free_at,
         )
 
 

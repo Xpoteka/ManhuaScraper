@@ -39,10 +39,13 @@ def clean_text(value: str | None) -> str | None:
 
 def parse_status(text: str | None, completed: bool | None) -> SeriesStatus:
     t = (text or "").lower()
-    if completed or "complete" in t:
+    if completed:
         return SeriesStatus.COMPLETED
+    # "Season 1 complete, on hiatus": the hiatus is what matters now.
     if "hiatus" in t:
         return SeriesStatus.HIATUS
+    if "complete" in t:
+        return SeriesStatus.COMPLETED
     if any(w in t for w in ("cancel", "dropped", "discontinued", "axed")):
         return SeriesStatus.CANCELLED
     if "ongoing" in t:

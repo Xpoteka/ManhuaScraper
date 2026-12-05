@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import urllib.parse
+from datetime import date, datetime, time, timedelta, timezone
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, indexers, sources, stats
+from . import __version__, forecast, indexers, sources, stats
 from .db import Chapter, DownloadState, Event, IndexState, Series, SeriesSource
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
@@ -106,9 +107,74 @@ def chapter_json(c: Chapter, releases: bool = False) -> dict:
     }
     if releases:
         out["releases"] = [{"source": r.source, "url": r.url, "locked": r.locked, "manual": r.manual,
-                            "number": r.number} for r in usable]
+                            "number": r.number, "free_at": r.free_at} for r in usable]
         out["blocked"] = [r.source for r in c.releases if r.blocked]
     return out
+
+
+CALENDAR_MAX_DAYS = 120
+
+
+def _parse_when(value: str | None, name: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        if len(value) == 10:
+            return datetime.combine(date.fromisoformat(value), time(), timezone.utc)
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(400, f"{name} is not a date: {value}") from None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _ical_text(value: str) -> str:
+    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def _ical_fold(line: str) -> str:
+    """Lines longer than 75 bytes continue on the next line after a space (RFC 5545)."""
+    out, cur = [], ""
+    for ch in line:
+        if len((cur + ch).encode()) > (75 if not out else 74):
+            out.append(cur)
+            cur = ""
+        cur += ch
+    out.append(cur)
+    return "\r\n ".join(out)
+
+
+def _chapters_label(numbers: list[float]) -> str:
+    def n(x: float) -> str:
+        return f"{x:g}"
+    if not numbers:
+        return ""
+    return f"Ch. {n(numbers[0])}" if len(numbers) == 1 else f"Ch. {n(numbers[0])}-{n(numbers[-1])}"
+
+
+def ical(entries: list[dict]) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ManhuaScraper//Release calendar//EN",
+             "CALSCALE:GREGORIAN", "X-WR-CALNAME:ManhuaScraper"]
+    for e in entries:
+        at = datetime.fromisoformat(e["at"]).astimezone(timezone.utc)
+        label = _chapters_label(e["numbers"])
+        if e["kind"] == "known":
+            summary = f"{e['title']} {label}"
+            desc = f"Out now as early access; free{' on ' + e['source'] if e.get('source') else ''} at this time."
+            when = [f"DTSTART:{at.strftime('%Y%m%dT%H%M%SZ')}",
+                    f"DTEND:{(at + timedelta(minutes=30)).strftime('%Y%m%dT%H%M%SZ')}"]
+        else:
+            summary = f"{e['title']} {label} (estimate)"
+            desc = (f"Estimated from past releases, {e['confidence']} confidence."
+                    + (" Late: it was expected earlier." if e["kind"] == "late" else ""))
+            day = at.date()
+            when = [f"DTSTART;VALUE=DATE:{day.strftime('%Y%m%d')}",
+                    f"DTEND;VALUE=DATE:{(day + timedelta(days=1)).strftime('%Y%m%d')}", "TRANSP:TRANSPARENT"]
+        first = e["numbers"][0] if e["numbers"] else 0
+        lines += ["BEGIN:VEVENT", f"UID:{e['series_id']}-{first:g}-{e['kind']}@manhuascraper", f"DTSTAMP:{stamp}",
+                  *when, f"SUMMARY:{_ical_text(summary)}", f"DESCRIPTION:{_ical_text(desc)}", "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_ical_fold(x) for x in lines) + "\r\n"
 
 
 class AddSeries(BaseModel):
@@ -311,7 +377,9 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
                 selectinload(Series.links), selectinload(Series.chapters).selectinload(Chapter.releases)))
             if s is None:
                 raise HTTPException(404, "Series not found")
-            return {**series_json(s), "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
+            out = {**series_json(s), "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
+        out["forecast"] = forecast.series_forecast(lib, series_id)
+        return out
 
     @app.patch("/api/series/{series_id}")
     def patch_series(series_id: int, body: PatchSeries):
@@ -524,6 +592,30 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
     def get_stats(days: int = Query(30, ge=7, le=365), refresh: bool = False):
         """Library statistics. File sizes are measured at most every 10 minutes unless ``refresh`` is set."""
         return stats.compute(lib, days=days, refresh_sizes=refresh)
+
+    @app.get("/api/calendar")
+    def calendar(start: str | None = None, end: str | None = None):
+        """Releases, known dates and estimates between start (inclusive) and end (exclusive).
+
+        Dates are ``YYYY-MM-DD`` (midnight UTC) or full ISO times; the UI sends
+        the edges of the local month or week. Default: a week back, four ahead.
+        """
+        now = datetime.now(timezone.utc)
+        today = datetime.combine(now.date(), time(), timezone.utc)
+        a = _parse_when(start, "start") or today - timedelta(days=7)
+        b = _parse_when(end, "end") or today + timedelta(days=28)
+        if b <= a:
+            raise HTTPException(400, "end must be after start")
+        if b - a > timedelta(days=CALENDAR_MAX_DAYS):
+            raise HTTPException(400, f"Ask for at most {CALENDAR_MAX_DAYS} days at a time")
+        return forecast.calendar(lib, a, b, now)
+
+    @app.get("/api/calendar.ics", include_in_schema=False)
+    def calendar_ics(days: int = Query(60, ge=1, le=CALENDAR_MAX_DAYS), unmonitored: bool = False):
+        """iCal feed of known and estimated releases, to subscribe to from a calendar app."""
+        entries = [e for e in forecast.upcoming(lib, days) if unmonitored or e["monitored"]]
+        return Response(ical(entries), media_type="text/calendar; charset=utf-8",
+                        headers={"Content-Disposition": 'inline; filename="manhuascraper.ics"'})
 
     @app.get("/api/status")
     def status():

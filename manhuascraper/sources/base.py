@@ -61,6 +61,8 @@ class ChapterInfo:
     published_at: datetime | None = None
     url: str | None = None
     locked: bool = False  # premium / early-access, cannot be downloaded
+    #: When a locked chapter turns free, if the site says (early access).
+    free_at: datetime | None = None
 
     @property
     def number_str(self) -> str:

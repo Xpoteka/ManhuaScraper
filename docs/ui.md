@@ -1,6 +1,6 @@
 # Web UI
 
-The web UI runs at `http://<host>:8787`. It works the same on a desktop browser and on a phone: on wide screens there is a sidebar on the left, on tablets the sidebar folds into the ☰ menu, and on phones a tab bar at the bottom gives one-tap access to Library, Add, Activity, Wanted and Settings.
+The web UI runs at `http://<host>:8787`. It works the same on a desktop browser and on a phone: on wide screens there is a sidebar on the left, on tablets the sidebar folds into the ☰ menu, and on phones a tab bar at the bottom gives one-tap access to Library, Calendar, Activity, Wanted and Settings (Add New is in the Library toolbar).
 
 | Desktop | Phone |
 | --- | --- |
@@ -63,6 +63,29 @@ Each chapter row has a download button (or *download again* for downloaded ones,
 Tick several chapters, or the box in a block's header to tick all of them, and a bar appears at the bottom to download, un-queue, ignore or delete the files of the selection.
 
 Locked chapters (premium or early access on every site that has them) can't be downloaded until a site unlocks them. They are picked up automatically on a later check.
+
+## Calendar
+
+| Desktop | Phone |
+| --- | --- |
+| ![Calendar on desktop](screenshots/desktop-calendar.png) | ![Calendar agenda on a phone](screenshots/mobile-calendar.png) |
+
+Sites rarely say when the next chapter comes out, so the calendar shows three kinds of entries:
+
+- **Came out** (solid): chapters released on that day, green when downloaded, orange when not yet, grey when locked or the series isn't monitored.
+- **Known date** (solid blue, with a time): a chapter that is out as early access on a site that says when it turns free (Asura Scans).
+- **Estimate** (dashed, `~Ch. 12`): worked out from the series' own past releases. Chapters posted within a few hours of each other count as one release, so a back-catalogue upload doesn't skew it. The usual gap is the median of the last dozen gaps; gaps close to whole weeks are rounded, so a weekly series stays on its weekday. Each estimate has a **confidence** (three dots): high for many releases at a steady rhythm, lower for few or irregular releases and for estimates further ahead. A series needs at least three dated releases in the past year.
+- **Late** (dashed red): an estimate whose day has passed without a chapter.
+
+**Delayed and on hiatus** under the calendar lists series that need attention:
+
+- *Delayed*: the next chapter is overdue (more than about a third of its usual gap). It shows once, as *Late*, and gets no further estimates until it comes out.
+- *On hiatus*: MangaUpdates or MangaDex lists the series as on hiatus (if chapters still come out on time anyway, the chapters win).
+- *Probably on hiatus*: nothing for four times the usual gap (at least four weeks more than it), or nothing for 90 days when there is too little history to know the rhythm.
+
+Completed and cancelled series get no estimates. **Month** shows a grid (dots on phones; tap a day for its list), **Agenda** a list of the next five weeks with late chapters on top. Phones open in Agenda. **Options** hides unmonitored series, chapters that came out, or estimates. **iCal** gives an address (`/api/calendar.ics`) to subscribe to from Apple, Google or any calendar app on your network: known dates are timed events, estimates all-day events.
+
+The series page shows the same forecast under **Next** (and the rhythm under **Releases**), plus a *Delayed* or *Probably on hiatus* badge.
 
 ## Add New
 

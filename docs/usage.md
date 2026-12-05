@@ -49,6 +49,10 @@ Every monitored series is checked for new chapters on an interval (60 minutes by
 
 **Check now** in the UI runs a check right away. **Refresh** on a series page checks just that series. If one series fails (the site is down, the series was removed), the others are still checked, and the failure is logged in History.
 
+## Release calendar
+
+The **Calendar** page estimates when each series' next chapter comes out, from its own release history, shows known dates when a site gives one (early access ending on Asura Scans), and flags series that are late or on hiatus. See [Web UI, Calendar](ui.md#calendar) for how the estimates work and what *Delayed* and *Probably on hiatus* mean.
+
 ## The library
 
 ```

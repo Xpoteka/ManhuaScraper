@@ -75,6 +75,14 @@ def is_locked(ch: dict[str, Any], now: datetime | None = None) -> bool:
     return bool(until and until > (now or datetime.now(timezone.utc)))
 
 
+def free_at(ch: dict[str, Any], now: datetime | None = None) -> datetime | None:
+    """When an early-access chapter turns free; None if it is free already or nobody knows."""
+    until = _parse_date(ch.get("early_access_until"))
+    if until and until > (now or datetime.now(timezone.utc)):
+        return until
+    return None
+
+
 def html_to_text(value: str | None) -> str | None:
     if not value:
         return None
@@ -146,6 +154,7 @@ class AsuraScans(Source):
                     published_at=_parse_date(ch.get("published_at") or ch.get("created_at")),
                     url=f"{public}/chapter/{num}",
                     locked=is_locked(ch),
+                    free_at=free_at(ch),
                 )
             )
         chapters.sort(key=lambda c: c.number)
