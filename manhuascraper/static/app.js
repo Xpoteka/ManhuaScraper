@@ -247,7 +247,7 @@ async function libraryPage() {
     completed: ["Completed", s => s.status === "completed"],
     missing: ["Missing chapters", s => s.monitored && seriesStats(s).missing > 0],
     failed: ["Has failures", s => s.failed_count > 0],
-    review: ["Needs a metadata match", s => s.index_state !== "linked"],
+    review: ["Needs a metadata match", s => s.index_state === "review" || s.index_state === "pending"],
     nosite: ["Not on any site", s => !(s.sources || []).length],
   };
   // [label, value to sort by, direction used when the option is first picked]
@@ -443,16 +443,21 @@ function libraryTable(list) {
 
 // ================================================================== add new
 
-const addState = { q: "", results: null };
+const addState = { q: "", results: null, indexer: null };
+const indexerNames = ix => (ix.all || [ix]).map(x => x.name);
 
 async function addPage() {
   const [sources, indexer] = await Promise.all([getSources(), getIndexer()]);
+  const all = indexer.all || [indexer];
+  if (!all.some(x => x.key === addState.indexer)) addState.indexer = indexer.key;
   view.innerHTML = `
     <div class="page">
       <div class="add-hero">
         <h1>Add New Series</h1>
         <p>Search ${esc(indexer.name)} by title (or paste its link). ManhuaScraper takes the details from there and finds the chapters on
-          ${esc(sources.filter(x => x.enabled).map(x => x.name).join(", "))}. You can also paste a link to a series on one of those sites.</p>
+          ${esc(sources.filter(x => x.enabled).map(x => x.name).join(", "))}. You can also paste a link to a series on one of those sites.
+          ${all.length > 1 ? `Not on ${esc(indexer.name)}? Search ${esc(all.slice(1).map(x => x.name).join(" or "))} instead.` : ""}</p>
+        ${all.length > 1 ? `<div class="seg" id="addIx" role="group" aria-label="Search in" style="margin-bottom:10px">${all.map(x => `<button type="button" data-ix="${esc(x.key)}" class="${x.key === addState.indexer ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>` : ""}
         <form class="add-form" id="addForm">
           <input class="input big" type="search" id="addQuery" placeholder="e.g. Martial Peak, or https://…" autocomplete="off" enterkeyhint="search">
           <button class="btn primary">${icon("search")} Search</button>
@@ -463,16 +468,26 @@ async function addPage() {
   $("#addQuery").value = addState.q;
   if (!matchMedia("(max-width: 720px)").matches) $("#addQuery").focus();
   $("#addForm").onsubmit = e => { e.preventDefault(); addState.q = $("#addQuery").value.trim(); if (addState.q) runSearch(); };
+  if ($("#addIx")) $("#addIx").onclick = e => {
+    const b = e.target.closest("[data-ix]");
+    if (!b || b.dataset.ix === addState.indexer) return;
+    addState.indexer = b.dataset.ix;
+    $$("[data-ix]", $("#addIx")).forEach(x => x.classList.toggle("on", x === b));
+    addState.q = $("#addQuery").value.trim() || addState.q;
+    if (addState.q) runSearch();
+  };
   if (addState.results) renderResults();
 }
 
-const isSiteLink = q => /^https?:/.test(q) && !/mangaupdates\.com/i.test(q) && !(indexerCache && q.startsWith(indexerCache.url));
+const isSiteLink = q => /^https?:/.test(q) && !/(mangaupdates|mangadex)\.org|mangaupdates\.com/i.test(q)
+  && !(indexerCache?.all || [indexerCache]).some(x => x && q.startsWith(x.url));
 
 const skeletonResults = () => [1, 2, 3].map(() => `<div class="result"><div class="art skeleton"></div><div><div class="skeleton" style="height:16px;width:60%;border-radius:4px"></div><div class="skeleton" style="height:12px;width:40%;margin-top:8px;border-radius:4px"></div></div></div>`).join("");
 
 async function runSearch() {
   const box = $("#addResults");
   const indexer = await getIndexer();
+  const ixName = ((indexer.all || []).find(x => x.key === addState.indexer) || indexer).name;
   const site = isSiteLink(addState.q);
   box.innerHTML = skeletonResults();
   box.setAttribute("aria-busy", "true");
@@ -482,10 +497,10 @@ async function runSearch() {
       const rows = await api(`/search?source=${encodeURIComponent(sources[0].key)}&q=${encodeURIComponent(addState.q)}`);
       addState.results = rows.map(r => ({ ...r, site: true }));
     } else {
-      addState.results = await api(`/indexer/search?q=${encodeURIComponent(addState.q)}`);
+      addState.results = await api(`/indexer/search?q=${encodeURIComponent(addState.q)}&indexer=${encodeURIComponent(addState.indexer || indexer.key)}`);
     }
   } catch (e) {
-    box.innerHTML = emptyState("alert", `Searching ${site ? "the link" : indexer.name} failed`, esc(e.message));
+    box.innerHTML = emptyState("alert", `Searching ${site ? "the link" : ixName} failed`, esc(e.message));
     return;
   } finally { box.removeAttribute("aria-busy"); }
   if ($("#addResults")) renderResults();
@@ -493,7 +508,12 @@ async function runSearch() {
 
 function renderResults() {
   const box = $("#addResults");
-  if (!addState.results.length) { box.innerHTML = emptyState("search", "No results", "Check the spelling, try another title, or paste a link to the series."); return; }
+  if (!addState.results.length) {
+    const others = (indexerCache?.all || []).filter(x => x.key !== addState.indexer);
+    box.innerHTML = emptyState("search", "No results", `Check the spelling, try another title, or paste a link to the series.${others.length ? ` Or search ${others.map(x => `<button class="link-btn" data-try-ix="${esc(x.key)}">${esc(x.name)}</button>`).join(" or ")}.` : ""}`);
+    $$("[data-try-ix]", box).forEach(b => b.onclick = () => { const t = $(`#addIx [data-ix="${b.dataset.tryIx}"]`); if (t) t.click(); });
+    return;
+  }
   box.innerHTML = addState.results.map((r, i) => `
     <div class="result">
       <div class="art">${cover(r.cover_url || "", r.title)}</div>
@@ -540,7 +560,7 @@ function addDialog(r) {
         btn.innerHTML = `<span class="spinner"></span> Finding chapters on every site…`;
         const monitor = $("input[name=mon]:checked", bg).value;
         try {
-          const body = r.site ? { source: r.source, series_id: r.series_id, monitor } : { indexer_id: r.indexer_id, monitor };
+          const body = r.site ? { source: r.source, series_id: r.series_id, monitor } : { indexer_id: r.indexer_id, indexer: r.indexer, monitor };
           const { id } = await api("/series", { method: "POST", body });
           close();
           r.library_id = id;
@@ -590,7 +610,7 @@ const INDEX_STATE = {
   linked: ["ok", "Matched"],
   pending: ["queued", "Matching…"],
   review: ["warning", "Needs a match"],
-  none: ["skipped", "No metadata match"],
+  none: ["source", "Site details"],
 };
 
 function linkStatus(lk) {
@@ -625,15 +645,15 @@ async function seriesPage(id) {
             ${s.alt_titles?.length ? `<div class="alt">${esc(s.alt_titles.filter(t => t !== s.library_title).slice(0, 3).join(" · "))}</div>` : ""}
             <div class="chips"><span class="pill ${s.status}">${esc(s.status)}</span>
               ${s.type ? `<span class="pill source plain">${esc(s.type)}</span>` : ""}
-              <button class="pill ${icls} pill-btn" id="pickIndex" title="Metadata from ${esc(indexer.name)}. Click to change.">${esc(ilabel)}</button>
+              <button class="pill ${icls} pill-btn" id="pickIndex" title="${s.index_state === "linked" ? `Details from ${esc(s.indexer_name)}` : s.index_state === "none" ? "Details from the download site" : "No metadata match yet"}. Click to change.">${esc(s.index_state === "linked" && s.indexer !== indexer.key ? `Matched · ${s.indexer_name}` : ilabel)}</button>
               ${s.monitored ? `<span class="pill ok plain">Monitored</span>` : `<span class="pill plain">Unmonitored</span>`}</div>
             ${progressBar(have, downloadable.length, st.cls)}
           </div>
-          ${s.index_state === "review" ? `<div class="notice warning">${icon("alert")}<span>ManhuaScraper could not tell which ${esc(indexer.name)} entry this is. <button class="link-btn" id="pickIndex2">Pick the right one</button></span></div>` : ""}
+          ${s.index_state === "review" ? `<div class="notice warning">${icon("alert")}<span>ManhuaScraper could not tell which ${esc(indexerNames(indexer).join(" or "))} entry this is. <button class="link-btn" id="pickIndex2">Pick the right one</button>, or <button class="link-btn" id="useSite">keep the details from ${esc(sitesLabel(s))}</button> if it is not listed there.</span></div>` : ""}
           <div class="facts">
             ${s.authors.length ? `<div><b>Author</b><span>${esc(s.authors.join(", "))}</span></div>` : ""}
             ${s.artists.length ? `<div><b>Artist</b><span>${esc(s.artists.join(", "))}</span></div>` : ""}
-            <div><b>Chapters</b><span>${s.chapters.length}${locked ? ` (${locked} locked)` : ""}${s.latest_chapter ? ` <span class="muted">· ${esc(indexer.name)}: ${num(s.latest_chapter)}</span>` : ""}</span></div>
+            <div><b>Chapters</b><span>${s.chapters.length}${locked ? ` (${locked} locked)` : ""}${s.latest_chapter ? ` <span class="muted">· ${esc(s.indexer_name || indexer.name)}: ${num(s.latest_chapter)}</span>` : ""}</span></div>
             ${s.year ? `<div><b>Year</b><span>${esc(s.year)}</span></div>` : ""}
             ${latest ? `<div><b>Latest</b><span>Ch. ${num(latest.number)} · ${ago(latest.published_at)}</span></div>` : ""}
             <div><b>Sites</b><span>${esc(sitesLabel(s))}</span></div>
@@ -678,7 +698,7 @@ async function seriesPage(id) {
       <div class="sep"></div>
       <button class="tbtn" id="monToggle">${icon("bookmark")}<span id="monLabel"></span></button>
       <div class="spacer"></div>
-      ${s.url ? `<a class="tbtn" href="${esc(s.url)}" target="_blank" rel="noopener">${icon("external")}${esc(indexer.name)}</a>` : ""}
+      ${s.url ? `<a class="tbtn" href="${esc(s.url)}" target="_blank" rel="noopener">${icon("external")}${esc(s.indexer_name || indexer.name)}</a>` : ""}
       <button class="tbtn" id="del">${icon("trash")}Delete</button>
     </div>
     <section class="hero" id="hero"></section>
@@ -704,6 +724,13 @@ async function seriesPage(id) {
     $("#mon").onclick = toggleMonitor;
     $("#pickIndex").onclick = () => indexerDialog(s, reload);
     if ($("#pickIndex2")) $("#pickIndex2").onclick = () => indexerDialog(s, reload);
+    if ($("#useSite")) $("#useSite").onclick = async e => {
+      e.target.disabled = true;
+      try {
+        await useSiteDetails(s);
+        reload();
+      } catch (err) { toast(err.message, "error"); e.target.disabled = false; }
+    };
     $("#sites").innerHTML = sitesCard();
     $("#prefSrc").onchange = async e => {
       try {
@@ -908,34 +935,45 @@ async function seriesPage(id) {
 }
 
 /** Pick the metadata entry of a series (or merge it into the series that already has it). */
+async function useSiteDetails(s) {
+  await api(`/series/${s.id}/indexer`, { method: "DELETE" });
+  libraryCache.at = 0;
+  toast(`${s.title} now takes its details from ${sitesLabel(s)}`, "success");
+}
+
 async function indexerDialog(s, done) {
   const indexer = await getIndexer();
+  const all = indexer.all || [indexer];
+  let ix = all.some(x => x.key === s.indexer) ? s.indexer : indexer.key;
+  const names = all.map(x => x.name).join(" or ");
   modal({
-    title: `${indexer.name} entry`,
+    title: "Metadata entry",
     body: `
-      <p class="muted small" style="margin-top:0">Title, authors, cover, description and status come from this entry. Search by title or paste its ${esc(indexer.name)} link.</p>
+      <p class="muted small" style="margin-top:0">Title, authors, cover, description and status come from this entry. Search by title or paste its ${esc(names)} link.
+        If the series is on none of them, keep the details from its download site.</p>
+      ${all.length > 1 ? `<div class="seg" id="ixPick" role="group" aria-label="Search in" style="margin-bottom:10px">${all.map(x => `<button type="button" data-ix="${esc(x.key)}" class="${x.key === ix ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>` : ""}
       <form class="add-form compact" id="ixForm"><input class="input" id="ixQ" type="search" value="${esc(s.library_title || s.title)}"><button class="btn primary">${icon("search")}</button></form>
       <div id="ixRes" class="results compact"></div>`,
-    foot: `${s.index_state === "linked" ? `<button class="btn ghost" id="ixNone">Don't use ${esc(indexer.name)}</button>` : ""}<div class="spacer"></div><button class="btn ghost" data-close>Close</button>`,
+    foot: `${s.index_state !== "none" ? `<button class="btn ghost" id="ixNone">Use site details</button>` : ""}<div class="spacer"></div><button class="btn ghost" data-close>Close</button>`,
     onMount: (bg, close) => {
       const search = async () => {
         const box = $("#ixRes", bg);
         box.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
         try {
-          const rows = await api(`/indexer/search?q=${encodeURIComponent($("#ixQ", bg).value.trim())}`);
+          const rows = await api(`/indexer/search?q=${encodeURIComponent($("#ixQ", bg).value.trim())}&indexer=${encodeURIComponent(ix)}`);
           box.innerHTML = rows.length ? rows.map((r, i) => `<div class="result">
               <div class="art">${cover(r.cover_url || "", r.title)}</div>
               <div style="min-width:0"><div class="t">${esc(r.title)}</div>
                 <div class="muted small">${[r.type, r.year, r.latest_chapter ? `${num(r.latest_chapter)} ch` : ""].filter(Boolean).map(esc).join(" · ")}
                   ${r.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener">open</a>` : ""}</div></div>
-              <div class="actions">${r.indexer_id === s.indexer_id ? `<span class="pill ok">Current</span>` : `<button class="btn small primary" data-pick="${i}">Use</button>`}</div></div>`).join("")
-            : emptyState("search", "No results");
+              <div class="actions">${r.indexer === s.indexer && r.indexer_id === s.indexer_id ? `<span class="pill ok">Current</span>` : `<button class="btn small primary" data-pick="${i}">Use</button>`}</div></div>`).join("")
+            : emptyState("search", "No results", all.length > 1 ? "Try the other index above, or use the site's details." : "Try another title, or use the site's details.");
           $$("[data-pick]", box).forEach(b => b.onclick = () => pick(rows[+b.dataset.pick]));
         } catch (e) { box.innerHTML = emptyState("alert", "Search failed", esc(e.message)); }
       };
       const pick = async r => {
         try {
-          await api(`/series/${s.id}/indexer`, { method: "PUT", body: { indexer_id: r.indexer_id } });
+          await api(`/series/${s.id}/indexer`, { method: "PUT", body: { indexer_id: r.indexer_id, indexer: r.indexer } });
           close();
           libraryCache.at = 0;
           toast(`Linked to ${r.title}`, "success");
@@ -953,7 +991,17 @@ async function indexerDialog(s, done) {
         }
       };
       $("#ixForm", bg).onsubmit = e => { e.preventDefault(); search(); };
-      if ($("#ixNone", bg)) $("#ixNone", bg).onclick = async () => { await api(`/series/${s.id}/indexer`, { method: "DELETE" }); close(); done(); };
+      if ($("#ixPick", bg)) $("#ixPick", bg).onclick = e => {
+        const b = e.target.closest("[data-ix]");
+        if (!b || b.dataset.ix === ix) return;
+        ix = b.dataset.ix;
+        $$("[data-ix]", bg).forEach(x => x.classList.toggle("on", x === b));
+        search();
+      };
+      if ($("#ixNone", bg)) $("#ixNone", bg).onclick = async e => {
+        e.target.disabled = true;
+        try { await useSiteDetails(s); close(); done(); } catch (err) { toast(err.message, "error"); e.target.disabled = false; }
+      };
       search();
     },
   });
@@ -1254,6 +1302,8 @@ async function settingsPage() {
         <div class="help" style="padding-bottom:12px">A series or a single chapter can prefer another site; set that on the series page.</div></div></div>
       <div class="card"><div class="card-head"><h3>Metadata</h3></div><div class="card-body">
         ${row("Metadata from", `<a href="${esc(indexer.url)}" target="_blank" rel="noopener">${esc(indexer.name)}</a>`, "Title, authors, cover, description and status of every series.")}
+        ${indexer.key !== "mangadex" ? row("Also look on MangaDex", `<label class="switch"><input type="checkbox" name="use_mangadex" ${(s.fallback_indexers || []).includes("mangadex") ? "checked" : ""}><span></span></label>`,
+          `For series that ${esc(indexer.name)} does not list, such as new Western webtoons. A series on neither keeps the details from its download site.`) : ""}
         ${row("Refresh metadata every", `<input class="input" type="number" name="metadata_refresh_hours" min="1" value="${s.metadata_refresh_hours}" style="width:110px"> <span class="muted">hours</span>`,
           "Also how often to look again for a series on sites where it was not found.")}
       </div></div>
@@ -1302,8 +1352,10 @@ async function settingsPage() {
     try {
       await api("/settings", { method: "PUT", body: {
         check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
-        metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled] } });
+        metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
+        ...(form.use_mangadex ? { fallback_indexers: form.use_mangadex.checked ? ["mangadex"] : [] } : {}) } });
       sourcesCache = null;
+      indexerCache = null;
       toast("Settings saved", "success");
       $("#save").disabled = true;
     } catch (e) { toast(e.message, "error"); }
@@ -1332,8 +1384,8 @@ async function systemPage() {
         <dt>Library</dt><dd><code>${esc(s.library_dir)}</code></dd>
         <dt>App data</dt><dd><code>${esc(s.data_dir)}</code></dd>
         <dt>Series</dt><dd>${lib.length} (${lib.filter(x => x.monitored).length} monitored)</dd>
-        <dt>Metadata</dt><dd><a href="${esc(indexer.url)}" target="_blank" rel="noopener">${esc(indexer.name)}</a> ·
-          ${lib.filter(x => x.index_state === "linked").length} matched${st.pending_match ? `, ${st.pending_match} waiting` : ""}${st.needs_review ? `, <a href="#/" id="reviewLink">${st.needs_review} need a match</a>` : ""}</dd>
+        <dt>Metadata</dt><dd>${(indexer.all || [indexer]).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join(", then ")} ·
+          ${lib.filter(x => x.index_state === "linked").length} matched${lib.some(x => x.index_state === "none") ? `, ${lib.filter(x => x.index_state === "none").length} from site details` : ""}${st.pending_match ? `, ${st.pending_match} waiting` : ""}${st.needs_review ? `, <a href="#/" id="reviewLink">${st.needs_review} need a match</a>` : ""}</dd>
         ${st.checking ? `<dt>Checking</dt><dd>Series ${st.checking.done + 1} of ${st.checking.total}</dd>` : ""}
         <dt>Downloading</dt><dd>${d ? `${esc(d.series_title)} · ${esc(d.chapter_name)} (${d.done}/${d.total || "?"})` : `<span class="muted">Idle</span>`}</dd>
       </dl></div></div>

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
@@ -42,11 +43,25 @@ def _index_html() -> str:
     return html
 
 
+def _image_link(indexer_key: str | None, url: str | None) -> str | None:
+    """The URL a browser should load an indexer image from (through the app when the host blocks hotlinks)."""
+    cls = indexers.available().get(indexer_key) if indexer_key else None
+    if url and cls and urllib.parse.urlparse(url).hostname in cls.proxied_image_hosts:
+        return "/api/indexer/image?" + urllib.parse.urlencode({"indexer": indexer_key, "url": url})
+    return url
+
+
+def _indexer_name(key: str | None) -> str | None:
+    cls = indexers.available().get(key) if key else None
+    return cls.name if cls else key
+
+
 def series_json(s: Series, stats: dict | None = None, links: bool = True) -> dict:
     return {
         "id": s.id,
         "indexer": s.indexer,
         "indexer_id": s.indexer_id,
+        "indexer_name": _indexer_name(s.indexer),
         "index_state": s.index_state.value,
         "title": s.title,
         "library_title": s.file_title,
@@ -98,6 +113,7 @@ def chapter_json(c: Chapter, releases: bool = False) -> dict:
 
 class AddSeries(BaseModel):
     indexer_id: str | None = None
+    indexer: str | None = None  # default: the main indexer
     source: str | None = None
     series_id: str | None = None
     monitor: str = MonitorMode.ALL
@@ -110,6 +126,7 @@ class PatchSeries(BaseModel):
 
 class LinkIndexer(BaseModel):
     indexer_id: str | None = None
+    indexer: str | None = None  # default: the main indexer
     url: str | None = None
 
 
@@ -158,6 +175,7 @@ class SettingsIn(BaseModel):
     source_order: list[str] | None = None
     metadata_refresh_hours: int | None = None
     disabled_sources: list[str] | None = None
+    fallback_indexers: list[str] | None = None
 
 
 def create_app(library: Library | None = None, start_background: bool = True) -> FastAPI:
@@ -203,18 +221,42 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
         return [{"key": k, "name": c.name, "url": c.base_url, "lang": c.lang, "enabled": k in rank}
                 for k, c in sorted(sources.available().items(), key=lambda kv: (rank.get(kv[0], 99), kv[0]))]
 
+    def _check_indexer(key: str | None) -> str | None:
+        if key and key not in indexers.available():
+            raise HTTPException(400, f"Unknown indexer: {key}")
+        return key
+
     @app.get("/api/indexer")
     def indexer_info():
-        cls = indexers.available()[lib.indexer_key]
-        return {"key": cls.key, "name": cls.name, "url": cls.base_url}
+        """The main indexer, plus every indexer used (main one first) in ``all``."""
+        avail = indexers.available()
+        cls = avail[lib.indexer_key]
+        return {"key": cls.key, "name": cls.name, "url": cls.base_url,
+                "all": [{"key": k, "name": avail[k].name, "url": avail[k].base_url} for k in lib.indexer_keys()]}
 
     @app.get("/api/indexer/search")
-    def indexer_search(q: str):
-        results = _run(lib.search_indexer, q)
+    def indexer_search(q: str, indexer: str | None = None):
+        results = _run(lib.search_indexer, q, _check_indexer(indexer))
         with lib.Session() as session:
-            have = {i: sid for i, sid in session.execute(
-                select(Series.indexer_id, Series.id).where(Series.indexer == lib.indexer_key))}
-        return [{**r.__dict__, "library_id": have.get(r.indexer_id)} for r in results]
+            have = {(k, i): sid for k, i, sid in session.execute(
+                select(Series.indexer, Series.indexer_id, Series.id).where(Series.indexer.is_not(None)))}
+        return [{**r.__dict__, "cover_url": _image_link(r.indexer, r.cover_url),
+                 "library_id": have.get((r.indexer, r.indexer_id))} for r in results]
+
+    @app.get("/api/indexer/image")
+    def indexer_image(indexer: str, url: str):
+        """Fetch a cover from an indexer that blocks hotlinking (MangaDex)."""
+        _check_indexer(indexer)
+        if urllib.parse.urlparse(url).hostname not in indexers.available()[indexer].proxied_image_hosts:
+            raise HTTPException(400, "Not an image host of this indexer")
+        try:
+            resp = lib.indexer_for(indexer).http.request("GET", url)
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+        ctype = resp.headers.get("content-type", "image/jpeg")
+        if not ctype.startswith("image/"):
+            raise HTTPException(502, "The indexer did not return an image")
+        return Response(resp.content, media_type=ctype, headers={"Cache-Control": "max-age=86400"})
 
     @app.get("/api/search")
     def search(source: str, q: str = "", page: int = 1):
@@ -256,7 +298,8 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
             raise HTTPException(400, "monitor must be all, future or none")
         if not body.indexer_id and not (body.source and body.series_id):
             raise HTTPException(400, "Give indexer_id, or source and series_id")
-        sid = _run(lib.add_series, body.indexer_id, body.monitor, body.source, body.series_id)
+        sid = _run(lib.add_series, body.indexer_id, body.monitor, body.source, body.series_id,
+                   _check_indexer(body.indexer))
         return {"id": sid}
 
     @app.get("/api/series/{series_id}")
@@ -284,10 +327,16 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
 
     @app.put("/api/series/{series_id}/indexer")
     def link_indexer(series_id: int, body: LinkIndexer):
-        iid = body.indexer_id or (lib.indexer.id_from_url(body.url) if body.url else None)
+        key, iid = _check_indexer(body.indexer), body.indexer_id
+        if not iid and body.url:
+            for k in ([key] if key else lib.indexer_keys()):
+                iid = lib.indexer_for(k).id_from_url(body.url)
+                if iid:
+                    key = k
+                    break
         if not iid:
             raise HTTPException(400, "Give an indexer id or a link to the series page")
-        _run(lib.link_indexer, series_id, iid, "picked by hand")
+        _run(lib.link_indexer, series_id, iid, "picked by hand", key)
         return get_series(series_id)
 
     @app.delete("/api/series/{series_id}/indexer")
@@ -327,7 +376,7 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
             if path:
                 return FileResponse(path, headers={"Cache-Control": "max-age=3600"})
             if s.cover_url:
-                return RedirectResponse(s.cover_url)
+                return RedirectResponse(_image_link(s.indexer, s.cover_url))
         raise HTTPException(404, "No cover")
 
     # ---------------------------------------------------------------- chapters
@@ -439,6 +488,8 @@ def create_app(library: Library | None = None, start_background: bool = True) ->
             unknown = [k for k in keys or [] if k not in sources.available()]
             if unknown:
                 raise HTTPException(400, f"Unknown site(s): {', '.join(unknown)}")
+        for k in body.fallback_indexers or []:
+            _check_indexer(k)
         lib.save_app_settings(**body.model_dump())
         return get_settings()
 

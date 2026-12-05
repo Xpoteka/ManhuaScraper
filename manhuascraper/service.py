@@ -80,6 +80,8 @@ class AppSettings:
     metadata_refresh_hours: int = 24
     #: Sites never used for searching or downloading.
     disabled_sources: list[str] = field(default_factory=list)
+    #: Metadata indexers tried, in order, when the main one does not list a series.
+    fallback_indexers: list[str] = field(default_factory=lambda: list(indexers.DEFAULT_FALLBACKS))
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -129,7 +131,7 @@ class Library:
         self.indexer_key = indexer_key or self.settings.indexer
 
         self._sources: dict[str, Source] = {}
-        self._indexer: Indexer | None = None
+        self._indexers: dict[str, Indexer] = {}
         self._registry_lock = threading.Lock()
         self._series_locks: dict[int, threading.Lock] = {}
         self._stop = threading.Event()
@@ -153,10 +155,22 @@ class Library:
 
     @property
     def indexer(self) -> Indexer:
+        """The main metadata indexer (MangaUpdates by default)."""
+        return self.indexer_for(self.indexer_key)
+
+    def indexer_for(self, key: str | None) -> Indexer:
+        """One shared instance per indexer. ``None`` means the main one."""
+        key = key or self.indexer_key
         with self._registry_lock:
-            if self._indexer is None:
-                self._indexer = indexers.get(self.indexer_key)
-            return self._indexer
+            if key not in self._indexers:
+                self._indexers[key] = indexers.get(key)
+            return self._indexers[key]
+
+    def indexer_keys(self) -> list[str]:
+        """The main indexer, then the fallbacks that are installed."""
+        available = indexers.available()
+        keys = [self.indexer_key, *self.app_settings.fallback_indexers]
+        return [k for k in dict.fromkeys(keys) if k in available]
 
     def enabled_sources(self) -> list[str]:
         return [k for k in sorted(sources.available()) if k not in self.app_settings.disabled_sources]
@@ -184,16 +198,18 @@ class Library:
             return [SeriesSummary(d.source, d.series_id, d.title, d.cover_url, d.url)]
         return self.source(source_key).search(query, page)
 
-    def search_indexer(self, query: str) -> list[IndexerSummary]:
-        """Search the indexer. A pasted indexer link returns that one series."""
+    def search_indexer(self, query: str, indexer_key: str | None = None) -> list[IndexerSummary]:
+        """Search an indexer (the main one by default). A pasted link to any indexer returns that one series."""
         if query.startswith(("http://", "https://")):
-            iid = self.indexer.id_from_url(query)
-            if not iid:
-                return []
-            m = self.indexer.get_series(iid)
-            return [IndexerSummary(m.indexer, m.indexer_id, m.title, m.cover_url, m.url, m.year, m.type,
-                                   m.latest_chapter, m.alt_titles, m.description)]
-        return self.indexer.search(query)
+            for key in dict.fromkeys([indexer_key or self.indexer_key, *self.indexer_keys()]):
+                idx = self.indexer_for(key)
+                iid = idx.id_from_url(query)
+                if iid:
+                    m = idx.get_series(iid)
+                    return [IndexerSummary(m.indexer, m.indexer_id, m.title, m.cover_url, m.url, m.year, m.type,
+                                           m.latest_chapter, m.alt_titles, m.description)]
+            return []
+        return self.indexer_for(indexer_key).search(query)
 
     # ------------------------------------------------------------ events
 
@@ -207,19 +223,21 @@ class Library:
     # ------------------------------------------------------------ adding
 
     def add_series(self, indexer_id: str | None = None, monitor: str = MonitorMode.ALL,
-                   source: str | None = None, series_id: str | None = None) -> int:
+                   source: str | None = None, series_id: str | None = None,
+                   indexer_key: str | None = None) -> int:
         """Add a series by its indexer id, or by a site entry (``source`` + ``series_id``).
 
         Returns the library id. Adding something that is already in the
         library returns the existing id.
         """
         if indexer_id:
+            ikey = indexer_key or self.indexer_key
             with self.Session() as session:
                 existing = session.scalar(select(Series.id).where(
-                    Series.indexer == self.indexer_key, Series.indexer_id == str(indexer_id)))
+                    Series.indexer == ikey, Series.indexer_id == str(indexer_id)))
             if existing:
                 return existing
-            meta = self.indexer.get_series(str(indexer_id))
+            meta = self.indexer_for(ikey).get_series(str(indexer_id))
             with self.Session.begin() as session:
                 series = Series(title=meta.title, library_title=meta.title, index_state=IndexState.LINKED)
                 self._apply_metadata(series, meta)
@@ -319,7 +337,7 @@ class Library:
             if series is None or (not replace and self.cover_path(series)):
                 return None
             if series.index_state == IndexState.LINKED:
-                fetcher = self.indexer
+                fetcher = self.indexer_for(series.indexer)
             else:
                 link = next((lk for lk in series.links if lk.source_series_id and lk.source in sources.available()),
                             None)
@@ -334,12 +352,14 @@ class Library:
 
     # ------------------------------------------------------------ matching
 
-    def match_indexer(self, title: str, alt_titles: list[str]) -> tuple[IndexerSummary | None, float, bool]:
-        """Find a series on the indexer. Returns (best, score, confident)."""
+    def match_indexer(self, title: str, alt_titles: list[str], indexer_key: str | None = None
+                      ) -> tuple[IndexerSummary | None, float, bool]:
+        """Find a series on an indexer (the main one by default). Returns (best, score, confident)."""
+        idx = self.indexer_for(indexer_key)
         names = [title, *alt_titles]
         scored: dict[str, tuple[float, IndexerSummary]] = {}
         for term in search_terms(title, alt_titles, limit=1):
-            for r in self.indexer.search(term):
+            for r in idx.search(term):
                 if _is_novel(r):
                     continue
                 score = best_score(names, [r.title, *r.alt_titles])
@@ -381,11 +401,29 @@ class Library:
         return best, best_sc
 
     def _try_link_indexer(self, series_id: int) -> None:
+        """Match a series on the main indexer, else on a fallback one, else ask the user.
+
+        A fallback indexer is only used when the main one has no good
+        candidate at all: a close call on the main indexer (two entries with
+        the same name, or one already in the library) is left to the user.
+        """
         with self.Session() as session:
             s = session.get(Series, series_id)
             names = [lk.title for lk in s.links if lk.title]
             title, alts = s.title, list(dict.fromkeys([*s.alt_titles, *names]))
+            was_review = s.index_state == IndexState.REVIEW
         best, score, confident = self.match_indexer(title, alts)
+        found_by = self.indexer_key
+        if best is None or score < AUTO_LINK:
+            for key in self.indexer_keys()[1:]:
+                try:
+                    hit, sc, conf = self.match_indexer(title, alts, key)
+                except Exception as exc:
+                    log.warning("%s search failed for series %s: %s", key, series_id, exc)
+                    continue
+                if hit is not None and conf:
+                    best, score, confident, found_by = hit, sc, conf, key
+                    break
         with self.Session.begin() as session:
             s = session.get(Series, series_id)
             other = None
@@ -395,23 +433,28 @@ class Library:
                                                             Series.id != series_id))
             if best is None or not confident or other is not None:
                 s.index_state = IndexState.REVIEW
-                why = ("no match" if best is None else
-                       f"it is the same as {other.title}, which is already in the library" if other else
-                       f"best guess {best.title} ({score:.0%})")
-                self._event(session, "review", f"{s.title}: pick the right {self.indexer.name} entry ({why})",
-                            "warning", s)
+                s.metadata_at = utcnow()  # look again after metadata_refresh_hours
+                if not was_review:
+                    why = ("no match" if best is None else
+                           f"it is the same as {other.title}, which is already in the library" if other else
+                           f"best guess {best.title} ({score:.0%})")
+                    self._event(session, "review", f"{s.title}: pick the right {self.indexer.name} entry ({why})",
+                                "warning", s)
                 return
-        self.link_indexer(series_id, best.indexer_id, event_note=f"matched automatically ({score:.0%})")
+        self.link_indexer(series_id, best.indexer_id, event_note=f"matched automatically ({score:.0%})",
+                          indexer_key=found_by)
 
-    def link_indexer(self, series_id: int, indexer_id: str, event_note: str = "") -> None:
-        """Link a series to an indexer entry and take its metadata."""
+    def link_indexer(self, series_id: int, indexer_id: str, event_note: str = "",
+                     indexer_key: str | None = None) -> None:
+        """Link a series to an indexer entry (main indexer by default) and take its metadata."""
+        idx = self.indexer_for(indexer_key)
         with self.Session() as session:
-            other = session.scalar(select(Series).where(Series.indexer == self.indexer_key,
+            other = session.scalar(select(Series).where(Series.indexer == idx.key,
                                                         Series.indexer_id == str(indexer_id),
                                                         Series.id != series_id))
             if other is not None:
                 raise Conflict(other.id, other.title)
-        meta = self.indexer.get_series(str(indexer_id))
+        meta = idx.get_series(str(indexer_id))
         with self.Session.begin() as session:
             s = session.get(Series, series_id)
             if s is None:
@@ -419,19 +462,25 @@ class Library:
             s.library_title = s.library_title or s.title
             self._apply_metadata(s, meta)
             s.index_state = IndexState.LINKED
-            self._event(session, "linked", f"Linked {s.library_title} to {self.indexer.name}: {meta.title}"
+            self._event(session, "linked", f"Linked {s.library_title} to {idx.name}: {meta.title}"
                         + (f" ({event_note})" if event_note else ""), "info", s)
         # A hand-picked entry brings its cover; an automatic match keeps a cover already on disk.
         self._save_cover_async(series_id, replace=not event_note.startswith("matched automatically"))
 
     def unlink_indexer(self, series_id: int) -> None:
+        """Use no indexer for this series: its details come from its download site from now on."""
         with self.Session.begin() as session:
             s = session.get(Series, series_id)
             if s is None:
                 raise KeyError(series_id)
-            s.indexer = s.indexer_id = None
+            s.indexer = s.indexer_id = s.url = None
             s.latest_chapter = None
             s.index_state = IndexState.NONE
+            self._event(session, "linked", f"{s.title}: details now come from its download site", "info", s)
+        try:
+            self.refresh_series(series_id, force_metadata=True)
+        except Exception as exc:
+            log.warning("Refresh after unlinking series %s failed: %s", series_id, exc)
 
     # ------------------------------------------------------------ refreshing
 
@@ -452,17 +501,18 @@ class Library:
             s = session.get(Series, series_id)
             if s is None:
                 raise KeyError(series_id)
-            state, iid, meta_at = s.index_state, s.indexer_id, s.metadata_at
+            state, ikey, iid, meta_at = s.index_state, s.indexer, s.indexer_id, s.metadata_at
 
-        # 1. Metadata from the indexer.
-        if state == IndexState.PENDING:
+        # 1. Metadata from the indexer. Series waiting for a hand-picked match
+        # are looked up again now and then, a fallback indexer may know them.
+        if state == IndexState.PENDING or (state == IndexState.REVIEW and (force_metadata or _older_than(meta_at, hours))):
             try:
                 self._try_link_indexer(series_id)
             except Exception as exc:
                 log.warning("Indexer match failed for series %s: %s", series_id, exc)
         elif state == IndexState.LINKED and (force_metadata or _older_than(meta_at, hours)):
             try:
-                meta = self.indexer.get_series(iid)
+                meta = self.indexer_for(ikey).get_series(iid)
                 with self.Session.begin() as session:
                     self._apply_metadata(session.get(Series, series_id), meta)
             except Exception as exc:
@@ -1137,8 +1187,8 @@ class Library:
             t.join(timeout=10)
         for src in self._sources.values():
             src.close()
-        if self._indexer is not None:
-            self._indexer.close()
+        for idx in self._indexers.values():
+            idx.close()
 
 
 def _release_json(r: ChapterRelease) -> dict:

@@ -118,7 +118,7 @@ def compute(lib, days: int = 30, refresh_sizes: bool = False) -> dict:
             "monitored": sum(1 for s in series if s.monitored),
             "by_status": dict(Counter(s.status.value for s in series)),
             "by_type": dict(Counter((s.series_type or "unknown") for s in series)),
-            "needs_match": sum(1 for s in series if s.index_state != IndexState.LINKED),
+            "needs_match": sum(1 for s in series if s.index_state in (IndexState.PENDING, IndexState.REVIEW)),
             "complete": sum(1 for sid, *_ in series if sid in by_series and by_series[sid][1]
                             and by_series[sid][0] == by_series[sid][1]),
         },

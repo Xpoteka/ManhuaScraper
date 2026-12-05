@@ -9,8 +9,8 @@ There is no authentication. Times are ISO 8601 in UTC. Errors return `{"detail":
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/sources` | Installed sites in download order: `[{"key", "name", "url", "lang", "enabled"}]` |
-| `GET` | `/api/indexer` | The metadata indexer: `{"key": "mangaupdates", "name", "url"}` |
-| `GET` | `/api/indexer/search?q=<text>` | Search MangaUpdates (a MangaUpdates link as `q` returns that entry). Returns `[{"indexer", "indexer_id", "title", "cover_url", "url", "year", "type", "latest_chapter", "alt_titles", "description", "library_id"}]`. |
+| `GET` | `/api/indexer` | The main metadata indexer: `{"key": "mangaupdates", "name", "url", "all": [{"key", "name", "url"}]}`. `all` is the main indexer, then the fallbacks (MangaDex). |
+| `GET` | `/api/indexer/search?q=<text>&indexer=<key>` | Search MangaUpdates, or the indexer named by `indexer` (e.g. `mangadex`). A link to any indexer as `q` returns that entry. Returns `[{"indexer", "indexer_id", "title", "cover_url", "url", "year", "type", "latest_chapter", "alt_titles", "description", "library_id"}]`. |
 | `GET` | `/api/search?source=<key>&q=<text>&page=1` | Search one site (used to fix a series' link to that site). An empty `q` lists popular series. A full URL as `q` looks up that series on whichever site it belongs to. Returns `[{"source", "series_id", "title", "cover_url", "url", "library_id"}]`. |
 
 ## Series
@@ -18,13 +18,13 @@ There is no authentication. Times are ISO 8601 in UTC. Errors return `{"detail":
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/series` | All series, sorted by title, with counts: `chapter_count`, `downloaded_count`, `queued_count`, `failed_count`, `locked_count`, `latest_chapter_at`. |
-| `POST` | `/api/series` | Add a series. Body `{"indexer_id": "19455438921", "monitor": "all"}`, or from a site `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`. `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
+| `POST` | `/api/series` | Add a series. Body `{"indexer_id": "19455438921", "monitor": "all"}` (add `"indexer": "mangadex"` for a MangaDex id), or from a site `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`. `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
 | `GET` | `/api/series/{id}` | Series details, site `links` and `chapters` (newest first, each with its `releases`). |
 | `PATCH` | `/api/series/{id}` | Change `{"monitored": true}` and/or `{"preferred_source": "asurascans"}` (`""` = default order). Returns the series. |
 | `DELETE` | `/api/series/{id}?delete_files=false` | Remove a series. With `delete_files=true` it also deletes the files it downloaded (see [Removing a series](usage.md#removing-a-series)). Returns 204. |
 | `POST` | `/api/series/{id}/refresh` | Re-read metadata and every site now. Returns `{"new_chapters": 2}`. |
-| `PUT` | `/api/series/{id}/indexer` | Link to a MangaUpdates entry: `{"indexer_id": "..."}` or `{"url": "https://www.mangaupdates.com/series/..."}`. `409` with `{"detail": {"message", "series_id", "title"}}` when another series already has it. |
-| `DELETE` | `/api/series/{id}/indexer` | Don't use the indexer for this series (metadata then comes from a site). |
+| `PUT` | `/api/series/{id}/indexer` | Link to a MangaUpdates entry: `{"indexer_id": "..."}`, another indexer's entry: `{"indexer": "mangadex", "indexer_id": "<uuid>"}`, or any indexer link `{"url": "https://mangadex.org/title/..."}`. `409` with `{"detail": {"message", "series_id", "title"}}` when another series already has it. |
+| `DELETE` | `/api/series/{id}/indexer` | Use no indexer for this series: its details come from its download site (`index_state` `none`). |
 | `POST` | `/api/series/{id}/merge` | `{"into": 7}`: fold this series into series 7 (site links, chapters, files). |
 | `PUT` | `/api/series/{id}/sources/{source}` | Link the series to an entry on a site: `{"series_id": "..."}` or `{"url": "..."}`. Kept across refreshes. Returns the series plus `new_chapters`. |
 | `DELETE` | `/api/series/{id}/sources/{source}` | Stop using that site for this series. |

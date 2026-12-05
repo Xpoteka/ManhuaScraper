@@ -27,6 +27,7 @@ Set these on the container or in your shell. They are read at start-up.
 | `source_order` | `["mangahub", "asurascans"]` | Sites to download from, best first. Sites not listed come after, A to Z. A series or chapter can prefer another site. |
 | `disabled_sources` | `[]` | Sites never searched or downloaded from. |
 | `metadata_refresh_hours` | `24` | How often metadata is re-read from MangaUpdates, and how often a series is searched again on sites where it was not found. |
+| `fallback_indexers` | `["mangadex"]` | Indexers tried, in order, for series MangaUpdates does not list. `[]` turns the fallback off (Settings, *Also look on MangaDex*). |
 
 `settings.json` looks like this, and you may edit it while the app is stopped:
 
@@ -37,7 +38,8 @@ Set these on the container or in your shell. They are read at start-up.
   "max_retries": 3,
   "source_order": ["mangahub", "asurascans"],
   "disabled_sources": [],
-  "metadata_refresh_hours": 24
+  "metadata_refresh_hours": 24,
+  "fallback_indexers": ["mangadex"]
 }
 ```
 

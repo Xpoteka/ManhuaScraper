@@ -15,9 +15,19 @@ MangaUpdates does not list chapters one by one. The chapter list is the union of
 
 The indexer is a plugin too (`manhuascraper.indexers`, see `manhuascraper/indexers/base.py`); `MANHUASCRAPER_INDEXER` picks it.
 
+## Series MangaUpdates does not list (0.6.0)
+
+Some series, mostly new Western webtoons such as *Dungeon Crawler Carl*, are not on MangaUpdates at all. For those:
+
+- **MangaDex is the fallback indexer.** When MangaUpdates has no good candidate, the series is looked up on MangaDex and linked there when one entry clearly matches. The badge then reads *Matched · MangaDex*. Turn this off in Settings, *Also look on MangaDex*. MangaDex is only used when MangaUpdates has nothing close: a close call on MangaUpdates (two entries with the same name, say) is still left to you.
+- **Pick it by hand.** The match dialog (click the badge) has a MangaUpdates / MangaDex switch, and the Add page can search either one. Pasting a MangaDex link works too.
+- **Use the site's details.** If the series is on neither, click *keep the details from <site>* in the warning, or *Use site details* in the match dialog. The warning goes away, the badge reads *Site details*, and title, cover, authors and description come from the download site from then on. Click the badge to pick an entry later.
+
+Series waiting for a match are looked up again once per *Refresh metadata every* (and when you press **Refresh**), so one that gets added to MangaUpdates or MangaDex later links itself.
+
 ## How a series is matched
 
-**On MangaUpdates.** When you add a series from the Add page you pick the MangaUpdates entry yourself. A series added from a site link, or one that came from 0.3, is searched by its title and alternative titles. It is linked automatically when one entry clearly matches (the same name, ignoring case, punctuation, accents and tags like `(Manhwa)` or `[All Chapters]`; novels never win). Otherwise the series shows **Needs a match** and the library filter **Needs a metadata match** lists it: click the badge on the series page and pick the right entry, or paste its MangaUpdates link.
+**On MangaUpdates.** When you add a series from the Add page you pick the MangaUpdates entry yourself. A series added from a site link, or one that came from 0.3, is searched by its title and alternative titles. It is linked automatically when one entry clearly matches (the same name, ignoring case, punctuation, accents and tags like `(Manhwa)` or `[All Chapters]`; novels never win). Otherwise MangaDex is tried (see above); if that has no clear match either, the series shows **Needs a match** and the library filter **Needs a metadata match** lists it: click the badge on the series page and pick the right entry, paste its MangaUpdates or MangaDex link, or use the site's details.
 
 **On the sites.** Each enabled site is searched with the title and a few alternative titles. A result whose title matches well enough (90% or more) is linked. If nothing matches, the site shows **Not found** in the **Sites** box on the series page; ManhuaScraper searches again once a day (Settings, *Refresh metadata every*).
 

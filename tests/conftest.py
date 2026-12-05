@@ -221,6 +221,7 @@ def offline_library(tmp_path, only: list[str]) -> Library:
     lib = Library(Settings(data_dir=tmp_path / "config", library_dir=tmp_path / "library"), indexer_key="demoidx")
     lib.app_settings.disabled_sources = [k for k in sources.available() if k not in only and not k.startswith("demo")]
     lib.app_settings.source_order = list(only)
+    lib.app_settings.fallback_indexers = []  # tests that want one register their own
     return lib
 
 
