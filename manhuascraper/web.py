@@ -11,12 +11,12 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, auth as authmod, forecast, indexers, lists, sources, stats
+from . import __version__, auth as authmod, filters, forecast, indexers, lists, sources, stats
 from .auth import Auth, AuthError
-from .db import Chapter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
+from .db import Chapter, ChapterRelease, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
@@ -554,24 +554,14 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.get("/api/series")
     def list_series():
         with lib.Session() as session:
-            counts = {}
-            rows = session.execute(
-                select(Chapter.series_id, Chapter.state, func.count()).group_by(Chapter.series_id, Chapter.state)
-            )
-            for sid, state, n in rows:
-                counts.setdefault(sid, {})[state.value] = n
+            counts = filters.chapter_counts(session)
             latest = dict(session.execute(select(Chapter.series_id, func.max(Chapter.published_at)).group_by(Chapter.series_id)).all())
             out = []
             for s in session.scalars(select(Series).options(selectinload(Series.links)).order_by(func.lower(Series.title))):
-                c = counts.get(s.id, {})
-                out.append(series_json(s, {
-                    "chapter_count": sum(c.values()),
-                    "downloaded_count": c.get("downloaded", 0),
-                    "queued_count": c.get("queued", 0) + c.get("downloading", 0),
-                    "failed_count": c.get("failed", 0),
-                    "locked_count": c.get("skipped", 0),
-                    "latest_chapter_at": latest.get(s.id),
-                }, links=False))
+                item = series_json(s, {**counts.get(s.id, filters.EMPTY_COUNTS), "latest_chapter_at": latest.get(s.id)},
+                                   links=False)
+                item["filters"] = filters.matching_filters(item)
+                out.append(item)
             return out
 
     @app.post("/api/series", status_code=201)
@@ -591,7 +581,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 selectinload(Series.links), selectinload(Series.chapters).selectinload(Chapter.releases)))
             if s is None:
                 raise HTTPException(404, "Series not found")
-            out = {**series_json(s), "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
+            counts = filters.chapter_counts(session, series_id).get(series_id, filters.EMPTY_COUNTS)
+            out = {**series_json(s, counts), "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
         out["forecast"] = forecast.series_forecast(lib, series_id)
         return out
 
@@ -732,6 +723,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         """Chapters that are not downloaded yet (missing) or failed, newest first, across the library."""
         state = DownloadState.MISSING if kind == "missing" else DownloadState.FAILED
         cond = [Chapter.state == state, Chapter.locked.is_(False), Chapter.ignored.is_(False)]
+        if kind == "missing":  # a chapter no site offers any more cannot be downloaded
+            cond.append(exists().where(ChapterRelease.chapter_id == Chapter.id, ChapterRelease.blocked.is_(False)))
         if monitored_only:
             cond.append(Series.monitored.is_(True))
         with lib.Session() as session:

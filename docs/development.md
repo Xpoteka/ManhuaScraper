@@ -55,6 +55,7 @@ Nothing touches the network. The pieces:
 | `test_importlists.py` | Import list syncs: matching, filters, series already in the library, deleted series not coming back, manual matches, the schedule and the API. |
 | `test_list_providers.py` | Each list provider against answers saved from the real sites (`tests/fixtures/lists`). |
 | `test_service.py` | Monitor modes, the queue, retries, early-access unlocks, monitoring, and that deleting files never touches files ManhuaScraper didn't create. |
+| `test_filters.py` | Library filters and the chapter counts behind them (missing vs queued vs unavailable), the same counts on the series page, Wanted and Statistics, and the 1.0.1 retry-place upgrade. |
 | `test_multisource.py` | Matching on the indexer and sites, merged chapter lists, download order and fallback, manual links and chapter fixes, ignore, delete, merge. |
 | `test_migration.py` | Upgrading a 0.3 database keeps series, chapters, states, files and history. |
 | `test_indexer.py` | MangaUpdates against recorded responses, status parsing, title matching rules. |

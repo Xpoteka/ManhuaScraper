@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from . import indexers, sources
@@ -630,7 +630,7 @@ class Library:
             if queue_new if queue_new is not None else s.monitored:
                 for ch in new + unlocked:
                     if ch.state == DownloadState.MISSING:
-                        ch.state, ch.queued_at = DownloadState.QUEUED, utcnow()
+                        ch.state, ch.queued_at, ch.retry_at = DownloadState.QUEUED, utcnow(), None
             if new and queue_new is None:
                 nums = ", ".join(f"{c.number:g}" for c in new[:10]) + ("..." if len(new) > 10 else "")
                 self._event(session, "refreshed", f"{s.title}: {len(new)} new chapter(s) ({nums})", "info", s)
@@ -901,6 +901,7 @@ class Library:
                 if queue and ch.state in (DownloadState.MISSING, DownloadState.FAILED, DownloadState.SKIPPED,
                                           DownloadState.DOWNLOADED) and not ch.locked:
                     ch.state, ch.queued_at, ch.error, ch.ignored = DownloadState.QUEUED, utcnow(), None, False
+                    ch.retry_at = None
                     self._retries.pop(ch.id, None)
                     n += 1
                 elif not queue and ch.state == DownloadState.QUEUED:
@@ -1058,6 +1059,7 @@ class Library:
                 Chapter.state.in_([DownloadState.MISSING, DownloadState.FAILED]),
                 Chapter.locked.is_(False),
                 Chapter.ignored.is_(False),
+                Chapter.releases.any(ChapterRelease.blocked.is_(False)),  # no site has it: nothing to download
             )).all()
         return self.set_chapters_state(list(ids), True)
 
@@ -1103,7 +1105,7 @@ class Library:
                      .where(Chapter.state == DownloadState.QUEUED)
                      .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number).limit(2000))
                 if ready_only:
-                    q = q.where(Chapter.queued_at <= utcnow())
+                    q = q.where(or_(Chapter.retry_at.is_(None), Chapter.retry_at <= utcnow()))
                 rows = session.execute(q).all()
                 if not rows:
                     return None
@@ -1209,7 +1211,9 @@ class Library:
                 return
             retry = retry and self.app_settings.retry_failed and tries < self.app_settings.max_retries
             row.state = DownloadState.QUEUED if retry else DownloadState.FAILED
-            row.queued_at = utcnow() + timedelta(minutes=5 * tries) if retry else row.queued_at
+            # A retry waits a little, but keeps the chapter's place in the queue: with a long
+            # backlog, going to the back would put it days behind.
+            row.retry_at = utcnow() + timedelta(minutes=5 * tries) if retry else None
             row.error = error[:1000]
             if not retry:
                 self._event(session, "failed", f"{series.title} {name}: {error}", "error",
@@ -1225,6 +1229,7 @@ class Library:
             row = session.get(Chapter, ch.id)
             if row:
                 row.state = DownloadState.DOWNLOADED
+                row.retry_at = None
                 row.file_path = rel_path
                 row.page_count = pages
                 row.error = None
@@ -1256,7 +1261,7 @@ class Library:
                     self._worker_count -= 1
                     return
             try:
-                # Retried chapters get a queued_at in the future, so they wait their turn.
+                # Retried chapters have a retry_at in the future; they are skipped until then.
                 job = self._claim()
                 if job:
                     self._run_download(*job)

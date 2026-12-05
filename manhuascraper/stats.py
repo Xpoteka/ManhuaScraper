@@ -10,8 +10,9 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 
+from . import filters
 from .db import Chapter, DownloadState, Event, IndexState, Series, SeriesSource
 
 #: How long the measured size of the CBZ files is reused, in seconds. Measuring
@@ -75,14 +76,7 @@ def compute(lib, days: int = 30, refresh_sizes: bool = False) -> dict:
         locked = session.scalar(select(func.count()).select_from(Chapter).where(Chapter.locked.is_(True))) or 0
         ignored = session.scalar(select(func.count()).select_from(Chapter).where(Chapter.ignored.is_(True))) or 0
         pages = session.scalar(select(func.sum(Chapter.page_count)).where(Chapter.state == DownloadState.DOWNLOADED)) or 0
-        by_series = {
-            sid: (have, total) for sid, have, total in session.execute(
-                select(Chapter.series_id,
-                       func.sum(case((Chapter.state == DownloadState.DOWNLOADED, 1), else_=0)),
-                       func.count())
-                .group_by(Chapter.series_id)
-            )
-        }
+        by_series = filters.chapter_counts(session)
         downloaded_from = dict(session.execute(
             select(Chapter.downloaded_from, func.count())
             .where(Chapter.state == DownloadState.DOWNLOADED).group_by(Chapter.downloaded_from)
@@ -101,6 +95,7 @@ def compute(lib, days: int = 30, refresh_sizes: bool = False) -> dict:
 
     sizes = file_sizes(lib, refresh_sizes)
     titles = {sid: title for sid, title, *_ in series}
+    monitored = {s.id: s.monitored for s in series}
 
     per_day = {(since + timedelta(days=i)).isoformat(): {"downloaded": 0, "failed": 0} for i in range(days)}
     for d, kind, n in activity:
@@ -118,15 +113,19 @@ def compute(lib, days: int = 30, refresh_sizes: bool = False) -> dict:
             "monitored": sum(1 for s in series if s.monitored),
             "by_status": dict(Counter(s.status.value for s in series)),
             "by_type": dict(Counter((s.series_type or "unknown") for s in series)),
-            "needs_match": sum(1 for s in series if s.index_state in (IndexState.PENDING, IndexState.REVIEW)),
-            "complete": sum(1 for sid, *_ in series if sid in by_series and by_series[sid][1]
-                            and by_series[sid][0] == by_series[sid][1]),
+            "needs_match": sum(1 for s in series if s.index_state == IndexState.REVIEW),
+            "matching": sum(1 for s in series if s.index_state == IndexState.PENDING),
+            "complete": sum(1 for c in by_series.values() if filters.all_downloaded(c)),
         },
         "chapters": {
             "total": sum(states.values()),
             "by_state": {s.value: states.get(s, 0) for s in DownloadState},
             "locked": locked,
             "ignored": ignored,
+            # What Wanted > Missing lists: downloadable chapters of monitored series, not queued yet.
+            "missing": sum(c["missing_count"] for sid, c in by_series.items() if monitored.get(sid)),
+            # Chapters a complete library has: not locked, ignored or gone from every site.
+            "available": sum(c["available_count"] for c in by_series.values()),
             "pages": int(pages),
         },
         "sites": [{"source": k, "series": linked.get(k, 0), "downloaded": downloaded_from.get(k, 0)} for k in sites],
@@ -137,7 +136,7 @@ def compute(lib, days: int = 30, refresh_sizes: bool = False) -> dict:
             "missing_files": sizes["missing_files"],
             "measured_at": sizes["measured_at"],
             "largest": [{"series_id": sid, "title": titles.get(sid, "?"), "size": size,
-                         "chapters": by_series.get(sid, (0, 0))[0]} for sid, size in largest],
+                         "chapters": by_series.get(sid, {}).get("downloaded_count", 0)} for sid, size in largest],
         },
         "disk": _disk(lib.settings.library_dir),
         "activity": [{"date": d, **v} for d, v in per_day.items()],

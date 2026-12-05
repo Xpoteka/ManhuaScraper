@@ -37,9 +37,9 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/series` | All series, sorted by title, with counts: `chapter_count`, `downloaded_count`, `queued_count`, `failed_count`, `locked_count`, `latest_chapter_at`. |
+| `GET` | `/api/series` | All series, sorted by title, with chapter counts and `filters`: the keys of the library filters the series is in (`monitored`, `unmonitored`, `ongoing`, `completed`, `hiatus`, `cancelled`, `missing`, `queued`, `failed`, `downloaded`, `review`, `nosite`). Counts: `chapter_count` (all), `downloaded_count`, `missing_count` (can be downloaded, not queued yet), `queued_count` (queued or downloading), `retrying_count` (the queued ones waiting for another try after a failure), `failed_count`, `locked_count`, `ignored_count`, `unavailable_count` (no site offers it any more), `available_count` (what a complete series has: all but locked, ignored and unavailable). Also `latest_chapter_at`. |
 | `POST` | `/api/series` | Add a series. Body `{"indexer_id": "19455438921", "monitor": "all"}` (add `"indexer": "mangadex"` for a MangaDex id), or from a site `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`. `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
-| `GET` | `/api/series/{id}` | Series details, site `links` and `chapters` (newest first, each with its `releases`). |
+| `GET` | `/api/series/{id}` | Series details, the same counts as `/api/series`, site `links` and `chapters` (newest first, each with its `releases`). |
 | `PATCH` | `/api/series/{id}` | Change `{"monitored": true}` and/or `{"preferred_source": "asurascans"}` (`""` = default order). Returns the series. |
 | `DELETE` | `/api/series/{id}?delete_files=false` | Remove a series. With `delete_files=true` it also deletes the files it downloaded (see [Removing a series](usage.md#removing-a-series)). Returns 204. |
 | `POST` | `/api/series/{id}/refresh` | Re-read metadata and every site now. Returns `{"new_chapters": 2}`. |
@@ -103,7 +103,7 @@ A chapter:
 | --- | --- | --- |
 | `POST` | `/api/chapters/queue` | `{"ids": [1, 2], "queue": true}` queues chapters (also re-downloads downloaded ones); `"queue": false` un-queues them. Locked chapters are ignored. Returns `{"changed": 2}`. |
 | `GET` | `/api/queue` | `{"current", "total", "items", "failed"}`: the chapter downloading now (`chapter_id`, `series_title`, `chapter_name`, `done`, `total` pages), the number queued, the first 500 queued chapters in order, and the last 100 failed ones. Items carry `series_id` and `series_title`. |
-| `GET` | `/api/wanted?kind=missing&page=1&page_size=50&monitored_only=true` | Chapters not downloaded yet (`kind=missing`) or failed after every retry (`kind=failed`), across the library, newest release first. Locked chapters are left out; `monitored_only=false` includes unmonitored series. `page_size` up to 500. Returns `{"total", "page", "page_size", "items"}`; items are chapters with `series_id` and `series_title`. |
+| `GET` | `/api/wanted?kind=missing&page=1&page_size=50&monitored_only=true` | Chapters not downloaded yet (`kind=missing`) or failed after every retry (`kind=failed`), across the library, newest release first. Locked chapters, and chapters no site offers any more, are left out; `monitored_only=false` includes unmonitored series. `page_size` up to 500. Returns `{"total", "page", "page_size", "items"}`; items are chapters with `series_id` and `series_title`. |
 | `GET` | `/api/history?limit=100&series_id=` | Activity, newest first (`limit` up to 1000): `[{"id", "at", "level", "kind", "series_id", "message"}]`. `kind` is `added`, `refreshed`, `linked`, `review`, `fixed`, `merged`, `downloaded`, `failed` or `deleted`; `level` is `info`, `success`, `warning` or `error`. |
 
 ## Calendar

@@ -133,7 +133,9 @@ class Chapter(Base):
     ignored: Mapped[bool] = mapped_column(Boolean, default=False)  # the user does not want it
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     state: Mapped[DownloadState] = mapped_column(Enum(DownloadState), default=DownloadState.MISSING, index=True)
-    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # place in the download queue
+    #: A failed download waits until then before its next try, but keeps its place in the queue.
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     file_path: Mapped[str | None] = mapped_column(String(1000))
     page_count: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)

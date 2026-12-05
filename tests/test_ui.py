@@ -705,3 +705,51 @@ def test_browser_login(live_server_auth, viewport):
 
         assert not errors, errors
         browser.close()
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}])
+def test_browser_library_filters(live_server, ui_lib, viewport):
+    """Series One has chapters nobody queued (missing); Series Two has all of its chapters in the queue."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+        titles = lambda: sorted(page.locator(".poster .t").all_inner_texts())
+
+        def pick(key):
+            page.click("#filterMenu summary")
+            pop = page.locator("#filterMenu .menu-pop")
+            pop.wait_for(state="visible")
+            item = page.locator(f"[data-filter={key}]")
+            item.scroll_into_view_if_needed()
+            box = pop.bounding_box()
+            assert box["y"] + box["height"] <= viewport["height"] + 1 or page.evaluate(
+                "() => { const p = document.querySelector('#filterMenu .menu-pop'); return p.scrollHeight > p.clientHeight }"), \
+                "the filter menu runs off the screen"
+            item.click()
+            # The library redraws once the new list is in; the picked filter then carries the check mark.
+            page.wait_for_selector(f"[data-filter={key}] .check svg", state="attached")
+
+        pick("missing")
+        assert titles() == ["Series One"]
+        pick("queued")
+        assert titles() == ["Series Two"]
+        pick("downloaded")
+        page.wait_for_selector("text=No series match")
+        pick("ongoing")
+        assert titles() == ["Series One", "Series Two"]
+        pick("all")
+        assert page.locator("#libFooter").inner_text().count("5 missing") == 1  # only Series One's chapters
+
+        _states(ui_lib, {n: DownloadState.DOWNLOADED for n in (1.0, 2.0, 3.0, 4.0, 5.0)})
+        page.reload()
+        page.wait_for_selector(".poster")
+        pick("downloaded")
+        assert titles() == ["Series One", "Series Two"]
+        pick("all")
+        browser.close()
+        assert not errors, errors
