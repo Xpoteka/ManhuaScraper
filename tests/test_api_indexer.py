@@ -20,7 +20,9 @@ def ids(client, sid):
 
 
 def test_indexer_info_and_search(client):
-    assert client.get("/api/indexer").json() == {"key": "demoidx", "name": "Demo Index", "url": "https://index.example"}
+    assert client.get("/api/indexer").json() == {"key": "demoidx", "name": "Demo Index", "url": "https://index.example",
+                                                 "all": [{"key": "demoidx", "name": "Demo Index",
+                                                          "url": "https://index.example"}]}
     res = client.get("/api/indexer/search", params={"q": "tower"}).json()
     assert res[0]["indexer_id"] == "1" and res[0]["library_id"] is None
     sid = client.post("/api/series", json={"indexer_id": "1", "monitor": "none"}).json()["id"]

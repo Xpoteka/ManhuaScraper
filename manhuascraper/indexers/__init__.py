@@ -14,6 +14,8 @@ from .base import Indexer, IndexerSeries, IndexerSummary
 log = logging.getLogger(__name__)
 
 DEFAULT = "mangaupdates"
+#: Tried, in this order, for series the main indexer does not list.
+DEFAULT_FALLBACKS = ["mangadex"]
 _registry: dict[str, type[Indexer]] = {}
 _loaded = False
 
@@ -27,9 +29,11 @@ def available() -> dict[str, type[Indexer]]:
     global _loaded
     if not _loaded:
         _loaded = True
+        from .mangadex import MangaDex
         from .mangaupdates import MangaUpdates
 
         register(MangaUpdates)
+        register(MangaDex)
         for ep in entry_points(group="manhuascraper.indexers"):
             try:
                 register(ep.load())
@@ -45,4 +49,4 @@ def get(key: str = DEFAULT) -> Indexer:
     return reg[key]()
 
 
-__all__ = ["DEFAULT", "Indexer", "IndexerSeries", "IndexerSummary", "available", "get", "register"]
+__all__ = ["DEFAULT", "DEFAULT_FALLBACKS", "Indexer", "IndexerSeries", "IndexerSummary", "available", "get", "register"]

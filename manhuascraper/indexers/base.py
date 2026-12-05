@@ -54,6 +54,9 @@ class Indexer(abc.ABC):
     name: str
     base_url: str
     rate_limit: float = 1.0
+    #: Hosts whose images browsers can't load directly (hotlink protection);
+    #: the web UI fetches covers from these through the app instead.
+    proxied_image_hosts: tuple[str, ...] = ()
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self.http = http or HttpClient(rate_limit=self.rate_limit)

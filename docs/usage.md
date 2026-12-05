@@ -99,6 +99,7 @@ The same package has a CLI, handy for checking a site or downloading a few chapt
 ```bash
 manhuascraper sources                                     # list sites
 manhuascraper lookup "martial peak"                       # search MangaUpdates (ids for `add`)
+manhuascraper lookup -i mangadex "dungeon crawler carl"   # search MangaDex (add with `add -i mangadex <id>`)
 manhuascraper add 19455438921 --monitor all               # add by MangaUpdates id
 manhuascraper search mangahub "martial peak"              # search a site (empty query: popular)
 manhuascraper info https://mangahub.io/manga/martial-peak # metadata + latest chapters

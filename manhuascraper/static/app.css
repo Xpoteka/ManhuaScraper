@@ -516,7 +516,7 @@ table.list tr.selected td { background: var(--accent-soft); }
   .hero .inner { grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding: 18px 14px 18px; }
   .hero h1 { font-size: 20px; gap: 8px; margin-top: 0; }
   .monitor-btn { width: 30px; height: 30px; }
-  .hero .facts, .hero .desc, .hero .tags, .hero .desc-more { grid-column: 1 / -1; }
+  .hero .facts, .hero .desc, .hero .tags, .hero .desc-more, .hero .notice { grid-column: 1 / -1; }
   .hero .main { display: contents; }
   .hero .top { min-width: 0; }
   .hero .facts { grid-template-columns: 1fr 1fr; gap: 10px 14px; }
@@ -577,7 +577,7 @@ table.list tr.selected td { background: var(--accent-soft); }
 .pill.ignored { background: var(--surface-3); color: var(--faint); }
 .notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius); margin-bottom: 14px; max-width: 900px; }
 .notice.warning { background: rgba(245, 158, 11, .12); color: var(--warn); }
-.notice .link-btn { color: inherit; text-decoration: underline; }
+.notice .link-btn { color: inherit; text-decoration: underline; display: inline; text-align: left; }
 .sites-card .card-head { flex-wrap: wrap; }
 .sites-card .card-head .spacer { flex: 1; }
 .sites-card select { width: auto; }

@@ -82,9 +82,12 @@ def pages(
 
 
 @app.command()
-def lookup(query: str) -> None:
-    """Search the metadata indexer (MangaUpdates)."""
-    idx = indexers.get(Settings.from_env().indexer)
+def lookup(
+    query: str,
+    indexer: str | None = typer.Option(None, "--indexer", "-i", help="mangaupdates (default) or mangadex"),
+) -> None:
+    """Search a metadata indexer (MangaUpdates unless --indexer says otherwise)."""
+    idx = indexers.get(indexer or Settings.from_env().indexer)
     for r in idx.search(query):
         latest = f"{r.latest_chapter:g} ch" if r.latest_chapter else ""
         typer.echo(f"{r.indexer_id:15} {(r.type or ''):8} {(r.year or ''):5} {latest:8} {r.title}")
@@ -95,18 +98,22 @@ def add(
     series: str = typer.Argument(..., help="Indexer id (see `lookup`), a site series id, or a URL"),
     source: str | None = typer.Option(None, "--source", "-s", help="Add from this site instead of the indexer"),
     monitor: str = typer.Option("none", help="all, future or none"),
+    indexer: str | None = typer.Option(None, "--indexer", "-i", help="Indexer of the id: mangaupdates (default) or mangadex"),
 ) -> None:
     """Add a series to the library, find it on every site and index its chapters."""
     from .service import Library
 
     lib = Library()
-    if series.startswith(("http://", "https://")) and lib.indexer.id_from_url(series):
-        sid = lib.add_series(lib.indexer.id_from_url(series), monitor)
+    by_url = None
+    if series.startswith(("http://", "https://")):
+        by_url = next(((k, i) for k in lib.indexer_keys() if (i := lib.indexer_for(k).id_from_url(series))), None)
+    if by_url:
+        sid = lib.add_series(by_url[1], monitor, indexer_key=by_url[0])
     elif source or series.startswith(("http://", "https://")):
         src, ssid = _resolve(source, series)
         sid = lib.add_series(None, monitor, src.key, ssid)
     else:
-        sid = lib.add_series(series, monitor)
+        sid = lib.add_series(series, monitor, indexer_key=indexer)
     with lib.Session() as session:
         s = session.get(Series, sid)
         sites = ", ".join(lk.source for lk in s.links if lk.source_series_id) or "no site"
