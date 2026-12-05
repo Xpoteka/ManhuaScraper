@@ -48,6 +48,17 @@ def test_search_site_error_is_502(client, monkeypatch, library):
     assert r.status_code == 502 and "cloudflare says no" in r.json()["detail"]
 
 
+def test_search_sends_mangadex_covers_through_the_app(client, monkeypatch, library):
+    from manhuascraper.sources import SeriesSummary
+
+    cover = "https://uploads.mangadex.org/covers/abc/def.jpg"
+    monkeypatch.setattr(library.source("demo"), "search", lambda q, page=1: [
+        SeriesSummary("demo", "a", "A", cover, None), SeriesSummary("demo", "b", "B", "https://demo.example/c.png", None)])
+    res = client.get("/api/search", params={"source": "demo", "q": "x"}).json()
+    assert res[0]["cover_url"].startswith("/api/indexer/image?indexer=mangadex&url=")
+    assert res[1]["cover_url"] == "https://demo.example/c.png"
+
+
 def test_search_by_url(client):
     res = client.get("/api/search", params={"source": "demo", "q": "https://demo.example/series/tower"}).json()
     assert res[0]["series_id"] == "tower" and res[0]["title"] == "The Tower: Return?"

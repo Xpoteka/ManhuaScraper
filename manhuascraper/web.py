@@ -54,6 +54,15 @@ def _image_link(indexer_key: str | None, url: str | None) -> str | None:
     return url
 
 
+def _proxied_cover(url: str | None) -> str | None:
+    """A site cover served from an indexer's image host that blocks hotlinks (MangaDex)."""
+    host = urllib.parse.urlparse(url).hostname if url else None
+    for key, cls in indexers.available().items():
+        if host and host in cls.proxied_image_hosts:
+            return _image_link(key, url)
+    return url
+
+
 def _indexer_name(key: str | None) -> str | None:
     cls = indexers.available().get(key) if key else None
     return cls.name if cls else key
@@ -547,7 +556,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         with lib.Session() as session:
             have = {(s, i): sid for s, i, sid in session.execute(
                 select(SeriesSource.source, SeriesSource.source_series_id, SeriesSource.series_id))}
-        return [{**r.__dict__, "library_id": have.get((r.source, r.series_id))} for r in results]
+        return [{**r.__dict__, "cover_url": _proxied_cover(r.cover_url), "library_id": have.get((r.source, r.series_id))}
+                for r in results]
 
     # ---------------------------------------------------------------- series
 

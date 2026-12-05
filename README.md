@@ -35,6 +35,8 @@ The library, a series with its chapters, the download queue and the wanted list,
 | `mangahub` | [MangaHub](https://mangahub.io) | GraphQL API |
 | `asurascans` | [Asura Scans](https://asurascans.com) | JSON API; premium and early-access chapters are skipped until free |
 | `webtoons` | [WEBTOON](https://www.webtoons.com/en/) | Official English Naver Webtoon. Originals only (not Canvas); only free episodes, never Fast Pass |
+| `comizy` | [Comizy](https://comizy.io) | Formerly MangaBuddy. Page data and its chapter API; chapters without a number (notices) are skipped |
+| `mangadex` | [MangaDex](https://mangadex.org) | Official API, English chapters hosted on MangaDex only (no external or licensed-away chapters) |
 
 Each site is a plugin. To add one, see [Writing a source](docs/writing-a-source.md).
 

@@ -1,0 +1,118 @@
+{
+ "success": true,
+ "data": {
+  "chapters": [
+   {
+    "id": "GNz03maj",
+    "url": "/solo-leveling/chapter-202",
+    "name": "Chapter 202",
+    "slug": "chapter-202",
+    "views": 316,
+    "comments_count": 0,
+    "updated_at": "2025-01-10T14:29:04.000Z",
+    "number": 270,
+    "cv": 1796469620774
+   },
+   {
+    "id": "A5LPRkp5",
+    "url": "/solo-leveling/chapter-201",
+    "name": "Chapter 201",
+    "slug": "chapter-201",
+    "views": 113,
+    "comments_count": 0,
+    "updated_at": "2025-01-10T14:29:04.000Z",
+    "number": 269,
+    "cv": 1796469620774
+   },
+   {
+    "id": "kj8WBMr5",
+    "url": "/solo-leveling/chapter-notice-official-translation",
+    "name": "Chapter : Notice (official translation)",
+    "slug": "chapter-notice-official-translation",
+    "views": 35,
+    "comments_count": 0,
+    "updated_at": "2023-01-27T20:04:27.000Z",
+    "number": 268,
+    "cv": 1796469620774
+   },
+   {
+    "id": "vNAPx6dO",
+    "url": "/solo-leveling/chapter-side-story-1",
+    "name": "Chapter side-story-1",
+    "slug": "chapter-side-story-1",
+    "views": 87,
+    "comments_count": 0,
+    "updated_at": "2023-01-21T14:36:33.000Z",
+    "number": 267,
+    "cv": 1796469620774
+   },
+   {
+    "id": "L5MPE4JN",
+    "url": "/solo-leveling/chapter-spoiler",
+    "name": "Chapter spoiler",
+    "slug": "chapter-spoiler",
+    "views": 39,
+    "comments_count": 0,
+    "updated_at": "2023-01-14T12:34:24.000Z",
+    "number": 266,
+    "cv": 1796469620774
+   },
+   {
+    "id": "yOdr1EL5",
+    "url": "/solo-leveling/notice-abt-the-artist-late-upload",
+    "name": "Notice. : Abt the Artist {Late Upload}",
+    "slug": "notice-abt-the-artist-late-upload",
+    "views": 38,
+    "comments_count": 0,
+    "updated_at": "2022-08-20T05:58:12.000Z",
+    "number": 265,
+    "cv": 1796469620774
+   },
+   {
+    "id": "P5erQ0Vj",
+    "url": "/solo-leveling/notice-sad-news",
+    "name": "Notice. : Sad News",
+    "slug": "notice-sad-news",
+    "views": 48,
+    "comments_count": 0,
+    "updated_at": "2022-08-20T05:58:12.000Z",
+    "number": 264,
+    "cv": 1796469620774
+   },
+   {
+    "id": "kNxRD4nj",
+    "url": "/solo-leveling/chapter-1",
+    "name": "Chapter 1",
+    "slug": "chapter-1",
+    "views": 545,
+    "comments_count": 0,
+    "updated_at": "2019-08-26T02:33:12.000Z",
+    "number": 3,
+    "cv": 1796469620774
+   },
+   {
+    "id": "Zjon4yd5",
+    "url": "/solo-leveling/chapter-0-prologue",
+    "name": "Chapter 0: Prologue",
+    "slug": "chapter-0-prologue",
+    "views": 401,
+    "comments_count": 0,
+    "updated_at": "2019-12-20T00:37:12.000Z",
+    "number": 2,
+    "cv": 1796469620774
+   },
+   {
+    "id": "eOarYAWN",
+    "url": "/solo-leveling/chapter-0-1",
+    "name": "Chapter 0.1",
+    "slug": "chapter-0-1",
+    "views": 705,
+    "comments_count": 0,
+    "updated_at": "2026-06-25T12:27:51.000Z",
+    "number": 1,
+    "cv": 1796469620774
+   }
+  ]
+ },
+ "message": "Chapter list retrieved successfully"
+}
