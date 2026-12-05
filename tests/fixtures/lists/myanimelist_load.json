@@ -1,0 +1,93 @@
+[
+ {
+  "id": 5235468,
+  "status": 1,
+  "manga_title": "All Rounder Meguru",
+  "manga_english": "All Rounder Meguru",
+  "title_localized": null,
+  "manga_id": 14090,
+  "manga_url": "/manga/14090/All_Rounder_Meguru",
+  "manga_image_path": "https://cdn.myanimelist.net/r/192x272/images/manga/3/63135.jpg?s=5bfea7901bbbd4df725dc7bb40b393f7",
+  "manga_media_type_string": "Manga",
+  "manga_num_chapters": 178,
+  "manga_publishing_status": 2
+ },
+ {
+  "id": 34169,
+  "status": 1,
+  "manga_title": "Bleach",
+  "manga_english": "Bleach",
+  "title_localized": null,
+  "manga_id": 12,
+  "manga_url": "/manga/12/Bleach",
+  "manga_image_path": "https://cdn.myanimelist.net/r/192x272/images/manga/3/180031.jpg?s=209167587b76353f2bf643f6fae8e63f",
+  "manga_media_type_string": "Manga",
+  "manga_num_chapters": 705,
+  "manga_publishing_status": 2
+ },
+ {
+  "id": 79561,
+  "status": 1,
+  "manga_title": "Girls Saurus DX",
+  "manga_english": "",
+  "title_localized": null,
+  "manga_id": 1096,
+  "manga_url": "/manga/1096/Girls_Saurus_DX",
+  "manga_image_path": "https://cdn.myanimelist.net/r/192x272/images/manga/2/274669.jpg?s=2bf2c8fb91a4409fe3fc3048ff77980c",
+  "manga_media_type_string": "Manga",
+  "manga_num_chapters": 66,
+  "manga_publishing_status": 2
+ },
+ {
+  "id": 3,
+  "status": 1,
+  "manga_title": "Hajime no Ippo",
+  "manga_english": "Hajime no Ippo: Fighting Spirit!",
+  "title_localized": null,
+  "manga_id": 7,
+  "manga_url": "/manga/7/Hajime_no_Ippo",
+  "manga_image_path": "https://cdn.myanimelist.net/r/192x272/images/manga/2/250313.jpg?s=4a57ae051c87810fcd453c1ba042557b",
+  "manga_media_type_string": "Manga",
+  "manga_num_chapters": 0,
+  "manga_publishing_status": 1
+ },
+ {
+  "id": 21628,
+  "status": 1,
+  "manga_title": "Unbalance x2",
+  "manga_english": "",
+  "title_localized": null,
+  "manga_id": 1121,
+  "manga_url": "/manga/1121/Unbalance_x2",
+  "manga_image_path": "https://cdn.myanimelist.net/r/192x272/images/manga/1/159439.jpg?s=29b7642dfcdf0328eb8a65972815408e",
+  "manga_media_type_string": "Manhwa",
+  "manga_num_chapters": 82,
+  "manga_publishing_status": 2
+ },
+ {
+  "id": 30920,
+  "status": 2,
+  "manga_title": "Show Me The Money",
+  "manga_english": "",
+  "title_localized": null,
+  "manga_id": 1300,
+  "manga_url": "/manga/1300/Show_Me_The_Money",
+  "manga_image_path": "https://cdn.myanimelist.net/r/192x272/images/manga/3/25105.jpg?s=b053820943c3163d2b916fad4c175f59",
+  "manga_media_type_string": "Manhua",
+  "manga_num_chapters": 11,
+  "manga_publishing_status": 2
+ },
+ {
+  "id": 2054546,
+  "status": 6,
+  "manga_title": "Aflame Inferno",
+  "manga_english": "",
+  "title_localized": null,
+  "manga_id": 4344,
+  "manga_url": "/manga/4344/Aflame_Inferno",
+  "manga_image_path": "https://cdn.myanimelist.net/r/192x272/images/manga/1/55009.jpg?s=c834f651daf24df7703c187b50019873",
+  "manga_media_type_string": "Manhwa",
+  "manga_num_chapters": 50,
+  "manga_publishing_status": 4
+ }
+]

@@ -2,6 +2,8 @@
 
 ## Adding a series
 
+To add every series on your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, and keep adding new ones, use [Import lists](import-lists.md).
+
 Search for a title on **Add New**: the results come from MangaUpdates, with type, year and chapter count to tell similar names apart. You can also paste a MangaUpdates link, or a link to the series on one of the [supported sites](../README.md#supported-sites) (for example `https://mangahub.io/manga/martial-peak`); a site link is then matched to MangaUpdates by its title. See [Metadata and sites](metadata-and-sites.md).
 
 When you add a series, choose what to monitor:
