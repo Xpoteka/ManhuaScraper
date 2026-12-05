@@ -45,6 +45,22 @@ Everything you set by hand is kept: refreshes never overwrite it.
 | Prefer one site for one chapter | Chapter dialog, **Try first**. |
 | Two library entries are the same series | Pick the MangaUpdates entry on the second one: ManhuaScraper says it is already in the library and offers to **merge**. Sites, chapters and downloaded files move into the first one; nothing is deleted. |
 
+## Artwork, cast and chapter names (2.2.0)
+
+MangaUpdates says what a series is. For [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) ManhuaScraper also looks a series up on two more free databases, in the background:
+
+- **AniList**: a banner, a large cover, the characters and staff with their pictures, ranked tags (spoilers marked), the average score, start and end dates, related series (sequels, the anime ...) and links to the official sites.
+- **MangaDex**: a sharp cover, and chapter names and volume numbers, which the download sites often leave out.
+- **MangaUpdates** itself now also gives the readers' tags (categories), its rating, publishers and related series.
+
+The entries are found from the surest clue to the weakest: the MangaDex entry that links back to the series' MangaUpdates page, the import list that added the series, MangaDex' link to AniList or MyAnimeList, and only then a title search that must be confident (same country and year). When nothing is sure, nothing is shown, rather than another series' cast.
+
+It runs with the regular checks (details again every week, chapter names when new chapters have none), and right away when the reader opens a series that was never looked up. Pictures are fetched when the reader first shows them and kept in `<data>/artwork`, not in the library folder.
+
+A wrong or missing match: on the series page, **Artwork & cast › Change**, paste the right AniList and/or MangaDex page (or leave one empty for none). **Find automatically** forgets the pick. To switch the whole thing off: **Settings › Metadata › Artwork, cast and chapter names**.
+
+Chapter names: a site's name wins when it has a real one; "Chapter 12" or "Ep. 12" is not a name, so the reader then shows MangaDex' name for it.
+
 ## Download order
 
 For each chapter the sites are tried in this order, skipping sites that have it locked or marked wrong:
