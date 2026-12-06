@@ -846,6 +846,7 @@ const INDEX_STATE = {
 
 function linkStatus(lk) {
   if (lk.error) return `<span class="pill error" title="${esc(lk.error)}">Error</span>`;
+  if (lk.warning) return `<span class="pill warning" title="${esc(lk.warning)}">Too many chapters</span>`;
   if (!lk.series_id) return lk.manual ? `<span class="pill skipped">Unlinked</span>` : `<span class="pill missing">Not found</span>`;
   return lk.manual ? `<span class="pill ok">Set by hand</span>` : `<span class="pill ok" title="Title match ${Math.round((lk.score || 0) * 100)}%">Found</span>`;
 }
@@ -919,7 +920,9 @@ async function seriesPage(id) {
           return `<tr>
             <td class="nowrap"><b>${esc(x.name)}</b></td>
             <td style="min-width:0">${lk.series_id ? `<a href="${esc(lk.url || "#")}" target="_blank" rel="noopener">${esc(lk.title || lk.series_id)}</a> <span class="muted small">· ${plural(n, "chapter")}</span>` : `<span class="muted">${lk.manual ? "Not used for this series" : lk.last_searched_at ? "Not found by title" : "Not searched yet"}</span>`}
-              ${lk.error ? `<div class="err-text">${esc(lk.error.slice(0, 200))}</div>` : ""}</td>
+              ${lk.error ? `<div class="err-text">${esc(lk.error.slice(0, 200))}</div>` : ""}
+              ${lk.warning ? `<div class="err-text">${esc(lk.warning)} <button class="link-btn" data-trust="${esc(x.key)}">Trust this site</button></div>` : ""}
+              ${lk.trusted ? `<div class="muted small">All its chapters count. <button class="link-btn" data-untrust="${esc(x.key)}">Stop trusting</button></div>` : ""}</td>
             <td class="nowrap">${linkStatus(lk)}</td>
             <td class="act nowrap">
               <button class="btn small" data-link="${esc(x.key)}">${lk.series_id ? "Change" : "Find"}</button>
@@ -1098,6 +1101,17 @@ async function seriesPage(id) {
   $("#sites").addEventListener("click", async e => {
     const l = e.target.closest("[data-link]");
     if (l) return linkDialog(s, l.dataset.link, reload);
+    const tr = e.target.closest("[data-trust], [data-untrust]");
+    if (tr) {
+      const key = tr.dataset.trust || tr.dataset.untrust, trusted = !!tr.dataset.trust;
+      if (trusted) {
+        const ok = await confirmDialog({ title: `Trust ${sourceName(key)} for this series?`, ok: "Trust",
+          text: "All the chapters it lists are added, even ones the indexer and the other sites don't know." });
+        if (!ok) return;
+      }
+      try { s = await api(`/series/${id}/sources/${key}/trust`, { method: "PUT", body: { trusted } }); renderHeader(); renderChapters(); } catch (err) { toast(err.message, "error"); }
+      return;
+    }
     const u = e.target.closest("[data-unlink]");
     if (u) {
       const ok = await confirmDialog({ title: `Stop using ${sourceName(u.dataset.unlink)} for this series?`, ok: "Unlink",

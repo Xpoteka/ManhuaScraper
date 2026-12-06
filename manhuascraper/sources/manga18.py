@@ -58,6 +58,7 @@ class Manga18Base(Source):
     hosts: frozenset[str] = frozenset()
     popular_path = "/"
     adult = True
+    network = "manga18"
     rate_limit = 2.0
     download_chapters = 3
     download_pages = 4

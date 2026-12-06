@@ -35,7 +35,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from .adult import is_adult
-from . import indexers, sidecar, sources, webhook
+from . import chaptercheck, indexers, sidecar, sources, webhook
 from .config import Settings
 from .db import (
     Chapter,
@@ -696,6 +696,9 @@ class Library:
             for rel in list(ch.releases):
                 if not rel.manual and not rel.blocked and current.get(rel.source) != rel.source_series_id:
                     ch.releases.remove(rel)
+        # Sites only supply files: a chapter only one site lists, far past what the
+        # indexer and the other sites know, is not added (see chaptercheck).
+        verdict = self._chapter_verdict(s, fetched)
         for key, details in fetched.items():
             seen: set[float] = set()
             for info in details.chapters:
@@ -703,6 +706,9 @@ class Library:
                     continue  # sites sometimes list a chapter twice
                 seen.add(info.number)
                 ch = by_number.get(info.number)
+                if verdict.rejects(key, info.number) and not (
+                        ch is not None and any(r.source == key and r.manual for r in ch.releases)):
+                    continue
                 if ch is None:
                     ch = Chapter(number=info.number, state=DownloadState.MISSING, locked=False, ignored=False)
                     s.chapters.append(ch)
@@ -722,6 +728,10 @@ class Library:
                 rel.published_at = info.published_at
                 rel.locked = info.locked
                 rel.free_at = info.free_at if info.locked else None
+        dropped, _kept = self._apply_chapter_check(session, s, verdict)
+        if dropped:
+            self._event(session, "unconfirmed", f"{s.title}: removed {len(dropped)} chapter(s) only a suspect "
+                        f"site lists ({_numbers(dropped)})", "warning", s)
         unlocked: list[Chapter] = []
         order = self.source_order(s.preferred_source)
         for ch in s.chapters:
@@ -729,6 +739,144 @@ class Library:
                 unlocked.append(ch)
         session.flush()
         return new, unlocked
+
+    # ------------------------------------------------------------ chapter check
+
+    def _chapter_verdict(self, s: Series, fetched: dict[str, SeriesDetails] | None = None
+                         ) -> chaptercheck.Verdict:
+        """Judge each site's chapter list against the indexer and the other sites."""
+        fetched = fetched or {}
+        lists: dict[str, set[float]] = {}
+        for ch in s.chapters:
+            for rel in ch.releases:
+                if not rel.blocked and rel.source not in fetched:
+                    lists.setdefault(rel.source, set()).add(ch.number)
+        for key, details in fetched.items():
+            lists[key] = {c.number for c in details.chapters}
+        available = sources.available()
+        network = {k: available[k].network for k in lists if k in available and available[k].network}
+        # A site linked by hand is the user's choice, not the site's: it is trusted too.
+        trusted = {lk.source for lk in s.links if lk.source_series_id and (lk.trusted or lk.manual)}
+        verdict = chaptercheck.check(s.latest_chapter, lists, network, trusted)
+        if verdict.confirmed is not None:
+            # A site found suspect on its full list stays suspect while only part of that list is
+            # in the database (its downloaded extras, say), until a refresh reads it again.
+            for lk in s.links:
+                if (lk.warning and not lk.trusted and lk.source not in fetched and lk.source in lists
+                        and lk.source not in verdict.suspect):
+                    verdict.suspect[lk.source] = max(lists[lk.source])
+        return verdict
+
+    def _apply_chapter_check(self, session: Session, s: Series, verdict: chaptercheck.Verdict,
+                             delete_files: bool = False, dry_run: bool = False, fresh: bool = True
+                             ) -> tuple[list[float], list[float]]:
+        """Drop the releases the verdict rejects, and the chapters left without a site.
+
+        Returns (chapters removed, downloaded chapters kept). A downloaded
+        chapter only goes with ``delete_files``, together with its file; one
+        that is downloading right now is left alone. Releases picked by hand
+        stay. Each suspect site gets a warning on its link; with ``fresh``
+        (every site's list was just read) the other links lose theirs.
+        """
+        dropped: list[float] = []
+        kept: list[float] = []
+        for ch in list(s.chapters):
+            bad = [r for r in ch.releases if not r.manual and not r.blocked and verdict.rejects(r.source, ch.number)]
+            if not bad:
+                continue
+            left = [r for r in ch.releases if not r.blocked and r not in bad]
+            if left:  # another site has this chapter: it stays, only the suspect copy goes
+                if not dry_run:
+                    for rel in bad:
+                        ch.releases.remove(rel)
+                continue
+            if ch.state == DownloadState.DOWNLOADING:
+                continue  # the next check takes it
+            downloaded = ch.state == DownloadState.DOWNLOADED or bool(ch.file_path)
+            if downloaded and not delete_files:
+                kept.append(ch.number)
+                continue
+            dropped.append(ch.number)
+            if dry_run:
+                continue
+            if downloaded:
+                path = self._library_file(ch.file_path)
+                if path:
+                    path.unlink()
+            s.chapters.remove(ch)
+        if dropped and not dry_run:
+            self.sidecars.mark(s.id)
+        if not dry_run:
+            name = None
+            try:
+                name = self.indexer_for(s.indexer).name if s.indexer else None
+            except Exception:
+                pass
+            for lk in s.links:
+                warning = verdict.warning(lk.source, name, s.latest_chapter) if lk.source_series_id else None
+                if warning and not lk.warning:
+                    site = sources.available().get(lk.source)
+                    self._event(session, "unconfirmed", f"{s.title}: {site.name if site else lk.source} "
+                                + warning[0].lower() + warning[1:], "warning", s)
+                if fresh or (warning and not lk.warning):
+                    lk.warning = warning
+            session.flush()
+        return dropped, kept
+
+    def check_chapters(self, series_ids: list[int] | None = None, delete_files: bool = False,
+                       dry_run: bool = True) -> dict:
+        """Run the chapter check over the library as it is in the database, without asking any site.
+
+        Finds chapters that only a suspect site lists (see chaptercheck). With
+        ``dry_run`` (the default) nothing changes; otherwise they are removed,
+        and downloaded ones too (with their files) when ``delete_files``.
+        """
+        report: list[dict] = []
+        with self.Session() as session:
+            ids = series_ids or list(session.scalars(select(Series.id).order_by(Series.id)))
+        for sid in ids:
+            with self._series_lock(sid), self.Session.begin() as session:
+                s = session.get(Series, sid)
+                if s is None:
+                    continue
+                verdict = self._chapter_verdict(s)
+                if not verdict.suspect:
+                    continue
+                dropped, kept = self._apply_chapter_check(session, s, verdict, delete_files, dry_run, fresh=False)
+                if not dropped and not kept:
+                    continue
+                report.append({
+                    "id": s.id, "title": s.title, "latest_chapter": s.latest_chapter,
+                    "confirmed": verdict.confirmed, "suspect": verdict.suspect,
+                    "removed": dropped, "kept_downloaded": kept,
+                })
+                if not dry_run and (dropped or kept):
+                    self._event(session, "unconfirmed",
+                                f"{s.title}: chapter check removed {len(dropped)} chapter(s)"
+                                + (f" ({_numbers(dropped)})" if dropped else "")
+                                + (f", kept {len(kept)} downloaded ({_numbers(kept)})" if kept else ""),
+                                "warning", s)
+        return {
+            "dry_run": dry_run, "delete_files": delete_files, "series": report,
+            "removed": sum(len(r["removed"]) for r in report),
+            "kept_downloaded": sum(len(r["kept_downloaded"]) for r in report),
+        }
+
+    def trust_source(self, series_id: int, source: str, trusted: bool = True) -> int:
+        """Vouch for a site's chapter list for one series (or stop). Returns the new chapter count."""
+        with self.Session.begin() as session:
+            link = session.scalar(select(SeriesSource).where(SeriesSource.series_id == series_id,
+                                                             SeriesSource.source == source))
+            if link is None or not link.source_series_id:
+                raise KeyError(f"{source} is not linked to series {series_id}")
+            link.trusted = trusted
+            if trusted:
+                link.warning = None
+            site = sources.available().get(source)
+            self._event(session, "linked", f"{link.series.title}: {site.name if site else source} "
+                        + ("trusted: all its chapters count" if trusted else "no longer trusted"), "info",
+                        link.series)
+        return self.refresh_series(series_id)
 
     @staticmethod
     def _update_chapter_from_releases(ch: Chapter, order: list[str]) -> bool:
@@ -1426,6 +1574,14 @@ class Library:
             idx.close()
         self.import_lists.close()
         self.extras.close()
+
+
+def _numbers(nums: list[float], limit: int = 10) -> str:
+    """"17, 18, 19 ... 145" for an event."""
+    nums = sorted(nums)
+    if len(nums) <= limit:
+        return ", ".join(f"{n:g}" for n in nums)
+    return ", ".join(f"{n:g}" for n in nums[:limit - 1]) + f" ... {nums[-1]:g}"
 
 
 def _release_json(r: ChapterRelease) -> dict:
