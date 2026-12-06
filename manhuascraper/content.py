@@ -12,6 +12,9 @@ Everything lives under ``/api/content`` and needs the API key
   volumes (see :mod:`manhuascraper.extras`). Pictures come from
   ``/series/{id}/art/{name}``, fetched once from AniList or MangaDex and
   then served from ManhuaScraper's own cache,
+* ``/ids``: every series' ids on AniList, MyAnimeList, MangaDex and
+  MangaUpdates, and its other titles, so ManhuaReader can match its readers'
+  own lists (their AniList or MyAnimeList) to the library,
 * the chapters downloaded most recently,
 * each chapter's pages, streamed straight out of its CBZ file, and the CBZ,
 * ``/reader-export``: the accounts, reading progress and shelves that
@@ -186,6 +189,13 @@ def reader_export(db_path: Path, guard: Auth) -> dict:
 # ---------------------------------------------------------------------- the API
 
 
+def _int_id(value) -> int | None:
+    """A site's numeric id, or None ("none" marks a series the user said has no entry)."""
+    text = str(value or "").strip()
+    return int(text) if text.isdigit() else None
+
+
+
 def router(lib, guard: Auth) -> APIRouter:
     """The content endpoints, bound to one library."""
     api = APIRouter(prefix=PREFIX, tags=["content"])
@@ -243,6 +253,26 @@ def router(lib, guard: Auth) -> APIRouter:
             q = select(Series).order_by(func.lower(Series.title))
             return [series_card(s, by_series.get(s.id, []), art.get(s.id), names.get(s.id))
                     for s in session.scalars(q) if all or s.id in by_series]
+
+    @api.get("/ids")
+    def ids():
+        """Every series with its ids on the list sites and its other titles: ManhuaReader matches its
+        readers' AniList and MyAnimeList entries with them. An id is ``null`` when unknown."""
+        with lib.Session() as session:
+            extras = {e.series_id: e for e in session.scalars(select(SeriesExtra))}
+            out = []
+            for s in session.scalars(select(Series).order_by(Series.id)):
+                e = extras.get(s.id)
+                out.append({
+                    "id": s.id, "title": s.title, "alt_titles": s.alt_titles or [], "adult": bool(s.adult),
+                    "ids": {
+                        "anilist": _int_id(e.anilist_id if e else None),
+                        "mal": _int_id(e.mal_id if e else None),
+                        "mangadex": (e.mangadex_id if e else None) or None,
+                        "mangaupdates": _int_id(s.indexer_id) if s.indexer == "mangaupdates" else None,
+                    },
+                })
+            return out
 
     @api.get("/updates")
     def updates(limit: int = Query(50, ge=1, le=500), series: str | None = Query(None, pattern=r"^[\d,]*$")):

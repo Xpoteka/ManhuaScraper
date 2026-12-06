@@ -310,3 +310,21 @@ def test_fresh_install_exports_nothing(client, library):
     c = TestClient(app)
     out = c.get("/api/content/reader-export", headers={"X-Api-Key": app.state.auth.config.api_key}).json()
     assert out["users"] == []
+
+
+# ------------------------------------------------------------------ ids for list sync (3.1.0)
+
+
+def test_ids_for_list_sync(client, series, library):
+    from manhuascraper.db import SeriesExtra
+    r = client.get("/api/content/ids").json()
+    assert len(r) == 1 and r[0]["id"] == series and r[0]["title"]
+    assert r[0]["ids"] == {"anilist": None, "mal": None, "mangadex": None, "mangaupdates": None}
+    with library.Session.begin() as session:
+        s = session.get(Series, series)
+        s.indexer, s.indexer_id = "mangaupdates", "15180124327"
+        s.alt_titles = ["Tower Climber"]
+        session.add(SeriesExtra(series_id=series, anilist_id="105398", mal_id="none", mangadex_id="32d76d19-8a05-4db0-9fc2-e0b0648fe9d0"))
+    r = client.get("/api/content/ids").json()[0]
+    assert r["ids"] == {"anilist": 105398, "mal": None, "mangadex": "32d76d19-8a05-4db0-9fc2-e0b0648fe9d0", "mangaupdates": 15180124327}
+    assert r["alt_titles"] == ["Tower Climber"] and r["adult"] is False
