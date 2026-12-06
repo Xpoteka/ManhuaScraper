@@ -101,15 +101,15 @@ LEGACY_TABLES = {"read_progress": "legacy_read_progress", "reader_shelf": "legac
 def _reader_state_to_legacy(con: sqlite3.Connection) -> bool:
     """3.0.0: ManhuaReader keeps reading progress and its users' libraries itself now.
 
-    The tables of 2.1.0 to 2.4.x are renamed, not dropped: ManhuaReader imports them once through
-    ``/api/content/reader-export`` (:mod:`manhuascraper.content`), and a downgrade can rename them back."""
+    The tables of 2.1.0 to 2.4.x are renamed, not dropped: ManhuaReader imported them through 3.x's
+    reader export, and a downgrade can rename them back. 4.0.0 no longer reads them."""
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     changed = False
     for old, new in LEGACY_TABLES.items():
         if old in tables and new not in tables:
             rows = con.execute(f'SELECT COUNT(*) FROM "{old}"').fetchone()[0]
             con.execute(f'ALTER TABLE "{old}" RENAME TO "{new}"')
-            log.info("Database: %s renamed to %s (%d rows, for ManhuaReader to import)", old, new, rows)
+            log.info("Database: %s renamed to %s (%d rows, kept for a downgrade)", old, new, rows)
             changed = True
     if changed:
         con.commit()
