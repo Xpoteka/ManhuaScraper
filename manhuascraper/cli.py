@@ -131,6 +131,19 @@ def list_series() -> None:
             typer.echo(f"{s.id:4} {s.index_state.value:8} {sites:24} {len(s.chapters):5} ch  {s.title}")
 
 
+@app.command("write-sidecars")
+def write_sidecars() -> None:
+    """Write manhua.json into every series folder now (the server also does this by itself)."""
+    from .service import Library
+
+    lib = Library()
+    try:
+        n = lib.sidecars.write()
+    finally:
+        lib.stop()
+    typer.echo(f"Wrote {n} manhua.json file(s); the others were already up to date.")
+
+
 @app.command()
 def serve(
     host: str = typer.Option("0.0.0.0", envvar="MANHUASCRAPER_HOST"),
@@ -226,23 +239,7 @@ def auth_show() -> None:
     typer.echo(f"login:     {c.username or '(none yet: the web UI asks for one)'}")
     typer.echo(f"API key:   {c.api_key}")
     if a.former_users:
-        typer.echo(f"2.x accounts:  {len(a.former_users)} (kept for ManhuaReader's import: manhuascraper reader-export)")
-
-
-@app.command("reader-export")
-def reader_export_cmd() -> None:
-    """Print the accounts, reading progress and shelves of 2.1.0 to 2.4.x as JSON, for ManhuaReader.
-
-    ManhuaReader normally fetches this itself (Settings, Import from ManhuaScraper); this is the same
-    file, for importing by hand."""
-    import json
-
-    from .content import reader_export
-    from .migrations import migrate
-
-    settings = Settings.from_env()
-    migrate(settings.db_path)
-    typer.echo(json.dumps(reader_export(settings.db_path, _auth()), indent=2))
+        typer.echo(f"2.x accounts:  {len(a.former_users)} (kept in auth.json; not used since 3.0.0)")
 
 
 @auth_app.command("new-api-key")

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import selectinload
 
-from . import __version__, auth as authmod, content, filters, forecast, indexers, lists, extras, sources, stats
+from . import __version__, auth as authmod, filters, forecast, indexers, lists, extras, sources, stats, webhook
 from .auth import Auth, AuthError
 from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesExtra, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
@@ -287,6 +287,14 @@ class SettingsIn(BaseModel):
     import_lists_interval_hours: int | None = None
     show_adult: bool | None = None
     extra_metadata: bool | None = None
+    write_sidecars: bool | None = None
+    webhook_url: str | None = None
+    webhook_secret: str | None = None
+
+
+class WebhookTest(BaseModel):
+    url: str
+    secret: str = ""
 
 
 class ExtrasIn(BaseModel):
@@ -955,7 +963,9 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         return {**lib.app_settings.__dict__,
                 "download_limits": {k: v for k, v in lib.download_limits().items() if k in visible},
                 "download_limit_ranges": {k: {"min": lo, "max": hi} for k, (lo, hi) in LIMIT_RANGES.items()},
-                "library_dir": str(lib.settings.library_dir), "data_dir": str(lib.settings.data_dir)}
+                "library_dir": str(lib.settings.library_dir), "data_dir": str(lib.settings.data_dir),
+                "sidecars": {"written": lib.sidecars.written,
+                             "last_sweep": lib.sidecars.last_sweep.isoformat() if lib.sidecars.last_sweep else None}}
 
     @app.put("/api/settings")
     def put_settings(body: SettingsIn):
@@ -985,6 +995,13 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                                                  f"between {lo:g} and {hi:g}")
             body.download_limits = {site: {k: (int(v) if k != "images_per_second" else float(v))
                                            for k, v in lim.items()} for site, lim in body.download_limits.items()}
+        if body.webhook_url is not None:
+            try:
+                body.webhook_url = webhook.check_url(body.webhook_url)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+        if body.webhook_secret is not None:
+            body.webhook_secret = body.webhook_secret.strip()
         if _hide_adult():
             # The page did not show the hidden 18+ sites: keep their place and limits as they were.
             hidden = [k for k in sources.available() if k not in _visible_sources()]
@@ -995,6 +1012,25 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                                              if k in hidden and k not in body.download_limits})
         lib.save_app_settings(**body.model_dump())
         return get_settings()
+
+    @app.post("/api/settings/webhook/test")
+    def test_webhook(body: WebhookTest):
+        """Send a ``test`` event to this address now."""
+        try:
+            url = webhook.check_url(body.url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if not url:
+            raise HTTPException(400, "Enter the webhook address first")
+        ok, message = webhook.send(url, body.secret.strip(), {"event": "test"})
+        return {"ok": ok, "message": message}
+
+    @app.post("/api/settings/sidecars/write")
+    def write_sidecars():
+        """Write every series folder's manhua.json now. Returns how many files changed."""
+        if not lib.app_settings.write_sidecars:
+            raise HTTPException(400, "Writing manhua.json is turned off")
+        return {"written": lib.sidecars.write()}
 
     # ---------------------------------------------------------------- import lists
 
@@ -1182,10 +1218,6 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 "speed": lib.download_speed(), "show_adult": lib.app_settings.show_adult,
                 "slowed_down": {k: sum(getattr(h, "throttled", 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
                                 for k, src in list(lib._sources.items())}}
-
-    # ---------------------------------------------------------------- content API (ManhuaReader)
-
-    app.include_router(content.router(lib, guard))
 
     # ---------------------------------------------------------------- UI
 

@@ -1,8 +1,8 @@
 # Login and API key
 
-Since 1.0.0 ManhuaScraper asks for a user name and password, like Sonarr's *Forms* login. There is one login: yours, the owner who runs ManhuaScraper. ManhuaReader, scripts, other apps and calendar subscriptions use the API key instead.
+Since 1.0.0 ManhuaScraper asks for a user name and password, like Sonarr's *Forms* login. There is one login: yours, the owner who runs ManhuaScraper. Scripts, other apps (ManhuaReader's optional requests and calendar) and calendar subscriptions use the API key instead.
 
-People who only read don't sign in here: [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) has its own accounts, reading progress and "My library" (3.0.0; 2.3.0 to 2.4.x kept them here, see [Upgrading from 2.x](#upgrading-from-2x)).
+People who only read don't sign in here: [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) has its own accounts, reading progress and "My library", and reads the library folder itself (4.0.0; 2.3.0 to 2.4.x kept readers here, see [Upgrading from 2.x](#upgrading-from-2x)).
 
 ## First start, and updating from 0.x
 
@@ -31,7 +31,7 @@ After 10 wrong passwords from one address within 15 minutes, that address has to
 | --- | --- |
 | Sessions | **Log out**, and **Log out other devices**: ends every other browser session. |
 | User name and password | Change them; needs the current password. A new password logs your other devices out. |
-| API key | Shows the key, **Copy**, and **New key** (the old key stops working at once: give ManhuaReader the new one). |
+| API key | Shows the key, **Copy**, and **New key** (the old key stops working at once: give ManhuaReader and your scripts the new one). |
 
 ## Always a login
 
@@ -50,7 +50,7 @@ The key is created on first start and kept in `auth.json`. See it in **Settings 
 
 ## ManhuaReader
 
-ManhuaReader's server reads the library (series, chapters, pages, artwork) through the read-only [content API](api.md#content-manhuareader) with the API key: paste the key from **Settings › Security** into ManhuaReader's settings. The reader apps never talk to ManhuaScraper themselves and never get its login; everyone signs in to ManhuaReader with a ManhuaReader account. A new API key stops ManhuaReader until it gets the new one.
+ManhuaReader reads the library folder itself and needs nothing from ManhuaScraper (4.0.0). Only its optional extras (requests, the release calendar, missing chapters) use ManhuaScraper's API key: paste the key from **Settings › Security** into ManhuaReader's settings to turn them on. Everyone signs in to ManhuaReader with a ManhuaReader account. The download webhook (**Settings › Reader apps**) sends its own secret, not the API key.
 
 ## Upgrading from 2.x
 
@@ -58,8 +58,7 @@ ManhuaReader's server reads the library (series, chapters, pages, artwork) throu
 
 - The first admin stays the login, with the same user name, password and sessions. **Settings › Users** is gone.
 - Every 2.x account, with its password hash, role and 18+ choices, is kept in `auth.json` as `former_users`; the reading progress and shelves are renamed to the `legacy_read_progress` and `legacy_reader_shelf` tables. Nothing is deleted.
-- ManhuaReader imports all of it once (**Settings › Import from ManhuaScraper** there, or on its first start) from `/api/content/reader-export`. Everyone then signs in to ManhuaReader with the user name and password they had.
-- `manhuascraper reader-export` prints the same as JSON, for importing by hand.
+- ManhuaReader 0.5.0 to 0.9.x imported all of it once from 3.x's `/api/content/reader-export`. Everyone then signs in to ManhuaReader with the user name and password they had. 4.0.0 removed that export: to move a 2.x install, update to 3.1.0 first, let ManhuaReader import, then update to 4.0.0.
 
 Going back to 2.4.x finds its admin login; the reader tables then need renaming back (`legacy_read_progress` to `read_progress`, `legacy_reader_shelf` to `reader_shelf`).
 
@@ -67,7 +66,7 @@ Going back to 2.4.x finds its admin login; the reader tables then need renaming 
 
 On the server, `manhuascraper auth passwd` sets a new password (it asks for it twice; `--username` changes the name too).
 
-Or remove the login, then open the web UI and create a new one: `manhuascraper auth reset` forgets the password, and **Create your login** then makes a new one. The API key stays the same, so ManhuaReader keeps working.
+Or remove the login, then open the web UI and create a new one: `manhuascraper auth reset` forgets the password, and **Create your login** then makes a new one. The API key stays the same, so scripts and ManhuaReader's extras keep working.
 
 - **TrueNAS:** **Apps › manhuascraper › Shell** (pick the container), then run `manhuascraper auth reset`.
 - **Docker:** `docker exec -it manhuascraper manhuascraper auth reset`
@@ -89,7 +88,7 @@ If Authelia, Authentik or a similar proxy already asks for a login in front of M
 | --- | --- |
 | `username`, `password_hash` | The login. The hash is `pbkdf2_sha256$<rounds>$<salt>$<hash>`: PBKDF2-HMAC-SHA256 with 600,000 rounds and a random salt. The password itself is never stored. |
 | `users` | The same login as the one entry of a list (`id`, `session_nonce`, `created_at`, and `role: admin`), the way 2.3.0 to 2.4.x read it, so going back still works. `session_nonce` changes with **Log out other devices**. |
-| `former_users` | The accounts of 2.3.0 to 2.4.x, kept for ManhuaReader's import (see [Upgrading from 2.x](#upgrading-from-2x)). Empty on other installs. |
+| `former_users` | The accounts of 2.3.0 to 2.4.x, kept from 3.0.0's move to ManhuaReader (see [Upgrading from 2.x](#upgrading-from-2x)). Empty on other installs. |
 | `next_user_id` | Kept for 2.x. |
 | `api_key` | 32 hex characters. |
 | `secret` | Signs the session cookies. A new one (a reset) ends every session. |
