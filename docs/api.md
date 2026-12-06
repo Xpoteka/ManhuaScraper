@@ -50,6 +50,8 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | `PUT` | `/api/series/{id}/sources/{source}` | Link the series to an entry on a site: `{"series_id": "..."}` or `{"url": "..."}`. Kept across refreshes. Returns the series plus `new_chapters`. |
 | `DELETE` | `/api/series/{id}/sources/{source}` | Stop using that site for this series. |
 | `POST` | `/api/series/{id}/sources/{source}/research` | Forget the link and search the site again. |
+| `PUT` | `/api/series/{id}/sources/{source}/trust` | `{"trusted": true}`: all chapters this site lists count, even ones the indexer and the other sites don't know (see the chapter check below). `false` undoes it. |
+| `POST` | `/api/chapters/check` | `{"series_ids": null, "dry_run": true, "delete_files": false}`: chapters only a suspect site lists, from the database alone. `dry_run: false` removes them; downloaded ones (and their files) only with `delete_files: true`. Returns `series` (id, title, `confirmed`, `suspect` sites, `removed`, `kept_downloaded`), `removed`, `kept_downloaded`. |
 | `POST` | `/api/series/{id}/download-missing` | Queue every `missing` and `failed` chapter. Returns `{"queued": 5}`. |
 | `GET` | `/api/series/{id}/cover` | The saved cover image, or a redirect to the cover URL until it is saved. |
 | `PUT` | `/api/series/{id}/extras` | Pick the AniList and MangaDex entries the reader's artwork, cast, tags and chapter names come from: `{"anilist": "https://anilist.co/manga/105398", "mangadex": "<uuid or link>"}`. An empty value means none. Kept across refreshes. Returns the series. |
