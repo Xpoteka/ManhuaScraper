@@ -517,12 +517,15 @@ def test_browser_calendar(live_server, viewport):
         page.wait_for_selector(".cal-week")
         assert page.locator(".cal-wday").count() == 7
         assert page.locator(".cal-wday.today").count() == 1
-        assert page.locator(".cal-wday .cal-row.estimate").count() > 0
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "week view too wide"
         shot(page, viewport, "calendar-week")
         week_title = page.locator("#calTitle").inner_text()
+        estimates = page.locator(".cal-wday .cal-row.estimate").count()
         page.click("#calNext")
         page.wait_for_function("t => document.querySelector('#calTitle').textContent !== t", arg=week_title)
+        # Estimates start tomorrow: on the week's last day (a Sunday) they are all in the next week.
+        if not estimates:
+            page.wait_for_selector(".cal-wday .cal-row.estimate")
         page.click("#calToday")
         page.wait_for_function("t => document.querySelector('#calTitle').textContent === t", arg=week_title)
         page.click(".cal-wday.today .cal-wday-head")
