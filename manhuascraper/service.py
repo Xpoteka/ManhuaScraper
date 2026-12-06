@@ -755,7 +755,8 @@ class Library:
             lists[key] = {c.number for c in details.chapters}
         available = sources.available()
         network = {k: available[k].network for k in lists if k in available and available[k].network}
-        trusted = {lk.source for lk in s.links if lk.trusted}
+        # A site linked by hand is the user's choice, not the site's: it is trusted too.
+        trusted = {lk.source for lk in s.links if lk.source_series_id and (lk.trusted or lk.manual)}
         verdict = chaptercheck.check(s.latest_chapter, lists, network, trusted)
         if verdict.confirmed is not None:
             # A site found suspect on its full list stays suspect while only part of that list is

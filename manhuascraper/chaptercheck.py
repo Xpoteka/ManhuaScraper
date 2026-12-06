@@ -15,8 +15,8 @@ ones are then left out, and the site is flagged on the series page.
   more).
 * A site that runs further ahead is *suspect*: only its chapters up to the
   confirmed one are used.
-* A site the user marked as trusted for the series, and releases picked by
-  hand, are never left out. Without anything to compare with (no latest
+* A site the user marked as trusted for the series or linked by hand, and
+  releases picked by hand, are never left out. Without anything to compare with (no latest
   chapter on the indexer and a single site), nothing is left out either.
 """
 

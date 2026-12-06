@@ -191,3 +191,17 @@ def test_api_trust_and_check(library, second_site, demo_indexer):
     r = client.put(f"/api/series/{sid}/sources/demo/trust", json={"trusted": True})
     assert r.status_code == 200 and r.json()["new_chapters"] == 24
     assert client.put(f"/api/series/{sid}/sources/nope/trust", json={"trusted": True}).status_code == 404
+
+
+def test_a_site_linked_by_hand_is_trusted(library, second_site, demo_indexer):
+    # 100,000 Levels of Body Refining: MangaUpdates and MangaDex stop at 60, MangaHub (picked by hand) has 430.
+    from conftest import DemoSite
+    demo_indexer.state.latest_chapter = 15.0
+    second_site.state2.chapters = [float(n) for n in range(1, 17)]
+    DemoSite.state.chapters = [float(n) for n in range(1, 41)]
+    DemoSite.state.locked = set()
+    sid = library.add_series("1", MonitorMode.NONE)
+    assert len(chapters(library, sid)) == 16
+    library.set_source_link(sid, "demo", "tower")
+    assert len(chapters(library, sid)) == 40
+    assert link(library, sid, "demo").warning is None
