@@ -135,6 +135,9 @@ class Source(abc.ABC):
     #: Also return 18+ series in searches, for sites that leave them out by
     #: default. The library sets this from the "Show 18+ content" setting.
     include_adult: bool = True
+    #: Sister sites that share their software and uploads name the same network
+    #: here: they are not independent witnesses of which chapters a series has.
+    network: str | None = None
     #: Max requests per second this source should make to its site or API.
     rate_limit: float = 2.0
     #: Download defaults (the user can change them in Settings): chapters

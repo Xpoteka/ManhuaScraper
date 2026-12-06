@@ -163,6 +163,10 @@ class SeriesSource(Base):
     last_searched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(Text)
+    #: The user vouches for this site's chapter list: never cut by the chapter check (3.2.0).
+    trusted: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    #: Set while the chapter check leaves out chapters only this site lists (3.2.0, see chaptercheck).
+    warning: Mapped[str | None] = mapped_column(Text)
 
     series: Mapped[Series] = relationship(back_populates="links")
 

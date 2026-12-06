@@ -35,6 +35,8 @@ def link_json(lk: SeriesSource) -> dict:
         "last_searched_at": lk.last_searched_at,
         "last_checked_at": lk.last_checked_at,
         "error": lk.error,
+        "trusted": bool(lk.trusted),
+        "warning": lk.warning,
     }
 
 
@@ -239,6 +241,16 @@ class LinkIndexer(BaseModel):
 class LinkSource(BaseModel):
     series_id: str | None = None
     url: str | None = None
+
+
+class TrustSource(BaseModel):
+    trusted: bool = True
+
+
+class ChapterCheckBody(BaseModel):
+    series_ids: list[int] | None = None
+    dry_run: bool = True
+    delete_files: bool = False
 
 
 class MergeBody(BaseModel):
@@ -815,6 +827,16 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     def unlink_source(series_id: int, source: str):
         _run(lib.unlink_source, series_id, source)
         return get_series(series_id)
+
+    @app.put("/api/series/{series_id}/sources/{source}/trust")
+    def trust_source(series_id: int, source: str, body: TrustSource):
+        new = _run(lib.trust_source, series_id, source, body.trusted)
+        return {**get_series(series_id), "new_chapters": new}
+
+    @app.post("/api/chapters/check")
+    def check_chapters(body: ChapterCheckBody):
+        """Find (and with dry_run false, remove) chapters only a suspect site lists."""
+        return _run(lib.check_chapters, body.series_ids, delete_files=body.delete_files, dry_run=body.dry_run)
 
     @app.post("/api/series/{series_id}/sources/{source}/research")
     def research_source(series_id: int, source: str):
