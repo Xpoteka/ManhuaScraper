@@ -10,15 +10,14 @@ Everything lives in ``auth.json`` in the data folder, next to the database:
   (never the password itself). It is written both as the top-level
   ``username``/``password_hash`` (read by every version) and as the only
   entry of ``users`` (read by 2.3.0 to 2.4.x, so a downgrade still works),
-* the API key, for ManhuaReader, scripts and the iCal feed (``X-Api-Key``
+* the API key, for scripts, ManhuaReader's optional requests and calendar, and the iCal feed (``X-Api-Key``
   header or ``?apikey=``),
 * a random secret that signs the session cookie, and
 * ``required``: always ``enabled`` (a login is needed everywhere).
 
 2.3.0 to 2.4.x kept several users (admins and readers) here. 3.0.0 keeps the
-first admin as the login and moves everyone into ``former_users``, which
-ManhuaReader imports once (with their reading progress) through
-``/api/content/reader-export``. Their passwords then work in ManhuaReader.
+first admin as the login and moves everyone into ``former_users``. ManhuaReader
+imported them with 3.0.0 to 3.1.x; 4.0.0 only keeps them, so a downgrade works.
 
 A fresh install has no login yet: the web UI asks to create one before
 anything else works. ``manhuascraper auth reset`` (or deleting ``auth.json``)

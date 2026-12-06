@@ -118,7 +118,7 @@ manhuascraper serve --port 8787                           # web UI, worker and m
 manhuascraper auth show                                   # user name and API key
 manhuascraper auth reset                                  # forgot the password: the web UI asks for a new login
 manhuascraper auth passwd                                 # set a new password from the shell
-manhuascraper reader-export                               # 2.x ManhuaReader accounts and progress as JSON
+manhuascraper write-sidecars                             # write manhua.json into every series folder now
 manhuascraper auth new-api-key                            # replace the API key
 ```
 

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import FakeResponse, drain, image_bytes
+from conftest import FakeResponse, image_bytes
 from fastapi.testclient import TestClient
 
 from manhuascraper import extras as ex
@@ -326,110 +326,6 @@ def test_chapter_names_from_the_sites(library, demo_site):
     sid = client.post("/api/series", json={"source": "demo", "series_id": "tower", "monitor": "none"}).json()["id"]
     with library.Session() as session:
         assert all(c.title is None for c in session.get(Series, sid).chapters)  # "Ch 1" is no name
-
-
-# ------------------------------------------------------------------ the content API (ManhuaReader)
-
-
-@pytest.fixture
-def reader(lib, http):
-    client = TestClient(create_app(lib, start_background=False, auth=False))
-    sid = client.post("/api/series", json={"source": "demo", "series_id": "tower", "monitor": "all"}).json()["id"]
-    drain(lib)
-    wait_idle(lib)
-    with lib.Session.begin() as session:
-        s = session.get(Series, sid)
-        s.indexer, s.indexer_id, s.index_state, s.series_type, s.year = "mangaupdates", MU_ID, IndexState.LINKED, "Manhwa", "2018"
-        s.related = [{"relation": "Sequel", "indexer_id": "5", "title": "Next", "url": "https://mu/5"}]
-        s.rating = 8.5
-        lib.extras.reset(sid)
-    lib.extras.refresh(sid)
-    return client, sid
-
-
-def test_reader_series_has_everything(reader, lib):
-    client, sid = reader
-    d = client.get(f"/api/content/series/{sid}").json()
-    assert d["poster"].startswith(f"/api/content/series/{sid}/art/poster?v=")
-    assert d["banner"].startswith(f"/api/content/series/{sid}/art/banner?v=")
-    assert d["score"] == 84 and d["rating"] == 8.5 and d["start_date"] == "2018-03-04" and d["metadata"] == "ready"
-    assert d["characters"][0]["name"] == "Jin-U Seong" and d["characters"][0]["role"] == "Main"
-    assert d["characters"][0]["image"].startswith(f"/api/content/series/{sid}/art/character-0?v=")
-    assert d["staff"][0]["image"] is None and d["staff"][2]["image"]
-    assert {t["name"] for t in d["tags"]} >= {"Twist ending", "Nudity"}
-    assert next(t for t in d["tags"] if t["name"] == "Twist ending")["spoiler"] is True
-    assert [r["relation"] for r in d["relations"]] == ["Adaptation", "Adaptation", "Sequel"]
-    assert [x["site"] for x in d["links"]][:4] == ["AniList", "MyAnimeList", "MangaDex", "MangaUpdates"]
-    ch = {c["number"]: c for c in d["chapter_list"]}
-    assert ch[1]["title"] == "The Weakest Hunter" and ch[1]["volume"] == "1" and ch[1]["label"] == "Chapter 1"
-    assert ch[2]["title"] is None
-    # the library card and the chapter carry them too
-    card = next(c for c in client.get("/api/content/series").json() if c["id"] == sid)
-    assert card["poster"] == d["poster"] and card["chapter_list"][0]["title"] == "The Weakest Hunter"
-    c1 = client.get(f"/api/content/chapters/{ch[1]['id']}").json()
-    assert c1["title"] == "The Weakest Hunter" and c1["volume"] == "1"
-    assert client.get(f"/api/content/chapters/{ch[2]['id']}").json()["prev"]["title"] == "The Weakest Hunter"
-    assert client.get("/api/content/updates").json()[0]["poster"] == d["poster"]
-
-
-def test_reader_art_is_fetched_once_and_cached(reader, lib, http):
-    client, sid = reader
-    d = client.get(f"/api/content/series/{sid}").json()
-    r = client.get(d["characters"][0]["image"])
-    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
-    assert "immutable" in r.headers["cache-control"]
-    n = len(http.calls)
-    assert client.get(d["characters"][0]["image"]).status_code == 200 and len(http.calls) == n
-    assert list((lib.settings.data_dir / "artwork" / str(sid)).glob("character-0-*.png"))
-    assert client.get(f"/api/content/series/{sid}/art/character-99").status_code == 404
-    assert client.get(f"/api/content/series/{sid}/art/..%2F..%2Fetc").status_code == 404
-    assert client.get(f"/api/content/series/{sid}/art/whatever").status_code == 404
-    assert client.get(d["poster"]).status_code == 200
-
-
-def test_reader_flags_18plus_tags_and_relations(reader, lib):
-    """Nothing is hidden: ManhuaReader decides per account, from these flags."""
-    client, sid = reader
-    with lib.Session.begin() as session:
-        e = session.get(SeriesExtra, sid)
-        e.relations = [{**r, "adult": i == 0} for i, r in enumerate(e.relations)]
-    lib.app_settings.show_adult = False
-    d = client.get(f"/api/content/series/{sid}").json()
-    assert next(t for t in d["tags"] if t["name"] == "Nudity")["adult"] is True
-    assert [r["adult"] for r in d["relations"]] == [True, False, False]
-
-
-def test_reader_falls_back_to_the_indexer(library):
-    client = TestClient(create_app(library, start_background=False, auth=False))
-    sid = client.post("/api/series", json={"source": "demo", "series_id": "tower", "monitor": "none"}).json()["id"]
-    with library.Session.begin() as session:
-        s = session.get(Series, sid)
-        s.tags, s.authors, s.artists = ["Tower"], ["Writer"], ["Painter"]
-        s.related = [{"relation": "Sequel", "indexer_id": "77", "title": "Two", "url": "https://x"}]
-        s.indexer, s.indexer_id = "demoidx", "1"
-        s.publishers = [{"name": "Daum", "type": "Original"}]
-    other = client.post("/api/series", json={"source": "demo", "series_id": "tower2", "monitor": "none"})
-    if other.status_code == 201:
-        with library.Session.begin() as session:
-            o = session.get(Series, other.json()["id"])
-            o.indexer, o.indexer_id = "demoidx", "77"
-    d = client.get(f"/api/content/series/{sid}").json()
-    assert d["metadata"] == "off" and d["banner"] is None and d["poster"] is None and d["characters"] == []
-    assert d["tags"] == [{"name": "Tower", "rank": None, "category": None, "spoiler": False, "description": None,
-                          "adult": False}]
-    assert [(p["name"], p["role"]) for p in d["staff"]] == [("Writer", "Story"), ("Painter", "Art")]
-    assert d["relations"][0]["title"] == "Two" and d["publishers"] == [{"name": "Daum", "type": "Original"}]
-    if other.status_code == 201:
-        assert d["relations"][0]["series_id"] == other.json()["id"]
-
-
-def test_reader_first_visit_starts_a_lookup(lib, http, monkeypatch):
-    started = []
-    monkeypatch.setattr(lib.extras, "refresh_async", lambda sid, force=False: started.append(sid))
-    sid = add_series(lib)
-    client = TestClient(create_app(lib, start_background=False, auth=False))
-    assert client.get(f"/api/content/series/{sid}").json()["metadata"] == "pending"
-    assert started == [sid]
 
 
 def test_settings_switch(library):

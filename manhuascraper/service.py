@@ -35,7 +35,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from .adult import is_adult
-from . import chaptercheck, indexers, sources
+from . import chaptercheck, indexers, sidecar, sources, webhook
 from .config import Settings
 from .db import (
     Chapter,
@@ -53,6 +53,7 @@ from .db import (
 from .downloader import Downloader, chapter_filename, safe_name
 from .extras import Extras
 from .importlists import ImportLists
+from .sidecar import Sidecars
 from .indexers.base import Indexer, IndexerSeries, IndexerSummary
 from .matching import AUTO_LINK, best_score, chapter_name, raw_score, search_terms
 from .sources.base import ChapterInfo, SeriesDetails, SeriesSummary, Source, SourceError
@@ -101,6 +102,12 @@ class AppSettings:
     show_adult: bool = True
     #: Look up artwork, characters, staff, tags and chapter names on AniList and MangaDex (2.2.0).
     extra_metadata: bool = True
+    #: Keep a ``manhua.json`` in every series folder for reader apps (4.0.0, see manhuascraper.sidecar).
+    write_sidecars: bool = True
+    #: Connections: called after each download (4.0.0, see manhuascraper.webhook). Empty: off.
+    webhook_url: str = ""
+    #: Sent as ``Authorization: Bearer <secret>`` when set.
+    webhook_secret: str = ""
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -180,6 +187,7 @@ class Library:
         self._retries: dict[int, int] = {}
         self.import_lists = ImportLists(self)
         self.extras = Extras(self)
+        self.sidecars = Sidecars(self)
 
     # ------------------------------------------------------------ sources and indexer
 
@@ -795,6 +803,8 @@ class Library:
                 if path:
                     path.unlink()
             s.chapters.remove(ch)
+        if dropped and not dry_run:
+            self.sidecars.mark(s.id)
         if not dry_run:
             name = None
             try:
@@ -998,6 +1008,7 @@ class Library:
                 path.unlink()
         for cover in folder.glob("cover.*"):
             cover.unlink()
+        (folder / sidecar.NAME).unlink(missing_ok=True)
         try:
             folder.rmdir()
         except OSError:
@@ -1077,6 +1088,7 @@ class Library:
             if old != new:
                 shutil.move(old, new)
         self._delete_series_files(src_folder, [])  # cover, and the folder if now empty
+        self.sidecars.mark(target_id)
 
     # ------------------------------------------------------------ chapters
 
@@ -1129,6 +1141,7 @@ class Library:
                 if ignore:
                     ch.ignored, ch.state = True, DownloadState.SKIPPED
                 series = ch.series
+                self.sidecars.mark(series.id)
                 self._event(session, "deleted", f"{series.title} Chapter {ch.number:g}: deleted the file"
                             + (" and ignored the chapter" if ignore else ""), "warning", series, ch)
         return n
@@ -1259,6 +1272,7 @@ class Library:
         self._apply_download_limits()
         self._wake_monitor.set()
         self.import_lists.wake()
+        self.sidecars.wake()
         return self.app_settings
 
     def _apply_download_limits(self) -> None:
@@ -1345,6 +1359,10 @@ class Library:
 
         order = self.source_order(series.preferred_source, ch.pinned_source)
         rank = {k: i for i, k in enumerate(order)}
+        with self.Session() as session:  # MangaDex's chapter name and volume, for ComicInfo.xml
+            extra = session.get(SeriesExtra, series.id)
+            names = (extra.chapter_names if extra else None) or {}
+        md_name, md_volume = sidecar.chapter_title(ch, names), sidecar.chapter_volume(ch, names)
         candidates = sorted((r for r in releases if r.source in rank and not r.locked), key=lambda r: rank[r.source])
         errors: list[str] = []
         result = None
@@ -1355,7 +1373,8 @@ class Library:
                 if rel.source != primary:
                     self._adjust_busy(rel.source, 1)  # a fallback site: count it while we use it
                 try:
-                    result = (*self.downloader.download_chapter(src, series, ch, rel.info(), progress), rel.source)
+                    result = (*self.downloader.download_chapter(
+                        src, series, ch, rel.info(), progress, name=md_name, volume=md_volume), rel.source)
                     break
                 except Exception as exc:
                     log.warning("Download failed: %s %s from %s: %s", series.title, name, src.name, exc)
@@ -1427,6 +1446,13 @@ class Library:
                             session.get(Series, series.id), row)
         if not self.cover_path(series):
             self._save_cover_async(series.id)
+        self.sidecars.mark(series.id)
+        webhook.send_async(self.app_settings.webhook_url, self.app_settings.webhook_secret, {
+            "event": "chapter.downloaded",
+            "series": {"id": series.id, "title": series.title,
+                       "folder": str(path.parent.relative_to(self.settings.library_dir))},
+            "chapter": {"id": ch.id, "number": ch.number, "file": rel_path},
+        })
 
     def wanted_workers(self) -> int:
         """Download threads to run: the sum of every enabled site's chapter limit."""
@@ -1526,7 +1552,8 @@ class Library:
         with self.Session.begin() as session:
             session.execute(update(Chapter).where(Chapter.state == DownloadState.DOWNLOADING)
                             .values(state=DownloadState.QUEUED))
-        for target, name in ((self._monitor_loop, "monitor"), (self.import_lists.loop, "import-lists")):
+        for target, name in ((self._monitor_loop, "monitor"), (self.import_lists.loop, "import-lists"),
+                             (lambda: self.sidecars.loop(self._stop), "sidecars")):
             t = threading.Thread(target=target, name=name, daemon=True)
             t.start()
             self._threads.append(t)
@@ -1537,6 +1564,7 @@ class Library:
         self._wake_worker.set()
         self._wake_monitor.set()
         self.import_lists.wake()
+        self.sidecars.wake()
         for t in self._threads:
             t.join(timeout=10)
         for src in self._sources.values():

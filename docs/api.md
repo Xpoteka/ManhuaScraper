@@ -150,48 +150,22 @@ See [Import lists](import-lists.md). Entry `state` is `new`, `added`, `existing`
 | `POST` | `/api/importlists/items/{id}/ignore` | `{"ignored": true}` stops importing the entry; `false` looks at it again at the next sync. |
 | `POST` | `/api/importlists/items/{id}/retry` | Look the entry up again now; also adds back a series deleted from the library. |
 
-## Content (ManhuaReader)
+## Reader apps
 
-ManhuaScraper is not ManhuaReader's backend. [ManhuaReader](https://github.com/Xpoteka/ManhuaReader) has its own server, with its own accounts, reading progress and "My library", and reads the library's content from these read-only endpoints with the API key (3.0.0; before, `/api/reader/*` also kept users and progress here). They answer every series, also 18+ ones, with `adult` flags: ManhuaReader decides per account what to show. No CORS: only ManhuaReader's server calls them, not a browser. Paths in the answers (`cover`, `poster`, art, page `url`) are paths of this API.
+ManhuaScraper has no reading API (4.0.0 removed `/api/content/*`). Reader apps such as [ManhuaReader](https://github.com/Xpoteka/ManhuaReader), Komga or Kavita read the library folder themselves; see [Reader apps](reader-apps.md) for the `manhua.json` file in each series folder and the download webhook.
 
-| Method | Path | Description |
+What ManhuaReader can optionally ask for, with the API key, are things outside its own job, all from the endpoints above:
+
+| Need | Endpoint |
+| --- | --- |
+| Request a series | `POST /api/series` with `{"indexer": "mangaupdates" or "mangadex", "indexer_id", "monitor": "all"}`; `409` with `{"detail": {"series_id", "title", "message"}}` when it is already in the library |
+| Its state (downloading, missing chapters) | `GET /api/series/{id}`, the id from `manhua.json`'s `scraper.series_id` |
+| Release calendar | `GET /api/calendar?start=&end=` |
+
+| Method | Path | What |
 | --- | --- | --- |
-| `GET` | `/api/content/server` | `{"app": "ManhuaScraper", "version", "api": 1, "extra_metadata"}`: lets ManhuaReader check the address and the key. `api` changes when an answer changes in a way ManhuaReader must know. |
-| `GET` | `/api/content/series?all=false` | Series with downloaded chapters, A to Z (`all=true`: every series). Each: `{"id", "title", "cover", "poster", "type", "status", "year", "genres", "adult", "latest_chapter", "chapter_list"}`. `chapter_list` is the downloaded chapters, oldest first: `{"id", "number", "title", "volume", "label", "pages", "published_at"}`. `title` is the chapter's name ("The Weakest Hunter"), never just "Chapter 12"; `null` when no site names it. `poster` is a sharper cover (`/art/poster`), or `null`: use `cover` then. |
-| `GET` | `/api/content/ids` | Every series (also those without downloads): `{"id", "title", "alt_titles", "adult", "ids": {"anilist", "mal", "mangadex", "mangaupdates"}}`. An id is `null` when ManhuaScraper doesn't know it; `anilist`, `mal` and `mangaupdates` are numbers, `mangadex` a UUID. ManhuaReader matches its readers' AniList and MyAnimeList lists with them (3.1.0). |
-| `GET` | `/api/content/updates?limit=50&series=1,2` | Chapters downloaded most recently, newest first (still downloaded): a chapter plus `series_id`, `series_title`, `adult`, `cover`, `poster`, `downloaded_at`. `series`: only these series (empty: none). `limit` up to 500. |
-| `GET` | `/api/content/series/{id}` | The series plus `description`, `authors`, `artists`, `alt_titles`, `url`, `total_chapters` (also those not downloaded) and the rich metadata below. |
-| `GET` | `/api/content/series/{id}/cover` | The saved cover, `404` until there is one. |
-| `GET` | `/api/content/series/{id}/art/{name}?v=` | A picture of the series: `banner`, `poster`, `character-N`, `staff-N`, `relation-N`. Use the paths the series gives; `v` changes with the picture. Fetched from AniList or MangaDex on first use, then served from `<data>/artwork`. Cached 30 days (`immutable`). |
-| `GET` | `/api/content/chapters/{id}` | The chapter plus `series_id`, `series_title`, `adult`, `version`, `pages` (count), `page_list`, `prev` and `next` (the neighbouring downloaded chapters, or `null`). `page_list` is `[{"index", "width", "height", "url"}]` in reading order (natural sort of the CBZ's images); sizes let the reader lay out pages before they load. `404` when the chapter isn't downloaded, `500` when its CBZ is damaged. |
-| `GET` | `/api/content/chapters/{id}/pages/{index}?v=<version>` | One page image, straight from the CBZ. Cached for 30 days (`immutable`, with an `ETag`); the `v` changes when the chapter is downloaded again. |
-| `GET` | `/api/content/chapters/{id}/file` | The CBZ file. |
-| `GET` | `/api/content/reader-export` | What 2.1.0 to 2.4.x kept for ManhuaReader, for it to import once: `{"users": [{"id", "username", "password_hash", "role", "allow_adult", "show_adult", "created_at"}], "progress": [{"user_id", "chapter_id", "series_id", "page", "pages", "completed", "updated_at"}], "shelf": [{"user_id", "series_id", "added_at"}]}`. Empty lists on an install that never had them. Same as `manhuascraper reader-export`. |
-
-### Rich metadata (2.2.0)
-
-`GET /api/content/series/{id}` also returns what ManhuaScraper found on AniList, MangaDex and MangaUpdates (see [Artwork, cast and chapter names](metadata-and-sites.md#artwork-cast-and-chapter-names-220)). Every field can be `null` or empty: the apps must cope with series nobody describes.
-
-```json
-{
-  "poster": "/api/content/series/1/art/poster?v=3f2a…", "banner": "/api/content/series/1/art/banner?v=9c1d…",
-  "color": "#e4a15d", "score": 84, "rating": 8.47, "popularity": 290471, "favourites": 33246,
-  "start_date": "2018-03-04", "end_date": "2023-05-31", "volumes": 15,
-  "publishers": [{"name": "Daum", "type": "Original"}],
-  "tags": [{"name": "Dungeon", "rank": 95, "category": "Setting-Scene", "spoiler": false, "description": "…", "adult": false}],
-  "characters": [{"name": "Jin-U Seong", "native": "성진우", "role": "Main", "image": "/api/content/series/1/art/character-0?v=…", "url": "https://anilist.co/character/129928"}],
-  "staff": [{"name": "Seong-Rak Jang", "native": "장성락", "role": "Art (chs 1-179)", "image": "/api/content/series/1/art/staff-2?v=…", "url": "…"}],
-  "relations": [{"relation": "Sequel", "title": "Solo Leveling: Ragnarok", "type": "Manga", "format": "MANGA", "image": "…", "url": "…", "series_id": 12, "adult": false}],
-  "links": [{"site": "AniList", "url": "https://anilist.co/manga/105398", "type": "info"}, {"site": "Tappytoon", "url": "…", "type": "streaming"}],
-  "metadata": "ready"
-}
-```
-
-- `score` is AniList's average (0 to 100); `rating` is MangaUpdates' rating out of 10.
-- `tags` are AniList's, best ranked first, with `spoiler` set on spoilers (hide them until asked). Without an AniList entry they are MangaUpdates' categories, with `rank` `null`. 18+ tags and 18+ related series have `adult: true`.
-- `staff` falls back to `authors` (role `Story`) and `artists` (role `Art`) without AniList. `characters` needs AniList.
-- `relations[].series_id` is set when the related series is in the library.
-- `metadata` is `ready`, `pending` (the first look-up is running: ask again in a minute) or `off` (switched off in Settings).
+| `POST` | `/api/settings/webhook/test` | `{"url", "secret"}`: send a `test` event now. `{"ok", "message"}`. |
+| `POST` | `/api/settings/sidecars/write` | Write every `manhua.json` now. `{"written": n}` (files that changed). |
 
 ## System
 

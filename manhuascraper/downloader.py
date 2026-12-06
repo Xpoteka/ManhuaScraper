@@ -80,7 +80,9 @@ def unscramble(data: bytes, layout: TileLayout) -> bytes:
     return buf.getvalue()
 
 
-def comic_info_xml(series: Series, chapter: Chapter, page_count: int, web: str | None = None) -> str:
+def comic_info_xml(series: Series, chapter: Chapter, page_count: int, web: str | None = None,
+                   name: str | None = None, volume: str | None = None) -> str:
+    """ComicInfo.xml for one chapter. ``name`` / ``volume``: from MangaDex when the sites gave none."""
     def tag(name: str, value: object | None) -> str:
         if value is None or value == "" or value == []:
             return ""
@@ -92,10 +94,11 @@ def comic_info_xml(series: Series, chapter: Chapter, page_count: int, web: str |
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
         'xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n'
-        + tag("Title", chapter.title or f"Chapter {number}")
+        + tag("Title", chapter.title or name or f"Chapter {number}")
         + tag("Series", series.file_title)
         + tag("LocalizedSeries", series.title if series.title != series.file_title else None)
         + tag("Number", number)
+        + tag("Volume", volume if volume and str(volume).isdigit() else None)
         + tag("Summary", series.description)
         + tag("Year", pub.year if pub else None)
         + tag("Month", pub.month if pub else None)
@@ -107,6 +110,7 @@ def comic_info_xml(series: Series, chapter: Chapter, page_count: int, web: str |
         + tag("PageCount", page_count)
         + tag("LanguageISO", "en")
         + tag("Format", "Web Comic")
+        + tag("AgeRating", "Adults Only 18+" if series.adult else None)
         + "</ComicInfo>\n"
     )
 
@@ -152,6 +156,8 @@ class Downloader:
         info: ChapterInfo,
         progress=None,  # callable(done, total, bytes)
         workers: int | None = None,
+        name: str | None = None,
+        volume: str | None = None,
     ) -> tuple[Path, int]:
         """Download ``chapter`` from ``source``, using that site's release ``info``.
 
@@ -175,7 +181,7 @@ class Downloader:
                 for n, idx in enumerate(sorted(results), start=1):
                     data = results[idx]
                     zf.writestr(f"{n:0{width}d}.{image_ext(data)}", data)
-                zf.writestr("ComicInfo.xml", comic_info_xml(series, chapter, len(results), info.url))
+                zf.writestr("ComicInfo.xml", comic_info_xml(series, chapter, len(results), info.url, name, volume))
         shutil.move(tmp.name, target)
         return target, len(results)
 

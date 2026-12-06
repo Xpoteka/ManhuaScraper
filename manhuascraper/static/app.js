@@ -892,7 +892,7 @@ async function seriesPage(id) {
             ${s.forecast && s.forecast.status !== "ended" ? `<div><b>Next</b><span title="${esc(s.forecast.note || (s.forecast.rhythm ? `Usually ${s.forecast.rhythm}, from ${s.forecast.releases} releases` : ""))}">${forecastText(s.forecast)}</span></div>` : ""}
             ${s.forecast?.rhythm ? `<div><b>Releases</b><span>${esc(s.forecast.rhythm[0].toUpperCase() + s.forecast.rhythm.slice(1))}</span></div>` : ""}
             ${s.rating ? `<div><b>Rating</b><span>${num(s.rating)} / 10 <span class="muted">· ${esc(s.indexer_name || indexer.name)}</span></span></div>` : ""}
-            <div><b>Artwork &amp; cast</b><span>${extrasLabel(s)} <button class="link-btn" id="pickExtras">Change</button></span></div>
+            <div><b>List sites</b><span>${extrasLabel(s)} <button class="link-btn" id="pickExtras">Change</button></span></div>
             <div><b>Sites</b><span>${esc(sitesLabel(s))}</span></div>
             <div><b>Last checked</b><span>${ago(s.last_checked_at)}</span></div>
             <div><b>Folder</b><span>${esc(s.folder || "")}</span></div>
@@ -1274,7 +1274,7 @@ async function indexerDialog(s, done) {
 }
 
 /** Point a series at the right entry on one site. */
-/** Where the reader's artwork, cast, tags and chapter names come from (AniList, MangaDex). */
+/** Which AniList and MangaDex entries go into the folder's manhua.json, and where chapter names come from. */
 function extrasLabel(s) {
   const e = s.extras;
   if (!e) return `<span class="muted">Not looked up yet</span>`;
@@ -1288,9 +1288,9 @@ function extrasLabel(s) {
 function extrasDialog(s, done) {
   const e = s.extras || {};
   modal({
-    title: `Artwork and cast for ${s.title}`,
+    title: `List-site entries for ${s.title}`,
     body: `
-      <p class="small" style="margin-top:0">ManhuaReader shows the banner, characters, staff and tags from AniList, and chapter names from MangaDex. Paste the right pages if the ones found are wrong, or leave a box empty to use none.</p>
+      <p class="small" style="margin-top:0">These AniList and MangaDex entries are written into the series folder (<code>manhua.json</code>), so reader apps match the series exactly, and MangaDex gives the chapter names in each CBZ. Paste the right pages if the ones found are wrong, or leave a box empty to use none.</p>
       <form id="exForm">
         <div class="field"><span>AniList page</span><input class="input" id="exAl" placeholder="https://anilist.co/manga/…" value="${esc(e.anilist_url || "")}"></div>
         <div class="field"><span>MangaDex page</span><input class="input" id="exMd" placeholder="https://mangadex.org/title/…" value="${esc(e.mangadex_url || "")}"></div>
@@ -1615,8 +1615,8 @@ async function settingsPage() {
           `For series that ${esc(indexer.name)} does not list, such as new Western webtoons. A series on neither keeps the details from its download site.`) : ""}
         ${row("Refresh metadata every", `<input class="input" type="number" name="metadata_refresh_hours" min="1" value="${s.metadata_refresh_hours}" style="width:110px"> <span class="muted">hours</span>`,
           "Also how often to look again for a series on sites where it was not found.")}
-        ${row("Artwork, cast and chapter names", `<label class="switch"><input type="checkbox" name="extra_metadata" ${s.extra_metadata !== false ? "checked" : ""}><span></span></label>`,
-          "Looks up a banner, a sharper cover, characters, staff, tags and related series on AniList, and chapter names on MangaDex, for ManhuaReader. Pick the entries by hand on a series page if one is wrong.")}
+        ${row("List-site ids and chapter names", `<label class="switch"><input type="checkbox" name="extra_metadata" ${s.extra_metadata !== false ? "checked" : ""}><span></span></label>`,
+          "Finds each series on AniList, MyAnimeList and MangaDex, for the ids in its folder's manhua.json, and chapter names on MangaDex for the CBZ files. Pick the entries by hand on a series page if one is wrong.")}
       </div></div>
       <div class="card"><div class="card-head"><h3>18+ content</h3></div><div class="card-body">
         ${row("Show 18+ content", `<label class="switch"><input type="checkbox" name="show_adult" ${s.show_adult ? "checked" : ""}><span></span></label>`,
@@ -1635,6 +1635,16 @@ async function settingsPage() {
         <div class="help" style="padding:10px 16px 14px">Higher is faster, but a site may slow you down or block you if you push too hard.
           <b>Images per second</b> is the real limit on how hard a site is hit; chapters and pages at once only help reach it.
           When a site answers “too many requests”, every download from it pauses by itself. Changes apply right away.</div></div>
+      <div class="card"><div class="card-head"><h3>Reader apps</h3><span class="muted small">ManhuaReader, Komga, Kavita read the library folder</span></div><div class="card-body">
+        ${row("Write manhua.json", `<label class="switch"><input type="checkbox" name="write_sidecars" ${s.write_sidecars !== false ? "checked" : ""}><span></span></label>
+          <button type="button" class="btn small ghost" id="writeSidecars">Write now</button>`,
+          `Keeps a small <code>manhua.json</code> in every series folder with its AniList, MyAnimeList, MangaDex and MangaUpdates ids and chapter names, so reader apps match series exactly. ${s.sidecars && s.sidecars.last_sweep ? `Last checked ${ago(s.sidecars.last_sweep)}.` : ""}`)}
+        ${row("Webhook after each download", `<input class="input" name="webhook_url" placeholder="http://10.0.0.2:8788/api/library/changed" value="${esc(s.webhook_url || "")}" style="width:100%">`,
+          "Called with the series folder and chapter file of every new download, so a reader app can show it at once. Leave empty for none.")}
+        ${row("Webhook secret", `<input class="input" name="webhook_secret" type="password" autocomplete="off" value="${esc(s.webhook_secret || "")}" style="width:220px">
+          <button type="button" class="btn small ghost" id="testWebhook">Send a test</button>`,
+          "Sent as <code>Authorization: Bearer …</code>. ManhuaReader shows the one to paste here in its Settings.")}
+      </div></div>
       </form>
       <div class="card"><div class="card-head"><h3>Interface</h3><span class="muted small">Saved in this browser</span></div><div class="card-body">
         ${row("Theme", `<div class="seg" id="theme">${[["dark", "Dark"], ["light", "Light"], ["auto", "System"]].map(([k, l]) => `<button type="button" data-theme-opt="${k}" class="${ui.theme === k ? "on" : ""}">${l}</button>`).join("")}</div>`)}
@@ -1678,6 +1688,7 @@ async function settingsPage() {
         check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
         metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
         show_adult: form.show_adult.checked, extra_metadata: form.extra_metadata.checked,
+        write_sidecars: form.write_sidecars.checked, webhook_url: form.webhook_url.value, webhook_secret: form.webhook_secret.value,
         download_limits: Object.fromEntries($$("[data-limits]").map(tr => [tr.dataset.limits,
           Object.fromEntries($$("[data-limit]", tr).map(i => [i.dataset.limit, +i.value]))])),
         ...(form.use_mangadex ? { fallback_indexers: form.use_mangadex.checked ? ["mangadex"] : [] } : {}) } });
@@ -1687,6 +1698,20 @@ async function settingsPage() {
       toast("Settings saved", "success");
       $("#save").disabled = true;
     } catch (e) { toast(e.message, "error"); }
+  };
+  $("#writeSidecars").onclick = async e => {
+    e.target.disabled = true;
+    try { const r = await api("/settings/sidecars/write", { method: "POST" }); toast(r.written ? `Wrote ${plural(r.written, "file")}` : "Every manhua.json was up to date", "success"); }
+    catch (err) { toast(err.message, "error"); }
+    e.target.disabled = false;
+  };
+  $("#testWebhook").onclick = async e => {
+    e.target.disabled = true;
+    try {
+      const r = await api("/settings/webhook/test", { method: "POST", body: { url: form.webhook_url.value, secret: form.webhook_secret.value } });
+      toast(r.ok ? `Webhook works: ${r.message}` : `Webhook failed: ${r.message}`, r.ok ? "success" : "error");
+    } catch (err) { toast(err.message, "error"); }
+    e.target.disabled = false;
   };
   const segPick = (sel, attr, apply) => $(sel).onclick = e => {
     const b = e.target.closest(`[data-${attr}]`);
