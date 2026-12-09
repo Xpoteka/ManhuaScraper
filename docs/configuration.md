@@ -57,6 +57,7 @@ Set these on the container or in your shell. They are read at start-up.
 | `manhuascraper.db` | SQLite database (series, site links, chapters and where each site has them, download states, history, import lists and their entries). Runs in WAL mode, so you may also see `-wal` and `-shm` files next to it. |
 | `settings.json` | The settings above. |
 | `auth.json` | The login (user name and password hash), the API key and the cookie secret (see [Login and API key](security.md#what-is-stored)). Readable only by the app's user. `manhuascraper auth reset` removes the password from it. |
+| `cache/covers/` | Small copies of the covers for the library's lists (4.2.0), made when first asked for. Safe to delete: they are made again. No need to back it up. |
 | `manhuascraper.db.pre-0.4.bak` | Copy of a 0.3 database, made once by the upgrade to 0.4. Delete it when you're happy with 0.4. |
 
 ## Download speed

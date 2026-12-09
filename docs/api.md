@@ -37,7 +37,7 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/series?filter=` | All series, sorted by title, with chapter counts and `filters`: the keys of the built-in library filters the series is in (`monitored`, `unmonitored`, `ongoing`, `completed`, `hiatus`, `cancelled`, `missing`, `queued`, `failed`, `downloaded`, `review`, `nosite`) and the ids of the custom filters it is in. `filter` (optional) returns only the series in one filter: a key, or a custom filter id. 404 if there is no such filter. Counts: `chapter_count` (all), `downloaded_count`, `missing_count` (can be downloaded, not queued yet), `queued_count` (queued or downloading), `retrying_count` (the queued ones waiting for another try after a failure), `failed_count`, `locked_count`, `ignored_count`, `unavailable_count` (no site offers it any more), `available_count` (what a complete series has: all but locked, ignored and unavailable). Also `latest_chapter_at`. |
+| `GET` | `/api/series?filter=&fields=` | All series, sorted by title, with chapter counts and `filters`: the keys of the built-in library filters the series is in (`monitored`, `unmonitored`, `ongoing`, `completed`, `hiatus`, `cancelled`, `missing`, `queued`, `failed`, `downloaded`, `review`, `nosite`) and the ids of the custom filters it is in. `filter` (optional) returns only the series in one filter: a key, or a custom filter id. 404 if there is no such filter. Counts: `chapter_count` (all), `downloaded_count`, `missing_count` (can be downloaded, not queued yet), `queued_count` (queued or downloading), `retrying_count` (the queued ones waiting for another try after a failure), `failed_count`, `locked_count`, `ignored_count`, `unavailable_count` (no site offers it any more), `available_count` (what a complete series has: all but locked, ignored and unavailable). Also `latest_chapter_at`. `fields` (optional, `id,title,status`) leaves out every other key; `400` names a key that does not exist. See [Big libraries](#big-libraries). |
 | `POST` | `/api/series` | Add a series. Body `{"indexer_id": "19455438921", "monitor": "all"}` (add `"indexer": "mangadex"` for a MangaDex id), or from a site `{"source": "mangahub", "series_id": "martial-peak", "monitor": "all"}`. `monitor` is `all` (default), `future` or `none`. Returns `201 {"id": 1}`. Adding a series that is already there returns its id. |
 | `GET` | `/api/series/{id}` | Series details, the same counts as `/api/series`, site `links` and `chapters` (newest first, each with its `releases`). |
 | `PATCH` | `/api/series/{id}` | Change `{"monitored": true}`, `{"preferred_source": "asurascans"}` (`""` = default order) and/or `{"adult": true}` (mark 18+ by hand; `adult_source` becomes `manual`). Returns the series, or `{"id", "adult": true, "hidden": true}` when it was just marked 18+ while those are hidden. |
@@ -53,7 +53,7 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | `PUT` | `/api/series/{id}/sources/{source}/trust` | `{"trusted": true}`: all chapters this site lists count, even ones the indexer and the other sites don't know (see the chapter check below). `false` undoes it. |
 | `POST` | `/api/chapters/check` | `{"series_ids": null, "dry_run": true, "delete_files": false}`: chapters only a suspect site lists, from the database alone. `dry_run: false` removes them; downloaded ones (and their files) only with `delete_files: true`. Returns `series` (id, title, `confirmed`, `suspect` sites, `removed`, `kept_downloaded`), `removed`, `kept_downloaded`. |
 | `POST` | `/api/series/{id}/download-missing` | Queue every `missing` and `failed` chapter. Returns `{"queued": 5}`. |
-| `GET` | `/api/series/{id}/cover` | The saved cover image, or a redirect to the cover URL until it is saved. |
+| `GET` | `/api/series/{id}/cover?w=` | The saved cover image, or a redirect to the cover URL until it is saved. With `w` (pixels) a JPEG copy about that wide: 96, 240 or 480, the smallest that is wide enough, never larger than the cover itself. |
 | `PUT` | `/api/series/{id}/extras` | Pick the AniList and MangaDex entries the reader's artwork, cast, tags and chapter names come from: `{"anilist": "https://anilist.co/manga/105398", "mangadex": "<uuid or link>"}`. An empty value means none. Kept across refreshes. Returns the series. |
 | `DELETE` | `/api/series/{id}/extras` | Forget those entries and find them again automatically. Returns the series. |
 
@@ -90,6 +90,19 @@ A chapter:
 ```
 
 `state` is one of `missing`, `queued`, `downloading`, `downloaded`, `failed`, `skipped` (see [Chapter states](usage.md#chapter-states)). `file_path` is relative to the library folder. `releases` and `blocked` (sites marked wrong) are only in the series details.
+
+### Big libraries
+
+The library list is built once and kept in memory until something is written to the database (SQLite's `PRAGMA data_version` tells), so asking for it again costs next to nothing; `/api/filters` reads the same kept list. It is rebuilt at least once a minute, because the date filters move with the clock.
+
+- **Ask only for what you show.** `GET /api/series?fields=id,title,status,downloaded_count,available_count` is a fraction of the full answer. The web UI's own lists ask for a fixed set of keys (`LIST_FIELDS` in `manhuascraper/librarylist.py`), about a sixth of the full list.
+- **Ask again cheaply.** The answer carries an `ETag`. Send it back as `If-None-Match` and an unchanged library answers `304` with no body.
+- **Compressed.** JSON and the UI's files are sent gzipped to clients that accept it (`Accept-Encoding: gzip`).
+
+```bash
+curl -s --compressed -H "X-Api-Key: $KEY" 'localhost:8787/api/series?fields=id,title,missing_count' | jq length
+curl -s -o /dev/null -w '%{http_code}\n' -H "X-Api-Key: $KEY" -H 'If-None-Match: W/"0f3a..."' localhost:8787/api/series   # 304
+```
 
 ## Filters
 
@@ -174,7 +187,7 @@ What ManhuaReader can optionally ask for, with the API key, are things outside i
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/stats?days=30&refresh=false` | Library statistics: `series` (total, monitored, complete, `by_status`, `by_type`, needs_match), `chapters` (total, `by_state`, locked, ignored, pages), `sites` (`source`, `series` linked, chapters `downloaded`), `files` (total `size` in bytes, `average_chapter`, `missing_files`, `measured_at`, `largest` series), `disk` (`total`, `used`, `free` of the library's disk), `activity` (per day for `days` days, 7 to 365: `downloaded`, `failed`), `added` (series added per day) and the top `genres`. File sizes are cached for 10 minutes; `refresh=true` measures again. |
-| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "downloading", "import_lists", "show_adult"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. |
+| `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "queue", "downloading", "import_lists", "show_adult"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. `queue` is `{"total", "failed"}`: chapters queued or downloading, and failed ones (the numbers on the menu badges, without reading the queue). |
 | `POST` | `/api/system/check-now` | Check all monitored series now. |
 | `GET` | `/api/settings` | Settings plus `library_dir` and `data_dir`. |
 | `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1), `fallback_indexers`, `download_limits`, `import_lists_interval_hours` (≥ 1), `show_adult`. See [Configuration](configuration.md). |

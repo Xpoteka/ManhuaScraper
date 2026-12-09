@@ -56,7 +56,8 @@ const ICONS = {
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 const hydrateIcons = (root = document) => $$("[data-icon]", root).forEach(el => { el.outerHTML = icon(el.dataset.icon); });
 
-async function api(path, opts = {}) {
+/** Call the API and hand back the response itself (for its headers). Errors are thrown with the server's message. */
+async function apiResponse(path, opts = {}) {
   const init = { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } };
   if (init.body && typeof init.body !== "string") init.body = JSON.stringify(init.body);
   const res = await fetch("/api" + path, init);
@@ -65,16 +66,20 @@ async function api(path, opts = {}) {
     location.href = "/login" + location.hash;
     throw Object.assign(new Error("Log in first"), { status: 401 });
   }
-  if (res.status === 204) return null;
-  const data = await res.json().catch(() => null);
   if (!res.ok) {
+    const data = await res.json().catch(() => null);
     const d = data && data.detail;
     const err = new Error((typeof d === "string" ? d : d && d.message) || (d ? JSON.stringify(d) : `HTTP ${res.status}`));
     err.status = res.status;
     err.detail = d;
     throw err;
   }
-  return data;
+  return res;
+}
+
+async function api(path, opts = {}) {
+  const res = await apiResponse(path, opts);
+  return res.status === 204 ? null : res.json().catch(() => null);
 }
 
 function toast(msg, kind = "info") {
@@ -108,6 +113,14 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const COVER_FALLBACK = `<div class="cover-fallback">${'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5c3-1.5 6-1.5 10 1 4-2.5 7-2.5 10-1v14c-3-1.5-6-1.5-10 1-4-2.5-7-2.5-10-1z"/><path d="M12 6v14"/></svg>'}</div>`;
 function cover(src, title, cls = "cover-img") {
   return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=COVER_FALLBACK">`;
+}
+/** The cover of a library series, drawn ``width`` CSS pixels wide. The server keeps small copies of every cover
+ *  (/api/series/{id}/cover?w=), so a list never loads full-size artwork; the browser picks the sharper copy on a
+ *  dense screen. */
+function seriesCover(id, width) {
+  const at = w => `/api/series/${id}/cover?w=${w}`;
+  const src = width <= 48 ? `src="${at(96)}"` : `src="${at(240)}" srcset="${at(240)} 240w, ${at(480)} 480w" sizes="${width}px"`;
+  return `<img class="cover-img" ${src} alt="" loading="lazy" decoding="async" onerror="this.outerHTML=COVER_FALLBACK">`;
 }
 
 function emptyState(ico, title, text = "", action = "") {
@@ -172,11 +185,46 @@ async function getIndexer() {
   return indexerCache;
 }
 
-let libraryCache = { at: 0, list: [] };
-async function getLibrary(force = false) {
-  if (force || Date.now() - libraryCache.at > 15000) libraryCache = { at: Date.now(), list: await api("/series") };
-  return libraryCache.list;
+/** The library, as the lists, the search and the counts need it: /api/series with only these keys, a small part
+ *  of the full answer (no descriptions, tags or links). The Overview view shows descriptions, so they are asked
+ *  for while it is the chosen view ("rich"). ``at`` is when the list was loaded; 0 means something changed and
+ *  it must be loaded again. */
+const LIST_FIELDS = "id,title,library_title,alt_titles,cover,status,type,monitored,adult,index_state,sources,authors,added_at,latest_chapter_at,"
+  + "chapter_count,downloaded_count,missing_count,queued_count,retrying_count,failed_count,locked_count,ignored_count,unavailable_count,available_count,filters";
+const wantRich = () => ui.libView === "overview";
+let libraryCache = { at: 0, list: [], etag: "", rich: false };
+let libraryLoading = null;  // the request under way: { rich, promise }
+let libraryEpoch = 0;       // moves when everything loaded so far must be forgotten (18+ shown or hidden)
+function loadLibrary() {
+  // One request at a time: typing in the search box, the 30 s refresh and a page opening share it.
+  const rich = wantRich();
+  if (libraryLoading && libraryLoading.rich === rich) return libraryLoading.promise;
+  const mine = { rich };
+  const epoch = libraryEpoch;
+  mine.promise = (async () => {
+    try {
+      const res = await apiResponse(`/series?fields=${LIST_FIELDS}${rich ? ",description" : ""}`);
+      const etag = res.headers.get("ETag") || "";
+      // Nothing changed on the server (same ETag): keep the list we have, so nothing is drawn again.
+      const same = etag && etag === libraryCache.etag && libraryCache.rich === rich && epoch === libraryEpoch;
+      const list = same ? libraryCache.list : await res.json();
+      if (epoch === libraryEpoch) libraryCache = { at: Date.now(), list, etag, rich };
+      return list;
+    } finally { if (libraryLoading === mine) libraryLoading = null; }
+  })();
+  libraryLoading = mine;
+  return mine.promise;
 }
+async function getLibrary(force = false) {
+  const c = libraryCache;
+  if (!force && c.at && Date.now() - c.at <= 15000 && (c.rich || !wantRich())) return c.list;
+  // A forced load follows a change: an answer already on its way may be from before it, so ask again after it.
+  if (force && libraryLoading) await libraryLoading.promise.catch(() => {});
+  return loadLibrary();
+}
+/** The list loaded earlier, however old, unless something changed since (then null). A page coming back to the
+ *  library shows it at once and loads the current one behind it. */
+const libraryAtHand = () => (libraryCache.at && (libraryCache.rich || !wantRich()) ? libraryCache.list : null);
 
 /** Library-wide numbers for a series card. The counts come from the server (manhuascraper/filters.py):
  *  "available" leaves out locked, ignored and no-longer-on-a-site chapters; "missing" leaves out queued ones. */
@@ -248,6 +296,14 @@ async function route() {
   const token = ++routeToken;
   const path = location.hash.replace(/^#/, "") || "/";
   const [pathname] = path.split("?");
+  // Remember how far the library was scrolled, and go back there when returning from a series.
+  const isLibrary = p => p != null && /^\/?$/.test(p);
+  const from = currentPath;
+  currentPath = pathname;
+  if (isLibrary(from)) libScroll = window.scrollY;
+  libScrollBack = isLibrary(pathname) && /^\/series\/\d+$/.test(from || "") ? libScroll : null;
+  libAbort?.abort();
+  libAbort = null;
   closeSidebar();
   closeSearch();
   view.onclick = view.onchange = view.onkeydown = null;
@@ -262,29 +318,166 @@ async function route() {
     } catch (e) {
       if (token === routeToken) view.innerHTML = emptyState("alert", "Something went wrong", esc(e.message), `<button class="btn" onclick="route()">${icon("refresh")} Try again</button>`);
     }
-    if (token === routeToken) window.scrollTo(0, 0);
+    if (token === routeToken) {
+      if (libScrollBack == null) window.scrollTo(0, 0);
+      libScrollBack = null;
+    }
     return;
   }
   setNav("");
   view.innerHTML = emptyState("alert", "Page not found", "", `<a class="btn primary" href="#/">Back to library</a>`);
 }
 window.addEventListener("hashchange", route);
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";  // the app puts the page where it belongs
 const stillOn = hash => location.hash === hash || (hash === "#/" && location.hash === "");
+
+// ================================================================== long lists
+
+/** Above this many items a list is drawn through a window; shorter ones are simply drawn whole. */
+const WINDOW_FROM = 120;
+
+/** Draws a long list through a window: only the rows on screen and a screen's worth around them are in the
+ *  page, however long the list is. A library of a thousand series used to be a thousand cards (16,000
+ *  elements), all laid out and painted again on every scroll step, sort, search key and 30 s refresh.
+ *
+ *  ``host`` holds the items as its children: a CSS grid, a column, or a table body. Every row must be the
+ *  same height (the CSS of the three library views sees to that); the rows that are not drawn are stood in
+ *  for by padding on the host, or by two spacer rows in a table, so the page keeps its full height and the
+ *  scroll bar stays true. ``html(item)`` is one element per item and ``key(item)`` its identity: when the
+ *  data changes (``set``), elements whose HTML did not change stay in the page, so covers do not flicker.
+ *  The listeners end with ``signal``. */
+function windowedList({ host, items, html, key, signal }) {
+  const inTable = host.tagName === "TBODY";
+  const tpl = document.createElement("template");
+  let first = 0, last = 0;     // the items in the page: [first, last)
+  let nodes = [], htmls = [], keys = [];
+  let perRow = 1, stride = 0;  // items per row; the height of a row and the gap under it
+  let windowed = false, frame = 0;
+  const padTop = inTable ? document.createElement("tr") : null, padEnd = inTable ? document.createElement("tr") : null;
+  if (inTable) for (const tr of [padTop, padEnd]) { tr.className = "win-pad"; tr.setAttribute("aria-hidden", "true"); tr.innerHTML = "<td></td>"; }
+  host.style.overflowAnchor = "none";  // the browser must not "correct" the scroll position while rows are swapped
+
+  const make = list => { tpl.innerHTML = list.join(""); return [...tpl.content.children]; };
+  /** Hold the place of the rows above and below the ones drawn. */
+  const pad = (top, end) => {
+    if (!inTable) { host.style.paddingTop = top ? `${top}px` : ""; host.style.paddingBottom = end ? `${end}px` : ""; return; }
+    for (const [tr, px, where] of [[padTop, top, "afterbegin"], [padEnd, end, "beforeend"]]) {
+      if (!px) { tr.remove(); continue; }
+      tr.firstChild.style.height = `${px}px`;
+      if (tr.parentNode !== host) host.insertAdjacentElement(where, tr);
+    }
+  };
+  /** Put items [a, b) in the page. Elements already there are kept when their HTML is unchanged. */
+  const show = (a, b) => {
+    const old = new Map();
+    nodes.forEach((el, i) => old.set(keys[i], [el, htmls[i]]));
+    const nextHtml = [], nextKeys = [], fresh = [];
+    for (let i = a; i < b; i++) {
+      const h = html(items[i]), k = key(items[i]), had = old.get(k);
+      nextHtml.push(h); nextKeys.push(k);
+      if (!had || had[1] !== h) fresh.push(h);
+    }
+    const made = make(fresh);
+    if (made.length !== fresh.length) throw new Error("A list item must be exactly one element");
+    let m = 0;
+    const next = nextKeys.map((k, i) => { const had = old.get(k); return had && had[1] === nextHtml[i] ? had[0] : made[m++]; });
+    const keep = new Set(next);
+    nodes.forEach(el => { if (!keep.has(el)) el.remove(); });
+    // Walk the page and the wanted order together: an element already in its place is not touched.
+    let at = inTable && padTop.parentNode === host ? padTop.nextElementSibling : host.firstElementChild;
+    for (const el of next) {
+      if (el === at) at = at.nextElementSibling;
+      else host.insertBefore(el, at);
+    }
+    nodes = next; htmls = nextHtml; keys = nextKeys; first = a; last = b;
+  };
+  /** Items per line and the height of a line, read from what is drawn. Taken between the second and third
+   *  line: the first row of a table has no border above it and is a pixel shorter than the rest. */
+  const measure = () => {
+    const tops = nodes.slice(0, 400).map(el => el.getBoundingClientRect().top);
+    const second = tops.findIndex(t => t > tops[0] + 1);
+    const third = second < 1 ? -1 : tops.findIndex(t => t > tops[second] + 1);
+    if (third < 0) return false;
+    perRow = second;
+    stride = tops[third] - tops[second];
+    return stride > 0;
+  };
+  /** Draw what the scroll position shows. ``again``: the data changed, so draw even if the range did not. */
+  const draw = (again = false) => {
+    if (!windowed) { if (again) show(0, items.length); pad(0, 0); return; }
+    const rows = Math.ceil(items.length / perRow);
+    const above = -host.getBoundingClientRect().top;  // how far the top of the list is above the screen
+    const margin = Math.max(innerHeight, 700);        // drawn beyond the screen on both sides, for fast scrolling
+    const lines = Math.ceil((innerHeight + 2 * margin) / stride);
+    const r0 = Math.max(0, Math.min(rows - lines, Math.floor((above - margin) / stride)));
+    const r1 = Math.min(rows, r0 + lines);
+    const a = r0 * perRow, b = Math.min(items.length, r1 * perRow);
+    if (!again && a === first && b === last) return;
+    show(a, b);
+    pad(r0 * stride, (rows - r1) * stride);
+  };
+  /** Start over: decide whether the list needs a window, and learn the size of a row. */
+  const layout = () => {
+    windowed = false;
+    pad(0, 0);
+    if (items.length > WINDOW_FROM) {
+      show(0, Math.min(items.length, Math.max(WINDOW_FROM, last - first)));
+      windowed = measure();
+    }
+    draw(true);
+  };
+  const onScroll = () => { frame ||= requestAnimationFrame(() => { frame = 0; if (host.isConnected) draw(); }); };
+  addEventListener("scroll", onScroll, { passive: true, signal });
+  // A different width means different columns and row heights: measure again.
+  let width = host.clientWidth;
+  const sized = new ResizeObserver(() => {
+    if (host.clientWidth === width && windowed) return onScroll();
+    width = host.clientWidth;
+    if (items.length > WINDOW_FROM && (windowed ? measure() : (layout(), false))) draw(true);
+  });
+  sized.observe(host);
+  addEventListener("resize", onScroll, { signal });
+  signal?.addEventListener("abort", () => { sized.disconnect(); cancelAnimationFrame(frame); });
+
+  layout();
+  return {
+    /** New data: draw the part on screen again, in place. */
+    set(next) {
+      const was = items.length > WINDOW_FROM;
+      items = next;
+      if (was !== (items.length > WINDOW_FROM) || (items.length > WINDOW_FROM && !windowed)) layout();
+      else draw(true);
+    },
+    /** The scroll position was set by hand (coming back to the library): draw there now, not a frame later. */
+    sync() { draw(); },
+    get drawn() { return nodes.length; },
+  };
+}
 
 // ================================================================== library
 
 /** The library. ``fresh`` = false redraws from the data already loaded (after a sort or view change). */
-let libRefresh = null;
+let libAbort = null;      // ends the listeners of the library page that is open
+let currentPath = null;   // the page that is open ("/", "/series/12" ...)
+let libScroll = 0;        // how far the library was scrolled when it was left
+let libScrollBack = null; // set while coming back to the library from a series: scroll there again
 async function libraryPage(fresh = true) {
   const token = routeToken;
+  const keepY = fresh ? null : window.scrollY;  // a redraw (sort, poster size) stays where the page was
+  libAbort?.abort();
+  libAbort = new AbortController();
+  const { signal } = libAbort;
   await getSources();
-  let [series, finfo] = await Promise.all([getLibrary(fresh), getFilters(fresh)]);
+  // Coming back to the library: show the list loaded before at once, and load the current one behind it.
+  const atHand = fresh && filterCache ? libraryAtHand() : null;
+  let [series, finfo] = atHand ? [atHand, filterCache] : await Promise.all([getLibrary(fresh), getFilters(fresh)]);
   // The user may have moved on while the data loaded (a redraw is not a route change, so check here).
-  if (token !== routeToken) return;
+  if (token !== routeToken || signal.aborted) return;
 
   const sorts = LIBRARY_SORTS;
   if (!sorts[ui.sort]) ui.sort = "title";
   if (ui.sortDir !== "asc" && ui.sortDir !== "desc") ui.sortDir = sorts[ui.sort][2];
+  if (!LIBRARY_VIEWS[ui.libView]) ui.libView = "posters";
   let text = $("#searchInput").value.trim().toLowerCase();
 
   // Sonarr-style: the active sort option carries an arrow; picking it again flips the direction.
@@ -338,7 +531,14 @@ async function libraryPage(fresh = true) {
 
   const matchesText = s => !text || s.title.toLowerCase().includes(text) || (s.library_title || "").toLowerCase().includes(text)
     || (s.alt_titles || []).some(a => a.toLowerCase().includes(text));
+  // The whole library in the chosen order, sorted once per load: typing in the search box only filters it.
+  let ordered = null, orderedFrom = null;
+  const inOrder = () => {
+    if (orderedFrom !== series) { ordered = sortSeries(series, ui.sort, ui.sortDir); orderedFrom = series; }
+    return ordered;
+  };
   let shown = [];
+  let list = null, listView = "";  // the windowed list in #grid, and which view it draws
 
   const render = () => {
     const key = selectedFilter(finfo);
@@ -350,8 +550,9 @@ async function libraryPage(fresh = true) {
     $("#activeFilter").innerHTML = filterOn() ? `<div class="filter-chip">${icon("filter")}<span>${esc(filterLabel(finfo, key))}</span>
       <button class="icon-btn" id="clearChip" aria-label="Clear filter" title="Clear filter">${icon("x")}</button></div>` : "";
 
-    shown = sortSeries(series.filter(inFilter(key)).filter(matchesText), ui.sort, ui.sortDir);
+    shown = inOrder().filter(inFilter(key)).filter(matchesText);
     const grid = $("#grid");
+    const viewNow = shown.length ? ui.libView : "";
     if (!series.length) {
       grid.innerHTML = emptyState("library", "Your library is empty", "Add a series to index its chapters and start downloading them as CBZ files.", `<a class="btn primary" href="#/add">${icon("plus")} Add New Series</a>`);
     } else if (!shown.length) {
@@ -359,13 +560,15 @@ async function libraryPage(fresh = true) {
       const why = filterOn() && text ? "the applied filter and search" : filterOn() ? "the applied filter" : "the search";
       grid.innerHTML = emptyState("filter", "No series match", `All ${series.length} series are hidden by ${why}.`,
         `${filterOn() ? `<button class="btn" id="clearFilter">Clear filter</button>` : ""} ${text ? `<button class="btn ghost" id="clearSearch">Clear search</button>` : ""}`);
-    } else if (ui.libView === "overview") {
-      grid.innerHTML = `<div class="overview-list">${shown.map(overviewRow).join("")}</div>`;
-    } else if (ui.libView === "table") {
-      grid.innerHTML = libraryTable(shown);
+    } else if (list && listView === viewNow) {
+      list.set(shown);  // same view, new data: only what is on screen is drawn again, and only where it changed
     } else {
-      grid.innerHTML = `<div class="posters size-${ui.posterSize} ${ui.showDetail ? "" : "no-detail"}">${shown.map(posterCard).join("")}</div>`;
+      const v = LIBRARY_VIEWS[viewNow];
+      grid.innerHTML = v.shell();
+      list = windowedList({ host: $(v.host, grid), items: shown, html: v.item, key: s => s.id, signal });
     }
+    if (!viewNow) list = null;
+    listView = viewNow;
     // Like Sonarr's footer, the totals are for the series on screen (the filtered list).
     const totals = shown.reduce((a, s) => {
       const st = seriesStats(s);
@@ -386,16 +589,24 @@ async function libraryPage(fresh = true) {
       </div>` : "";
   };
   const setFilter = k => { ui.filter = k; saveUi(); $("#filterMenu").open = false; render(); };
-  // After a custom filter changed: the filters and which series are in them. Every 30 s: just the series.
+  // After a custom filter changed: the filters and which series are in them. Every 30 s: just the series, and
+  // nothing is drawn when the server says the library is as it was.
+  let loadedAt = Date.now();
   const reload = async (withFilters = true) => {
-    [series, finfo] = await Promise.all([getLibrary(true), withFilters ? getFilters(true) : finfo]);
-    if (token === routeToken) render();
+    const before = series;
+    loadedAt = Date.now();
+    const [now, info] = await Promise.all([getLibrary(true), withFilters ? getFilters(true) : finfo]);
+    if (token !== routeToken || signal.aborted) return;
+    [series, finfo] = [now, info];
+    if (withFilters || series !== before) render();
   };
+  // The Overview shows descriptions, which the other views do not load: fetch them when it is picked.
+  const viewPicked = () => { saveUi(); render(); if (wantRich() && !libraryCache.rich) reload(false).catch(() => {}); };
 
   view.onclick = e => {
     const b = e.target.closest("button");
     if (!b) return;
-    if (b.dataset.view) { ui.libView = b.dataset.view; saveUi(); $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); render(); }
+    if (b.dataset.view) { ui.libView = b.dataset.view; $$("[data-view]").forEach(x => x.classList.toggle("on", x === b)); viewPicked(); }
     else if (b.dataset.sort) { pickSort(b.dataset.sort); libraryPage(false); }
     else if (b.dataset.sortdir) { ui.sortDir = b.dataset.sortdir; saveUi(); libraryPage(false); }
     else if (b.dataset.filter) setFilter(/^\d+$/.test(b.dataset.filter) ? Number(b.dataset.filter) : b.dataset.filter);
@@ -424,14 +635,21 @@ async function libraryPage(fresh = true) {
   const cycle = $("#viewCycle");
   if (matchMedia("(max-width: 720px)").matches) {
     cycle.style.display = "";
-    cycle.onclick = () => { const order = ["posters", "overview", "table"]; ui.libView = order[(order.indexOf(ui.libView) + 1) % 3]; saveUi(); render(); };
+    cycle.onclick = () => { const order = ["posters", "overview", "table"]; ui.libView = order[(order.indexOf(ui.libView) + 1) % 3]; viewPicked(); };
   }
   libFilterHook = v => { text = v.trim().toLowerCase(); render(); };
   render();
-  // Keep the library current (progress, counts, which filters a series is in) while it is open.
-  if (libRefresh) { clearInterval(libRefresh); timers = timers.filter(t => t !== libRefresh); }  // one timer per page
-  every(30000, () => { if (token === routeToken && !document.querySelector(".modal-bg")) reload(false).catch(() => {}); });
-  libRefresh = timers[timers.length - 1];
+  // Back from a series: the library is where it was left. A redraw stays in place too.
+  const y = libScrollBack ?? keepY;
+  if (y != null) { window.scrollTo(0, y); list?.sync(); }
+  // Keep the library current (progress, counts, which filters a series is in) while it is open and on screen.
+  const refresh = () => {
+    if (token === routeToken && !document.hidden && !document.querySelector(".modal-bg")) reload(false).catch(() => {});
+  };
+  const timer = setInterval(refresh, 30000);
+  signal.addEventListener("abort", () => clearInterval(timer));
+  document.addEventListener("visibilitychange", () => { if (Date.now() - loadedAt > 30000) refresh(); }, { signal });
+  if (atHand) reload(true).catch(() => {});
 }
 let libFilterHook = null;
 
@@ -464,9 +682,11 @@ function customFiltersModal(info, { onChange, onSelect }) {
           close();
           if (!await confirmDialog({ title: "Delete custom filter", text: `Delete the filter <b>${esc(f.label)}</b>?`, ok: "Delete", danger: true })) return;
           await api(`/customfilter/${id}`, { method: "DELETE" });
-          if (ui.filter === id) onSelect("all");  // Sonarr: deleting the filter in use goes back to All
           toast(`Deleted ${f.label}`, "success");
-          await onChange();
+          // The fresh filters first, then the selection: the library and the Filter menu are drawn from the
+          // same answer. (Drawn before it, the menu still listed the deleted filter until it was closed.)
+          const inUse = ui.filter === id;
+          try { await onChange(); } finally { if (inUse) onSelect("all"); }  // Sonarr: deleting the filter in use goes back to All
         }
       });
     },
@@ -582,11 +802,16 @@ function filterBuilderModal(info, existing, { onChange, onSelect }) {
   });
 }
 
+/** How wide a poster is drawn, for picking the cover copy: the smallest width of the chosen size, and a
+ *  quarter more because the columns stretch to fill the row. */
+const posterWidth = () => Math.round(1.25 * (matchMedia("(max-width: 720px)").matches ? { s: 84, m: 104, l: 150 } : { s: 132, m: 170, l: 220 })[ui.posterSize] || 212);
+let posterDrawn = 212;
+
 function posterCard(s) {
   const st = seriesStats(s);
   return `
     <a class="poster" href="#/series/${s.id}" title="${esc(s.title)}">
-      <div class="art">${cover(s.cover, s.title)}
+      <div class="art">${seriesCover(s.id, posterDrawn)}
         ${s.index_state === "review" || s.status !== "ongoing" || s.adult ? `<div class="corner">${adultPill(s)}${s.index_state === "review" ? `<span class="pill warning" title="Pick the right metadata entry">Match?</span>`
           : s.status !== "ongoing" ? `<span class="pill ${s.status}">${esc(s.status)}</span>` : ""}</div>` : ""}
         ${!s.monitored ? `<span class="unmon" title="Not monitored"></span>` : ""}</div>
@@ -602,7 +827,7 @@ function overviewRow(s) {
   const st = seriesStats(s);
   return `
     <a class="ov" href="#/series/${s.id}">
-      <div class="art">${cover(s.cover, s.title)}</div>
+      <div class="art">${seriesCover(s.id, 110)}</div>
       <div class="body">
         <h3>${s.monitored ? icon("bookmark") : ""}<span class="ellipsis">${esc(s.title)}</span></h3>
         <div class="facts">${adultPill(s)}<span class="pill ${s.status}">${esc(s.status)}</span>${s.type ? `<span>${esc(s.type)}</span>` : ""}<span>${esc(sitesLabel(s))}</span>
@@ -628,13 +853,15 @@ const LIBRARY_SORTS = {
 function sortSeries(list, key, dir) {
   const val = LIBRARY_SORTS[key][1];
   const sign = dir === "desc" ? -1 : 1;
-  const cmp = (x, y) => (typeof x === "string" ? x.localeCompare(y) : x - y);
+  const cmp = (x, y) => (typeof x === "string" ? byText(x, y) : x - y);
   return list.map(s => [val(s), s]).sort(([va, a], [vb, b]) => {
     if (va == null || vb == null) { if (va != null) return -1; if (vb != null) return 1; }
     else { const c = cmp(va, vb); if (c) return sign * c; }
-    return a.title.localeCompare(b.title);
+    return byText(a.title, b.title);
   }).map(([, s]) => s);
 }
+/** Text order, as localeCompare gives it, from one collator: many times faster over a whole library. */
+const byText = new Intl.Collator().compare;
 
 /** Pick a sort: a new option starts in its natural direction, the current one flips. */
 function pickSort(key) {
@@ -643,25 +870,39 @@ function pickSort(key) {
   saveUi();
 }
 
-function libraryTable(list) {
+/** The table view: the head, and an empty body that the windowed list fills with tableRow()s. The columns
+ *  have fixed widths (table.lib in the CSS): the rows come and go while scrolling, and must not move them. */
+function libraryTable() {
   const th = (label, key, cls = "") => {
     const on = ui.sort === key;
     return `<th class="${cls} sortable ${on ? "sorted" : ""}" aria-sort="${on ? (ui.sortDir === "asc" ? "ascending" : "descending") : "none"}">
       <button data-sort="${key}">${label}${on ? icon(ui.sortDir === "asc" ? "up" : "down") : ""}</button></th>`;
   };
-  return `<div class="table-wrap scroll"><table class="list">
-    <thead><tr>${th("Series", "title")}<th class="hide-sm">Sites</th>${th("Status", "status")}${th("Chapters", "progress")}${th("Latest", "updated", "hide-sm")}${th("Added", "added", "hide-sm")}</tr></thead>
-    <tbody>${list.map(s => {
-      const st = seriesStats(s);
-      return `<tr>
-        <td><a class="poster-cell" href="#/series/${s.id}">${cover(s.cover, s.title)}<span>${esc(s.title)}${!s.monitored ? ` <span class="faint small">(unmonitored)</span>` : ""}</span></a></td>
-        <td class="hide-sm muted">${esc(sitesLabel(s))}</td>
-        <td><span class="pill ${s.status}">${esc(s.status)}</span></td>
-        <td>${progressBar(st.have, st.avail, st.cls)}</td>
-        <td class="hide-sm muted nowrap">${s.latest_chapter_at ? ago(s.latest_chapter_at) : ""}</td>
-        <td class="hide-sm muted nowrap">${fmtDate(s.added_at)}</td></tr>`;
-    }).join("")}</tbody></table></div>`;
+  return `<div class="table-wrap scroll"><table class="list lib">
+    <thead><tr>${th("Series", "title")}<th class="hide-sm c-sites">Sites</th>${th("Status", "status", "c-status")}${th("Chapters", "progress", "c-chapters")}${th("Latest", "updated", "hide-sm c-date")}${th("Added", "added", "hide-sm c-date c-added")}</tr></thead>
+    <tbody></tbody></table></div>`;
 }
+
+function tableRow(s) {
+  const st = seriesStats(s);
+  return `<tr>
+    <td><a class="poster-cell" href="#/series/${s.id}">${seriesCover(s.id, 34)}<span>${esc(s.title)}${!s.monitored ? ` <span class="faint small">(unmonitored)</span>` : ""}</span></a></td>
+    <td class="hide-sm muted c-sites"><span class="ellipsis">${esc(sitesLabel(s))}</span></td>
+    <td><span class="pill ${s.status}">${esc(s.status)}</span></td>
+    <td>${progressBar(st.have, st.avail, st.cls)}</td>
+    <td class="hide-sm muted nowrap">${s.latest_chapter_at ? ago(s.latest_chapter_at) : ""}</td>
+    <td class="hide-sm muted nowrap c-added">${fmtDate(s.added_at)}</td></tr>`;
+}
+
+/** The three views of the library: the element the items go in, and one item. */
+const LIBRARY_VIEWS = {
+  posters: {
+    shell: () => { posterDrawn = posterWidth(); return `<div class="posters size-${ui.posterSize} ${ui.showDetail ? "" : "no-detail"}"></div>`; },
+    host: ".posters", item: posterCard,
+  },
+  overview: { shell: () => `<div class="overview-list"></div>`, host: ".overview-list", item: overviewRow },
+  table: { shell: libraryTable, host: "tbody", item: tableRow },
+};
 
 // ================================================================== add new
 
@@ -1454,18 +1695,22 @@ async function queuePage() {
       <div class="spacer"></div>${activityTabs("queue")}
     </div>
     <div class="page" id="act"></div>`;
+  let drawn = "";
   const draw = async () => {
-    const [q, lib] = await Promise.all([api("/queue"), getLibrary()]);
+    const q = await api("/queue");
     if (location.hash !== hash) return;
+    // Nothing moved since the last look: leave the page (500 rows and their covers) as it is.
+    const now = JSON.stringify(q);
+    if (now === drawn && $("#act").firstChild) return;
+    drawn = now;
     const active = q.active || (q.current ? [q.current] : []);
-    const coverOf = sid => lib.find(x => x.id === sid)?.cover || `/api/series/${sid}/cover`;
     const sp = q.speed || {};
     const eta = sp.chapters_per_hour ? q.total / sp.chapters_per_hour : 0;
     const nowCard = cur => {
       const pct = cur.total ? Math.round((100 * cur.done) / cur.total) : 0;
       const sid = cur.series_id;
       return `<div class="card now">
-          <div class="art">${sid ? cover(coverOf(sid), cur.series_title) : ""}</div>
+          <div class="art">${sid ? seriesCover(sid, 96) : ""}</div>
           <div style="min-width:0">
             <div style="font-weight:650" class="ellipsis">${sid ? `<a href="#/series/${sid}">${esc(cur.series_title)}</a>` : esc(cur.series_title)}</div>
             <div class="muted ellipsis">${esc(cur.chapter_name)}${cur.source ? ` · from ${esc(cur.source)}` : ""}</div>
@@ -1482,7 +1727,7 @@ async function queuePage() {
       ${q.items.length ? `<div class="table-wrap"><table class="list">
         <thead><tr><th>Series</th><th class="num">#</th><th class="hide-sm">Title</th><th>Status</th><th class="act"></th></tr></thead><tbody>
         ${q.items.map(i => `<tr>
-          <td><a class="poster-cell" href="#/series/${i.series_id}">${cover(coverOf(i.series_id), i.series_title)}<span>${esc(i.series_title)}</span></a></td>
+          <td><a class="poster-cell" href="#/series/${i.series_id}">${seriesCover(i.series_id, 34)}<span>${esc(i.series_title)}</span></a></td>
           <td class="num">${num(i.number)}</td>
           <td class="hide-sm">${esc(i.title || "")}${i.error ? `<div class="err-text">Retrying: ${esc(i.error.slice(0, 120))}</div>` : ""}</td>
           <td><span class="pill ${i.state}">${i.state}</span></td>
@@ -1502,7 +1747,7 @@ async function queuePage() {
   $("#rf").onclick = draw;
   $("#chk").onclick = async () => { await api("/system/check-now", { method: "POST" }); toast("Checking all monitored series for new chapters"); };
   await draw();
-  every(2000, () => location.hash === hash && draw());
+  every(2000, () => location.hash === hash && !document.hidden && draw());
 }
 
 async function historyPage() {
@@ -2397,7 +2642,7 @@ async function calendarPage() {
     const v = calEntry(e);
     const conf = e.kind === "estimate" || e.kind === "late" ? confDots(e.confidence) : "";
     return `<a class="cal-row ${v.cls}" href="#/series/${e.series_id}" title="${esc(v.tip)}">
-      <span class="poster-cell">${cover(`/api/series/${e.series_id}/cover`, e.title)}</span>
+      <span class="poster-cell">${seriesCover(e.series_id, 34)}</span>
       <span class="main"><span class="t">${esc(e.title)}</span><span class="c">${esc(v.ch)}${e.kind === "known" && e.source ? ` · ${esc(sourceName(e.source))}` : ""}</span></span>
       <span class="side"><span class="cal-badge ${v.cls}">${esc(v.badge)}</span>${conf}</span></a>`;
   };
@@ -2494,7 +2739,7 @@ async function calendarPage() {
       <table class="list"><tbody>${shown.map(w => {
         const [cls, label] = watchLabel(w);
         const last = `${w.last_chapter != null ? `Ch. ${num(w.last_chapter)} · ` : ""}${w.last_release_at ? ago(w.last_release_at) : "no dates"}`;
-        return `<tr><td><a class="poster-cell" href="#/series/${w.series_id}">${cover(`/api/series/${w.series_id}/cover`, w.title)}<span class="watch-main">${esc(w.title)}
+        return `<tr><td><a class="poster-cell" href="#/series/${w.series_id}">${seriesCover(w.series_id, 34)}<span class="watch-main">${esc(w.title)}
             <span class="show-sm watch-sub"><span class="pill ${cls}">${label}</span> <span class="small muted">${esc(last)}</span></span>
             <span class="small muted show-sm watch-note">${esc(w.note || "")}</span></span></a></td>
           <td class="nowrap hide-sm"><span class="pill ${cls}" title="${esc(w.hiatus_source === "indexer" ? "Your metadata source lists this series as on hiatus" : w.status === "delayed" ? "Later than usual" : "Much later than usual")}">${label}</span></td>
@@ -2673,7 +2918,9 @@ function setAdultButton(on) {
 /** Forget everything fetched while the old setting applied. */
 function adultChanged(on) {
   setAdultButton(on);
-  libraryCache = { at: 0, list: [] };
+  libraryCache = { at: 0, list: [], etag: "", rich: false };
+  libraryLoading = null;
+  libraryEpoch++;
   sourcesCache = null;
   addState.results = null;
 }
@@ -2698,10 +2945,12 @@ async function updateSearch() {
   if (stillOn("#/") && libFilterHook) libFilterHook(q);
   if (!q) return closeSearch();
   const lib = await getLibrary();
+  // The box may have changed (or been cleared) while the library loaded: the newer call draws the results.
+  if (searchInput.value.trim().toLowerCase() !== q) return;
   const hits = lib.filter(s => s.title.toLowerCase().includes(q) || (s.library_title || "").toLowerCase().includes(q) || (s.alt_titles || []).some(a => a.toLowerCase().includes(q))).slice(0, 8);
   searchIdx = 0;
   searchBox.innerHTML = hits.length
-    ? hits.map((s, i) => `<a href="#/series/${s.id}" role="option" class="${i === 0 ? "active" : ""}">${cover(s.cover, s.title)}<span style="min-width:0"><span class="ellipsis" style="display:block;font-weight:600">${esc(s.title)}</span><span class="muted small">${esc(sitesLabel(s))} · ${s.downloaded_count}/${s.chapter_count} chapters</span></span></a>`).join("")
+    ? hits.map((s, i) => `<a href="#/series/${s.id}" role="option" class="${i === 0 ? "active" : ""}">${seriesCover(s.id, 34)}<span style="min-width:0"><span class="ellipsis" style="display:block;font-weight:600">${esc(s.title)}</span><span class="muted small">${esc(sitesLabel(s))} · ${s.downloaded_count}/${s.chapter_count} chapters</span></span></a>`).join("")
     : `<div class="empty-row">Not in your library. <a href="#/add" id="searchAdd">Search the sites for “${esc(searchInput.value.trim())}”</a></div>`;
   searchBox.hidden = false;
   searchInput.setAttribute("aria-expanded", "true");
@@ -2733,11 +2982,15 @@ document.addEventListener("keydown", e => {
 });
 
 async function pollStatus() {
+  if (document.hidden) return;  // nobody is looking: the next look starts it again (see below)
   try {
-    const [st, q] = await Promise.all([api("/status"), api("/queue")]);
+    // The badges come with the status (its "queue" counts): the header used to fetch the whole queue for them,
+    // 500 chapters every 3 seconds on every page.
+    const st = await api("/status");
+    const q = st.queue || { total: 0, failed: 0 };
     for (const b of [$("#queueBadge"), $("#queueBadgeTab")]) { b.hidden = !q.total; b.textContent = q.total > 99 ? "99+" : q.total; }
     const fb = $("#failedBadge");
-    fb.hidden = !q.failed.length; fb.textContent = q.failed.length;
+    fb.hidden = !q.failed; fb.textContent = q.failed > 99 ? "99+" : q.failed;
     const d = st.downloading;
     const n = (st.downloads || []).length;
     const chip = $("#activityChip");
@@ -2748,9 +3001,9 @@ async function pollStatus() {
       chip.title = n > 1 ? `${n} chapters downloading` : `${d.done} of ${d.total || "?"} pages`;
     }
     if (typeof st.show_adult === "boolean" && st.show_adult !== showAdult) {
-      const changed = showAdult !== null;  // switched in another browser
-      adultChanged(st.show_adult);
-      if (changed) route();
+      // The first answer only says how the button looks: what is loaded already was loaded with this setting.
+      if (showAdult === null) setAdultButton(st.show_adult);
+      else { adultChanged(st.show_adult); route(); }  // switched in another browser
     }
     $("#sidebarFoot").textContent = `v${st.version}${st.next_check ? ` · next check ${ago(st.next_check)}` : ""}`;
   } catch { /* server restarting */ }
@@ -2764,5 +3017,6 @@ $("#logoutBtn").innerHTML = icon("logout");
 // The log-out button only makes sense with a password session (not with logins off).
 fetch("/api/auth/status").then(r => r.json()).then(st => { $("#logoutBtn").hidden = !st.username; }).catch(() => {});
 setInterval(pollStatus, 3000);
+document.addEventListener("visibilitychange", pollStatus);
 pollStatus();
 route();

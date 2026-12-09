@@ -13,11 +13,13 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import selectinload
+from starlette.middleware.gzip import GZipMiddleware
 
-from . import __version__, auth as authmod, filters, forecast, indexers, lists, extras, sources, stats, webhook
+from . import __version__, auth as authmod, filters, forecast, indexers, lists, extras, sources, stats, thumbs, webhook
 from .auth import Auth, AuthError
 from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesExtra, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
+from .librarylist import LibraryList, Payload, series_item
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
 
 log = logging.getLogger(__name__)
@@ -65,46 +67,10 @@ def _proxied_cover(url: str | None) -> str | None:
     return url
 
 
-def _indexer_name(key: str | None) -> str | None:
-    cls = indexers.available().get(key) if key else None
-    return cls.name if cls else key
-
-
 def series_json(s: Series, stats: dict | None = None, links: bool = True) -> dict:
-    return {
-        "id": s.id,
-        "indexer": s.indexer,
-        "indexer_id": s.indexer_id,
-        "indexer_name": _indexer_name(s.indexer),
-        "index_state": s.index_state.value,
-        "title": s.title,
-        "library_title": s.file_title,
-        "url": s.url,
-        "cover": f"/api/series/{s.id}/cover",
-        "cover_url": s.cover_url,
-        "description": s.description,
-        "authors": s.authors or [],
-        "artists": s.artists or [],
-        "genres": s.genres or [],
-        "tags": s.tags or [],
-        "rating": s.rating,
-        "publishers": s.publishers or [],
-        "alt_titles": s.alt_titles or [],
-        "status": s.status.value,
-        "type": s.series_type,
-        "year": s.year,
-        "latest_chapter": s.latest_chapter,
-        "monitored": s.monitored,
-        "preferred_source": s.preferred_source,
-        "adult": bool(s.adult),
-        "adult_source": "manual" if s.adult_manual else "auto",
-        "folder": s.folder,
-        "added_at": s.added_at,
-        "last_checked_at": s.last_checked_at,
-        "sources": [lk.source for lk in s.links if lk.source_series_id],
-        **({"links": [link_json(lk) for lk in s.links]} if links else {}),
-        **(stats or {}),
-    }
+    return {**series_item(s, [lk.source for lk in s.links if lk.source_series_id]),
+            **({"links": [link_json(lk) for lk in s.links]} if links else {}),
+            **(stats or {})}
 
 
 def extras_json(e: SeriesExtra | None) -> dict | None:
@@ -411,11 +377,32 @@ def import_item_json(it: ImportListItem, series_title: str | None = None) -> dic
             "note": it.note, "first_seen_at": it.first_seen_at, "checked_at": it.checked_at}
 
 
+def _etag_matches(header: str | None, etag: str) -> bool:
+    """Does an ``If-None-Match`` header name this ETag? (Weak comparison: ``W/`` does not matter.)"""
+    if not header:
+        return False
+    bare = etag.removeprefix("W/")
+    return any(t.strip() in ("*", bare) or t.strip().removeprefix("W/") == bare for t in header.split(","))
+
+
+def send_json(request: Request, payload: Payload) -> Response:
+    """Send JSON that was written ahead of time: nothing at all when the browser already has this very answer
+    (``304``), and the gzipped copy when it takes one."""
+    headers = {"ETag": payload.etag, "Cache-Control": "private, no-cache", "Vary": "Accept-Encoding"}
+    if _etag_matches(request.headers.get("if-none-match"), payload.etag):
+        return Response(status_code=304, headers=headers)
+    if "gzip" in request.headers.get("accept-encoding", "").lower():
+        return Response(payload.gzipped, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+    return Response(payload.body, media_type="application/json", headers=headers)
+
+
 def create_app(library: Library | None = None, start_background: bool = True, auth: bool | None = None) -> FastAPI:
     """The web app. ``auth`` False turns logins off (tests; MANHUASCRAPER_AUTH=external does the same)."""
     lib = library or Library()
     guard = Auth(lib.settings.data_dir / "auth.json")
     enforce = (lib.settings.auth_method != "external") if auth is None else auth
+    listing = LibraryList(lib)
+    thumb_dir = lib.settings.data_dir / "cache" / "covers"
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -424,10 +411,15 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         yield
         if start_background:
             lib.stop()
+        listing.close()
 
     app = FastAPI(title="ManhuaScraper", version=__version__, lifespan=lifespan)
     app.state.library = lib
     app.state.auth = guard
+    app.state.listing = listing
+    # Text answers travel compressed: the app's own script is a quarter of its size that way. Images are
+    # left alone (they are compressed already), and so is JSON that was gzipped ahead of time.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
     # ---------------------------------------------------------------- authentication
 
@@ -650,32 +642,23 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     def _custom_filters(session, type_: str = "series") -> list[CustomFilter]:
         return list(session.scalars(select(CustomFilter).where(CustomFilter.type == type_).order_by(CustomFilter.id)))
 
-    def _library(session) -> list[dict]:
-        """Every series as the library shows it, with the filters (predefined keys, custom ids) it is in."""
-        counts = filters.chapter_counts(session)
-        latest = dict(session.execute(select(Chapter.series_id, func.max(Chapter.published_at)).group_by(Chapter.series_id)).all())
-        custom = [(f.id, f.filters) for f in _custom_filters(session)]
-        now = datetime.now(timezone.utc)
-        out = []
-        for s in session.scalars(select(Series).where(*_visible()).options(selectinload(Series.links))
-                                 .order_by(func.lower(Series.title))):
-            item = series_json(s, {**counts.get(s.id, filters.EMPTY_COUNTS), "latest_chapter_at": latest.get(s.id)},
-                               links=False)
-            item["filters"] = filters.matching_filters(item, custom, now)
-            out.append(item)
-        return out
-
     @app.get("/api/series")
-    def list_series(filter: str | None = None):
-        """The library. ``filter`` is a predefined filter key (``missing``) or a custom filter id (``3``)."""
-        with lib.Session() as session:
-            out = _library(session)
-            if filter in (None, "", "all"):
-                return out
-            key: str | int = int(filter) if filter.isdigit() else filter
-            if key not in filters.PREDEFINED and session.get(CustomFilter, key if isinstance(key, int) else -1) is None:
+    def list_series(request: Request, filter: str | None = None, fields: str | None = None):
+        """The library. ``filter`` is a predefined filter key (``missing``) or a custom filter id (``3``);
+        ``fields`` (``id,title,status``) leaves out every other key, for a list that only shows a few."""
+        snap = listing.get(_hide_adult())
+        key: str | int | None = None
+        if filter not in (None, "", "all"):
+            key = int(filter) if filter.isdigit() else filter
+            if key not in filters.PREDEFINED and not any(f["id"] == key for f in snap.custom):
                 raise HTTPException(404, f"No filter {filter!r}")
-            return [x for x in out if key in x["filters"]]
+        wanted: tuple[str, ...] | None = None
+        if fields:
+            wanted = tuple(dict.fromkeys(k.strip() for k in fields.split(",") if k.strip()))
+            unknown = [k for k in wanted if k not in snap.fields()] if snap.items else []
+            if unknown:
+                raise HTTPException(400, f"Unknown field(s): {', '.join(unknown)}")
+        return send_json(request, snap.payload(key, wanted))
 
     @app.post("/api/series/refresh")
     def refresh_many(body: RefreshSeries):
@@ -691,15 +674,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.get("/api/filters")
     def filter_info():
         """What the filter menu and the filter builder need: fields, operators, value choices, predefined and custom filters."""
-        with lib.Session() as session:
-            series = _library(session)
-            custom = [_filter_json(f) for f in _custom_filters(session)]
-        counts = {}
-        for s in series:
-            for k in s["filters"]:
-                counts[k] = counts.get(k, 0) + 1
-        return {**filters.describe(), "options": filters.field_options(series), "custom": custom,
-                "counts": {str(k): v for k, v in counts.items()}, "total": len(series)}
+        return {**filters.describe(), **listing.get(_hide_adult()).filter_info()}
 
     def _clean_filter(body: CustomFilterBody) -> tuple[str, list]:
         label = body.label.strip()
@@ -779,6 +754,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.delete("/api/series/{series_id}", status_code=204)
     def delete_series(series_id: int, delete_files: bool = False):
         _run(lib.delete_series, series_id, delete_files)
+        thumbs.forget(thumb_dir, series_id)
 
     @app.post("/api/series/{series_id}/refresh")
     def refresh_series(series_id: int):
@@ -856,15 +832,22 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         return {"queued": lib.queue_missing(series_id)}
 
     @app.get("/api/series/{series_id}/cover")
-    def cover(series_id: int):
+    def cover(series_id: int, w: int | None = Query(None, ge=1, le=4000)):
+        """The saved cover; with ``w`` a copy about that many pixels wide (see :mod:`manhuascraper.thumbs`)."""
         with lib.Session() as session:
-            s = _series_or_404(session, series_id)
-            _hidden_404(s)
-            path = lib.cover_path(s)
-            if path:
-                return FileResponse(path, headers={"Cache-Control": "max-age=3600"})
-            if s.cover_url:
-                return RedirectResponse(_image_link(s.indexer, s.cover_url))
+            s = session.execute(select(Series.id, Series.folder, Series.title, Series.adult, Series.indexer,
+                                       Series.cover_url).where(Series.id == series_id)).first()
+        if s is None:
+            raise HTTPException(404, "Series not found")
+        _hidden_404(s)
+        path = lib.cover_path(s)
+        if path:
+            if w:
+                path = thumbs.thumbnail(thumb_dir, series_id, path, w)
+            # Shown from the browser's copy straight away; after an hour it also checks for a newer one.
+            return FileResponse(path, headers={"Cache-Control": "max-age=3600, stale-while-revalidate=604800"})
+        if s.cover_url:
+            return RedirectResponse(_image_link(s.indexer, s.cover_url))
         raise HTTPException(404, "No cover")
 
     # ---------------------------------------------------------------- chapters
@@ -1229,11 +1212,20 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 Series.index_state.in_([IndexState.REVIEW])))
             pending = session.scalar(select(func.count()).select_from(Series).where(
                 Series.index_state == IndexState.PENDING))
+            # The badges in the menu. Counted from the index on the chapter state, so the header can ask
+            # every few seconds without reading the queue itself.
+            q = (select(Chapter.state, func.count()).group_by(Chapter.state).where(Chapter.state.in_(
+                [DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.FAILED])))
+            if _hide_adult():
+                q = q.join(Series).where(*_visible())
+            states = dict(session.execute(q).all())
         prog = lib.monitor_progress
         downloads = _active()
         return {"version": __version__, "last_check": lib.last_monitor_run, "next_check": lib.next_monitor_run,
                 "checking": {"done": prog[0], "total": prog[1]} if prog else None,
                 "needs_review": review, "pending_match": pending,
+                "queue": {"total": states.get(DownloadState.QUEUED, 0) + states.get(DownloadState.DOWNLOADING, 0),
+                          "failed": states.get(DownloadState.FAILED, 0)},
                 "import_lists": {"syncing": lib.import_lists.progress, "last_run": lib.import_lists.last_run,
                                  "next_run": lib.import_lists.next_run},
                 "downloading": (downloads[0] if downloads else None), "downloads": downloads,

@@ -24,6 +24,8 @@ Python 3.11 or newer. CI runs 3.12.
 | `manhuascraper/importlists.py` | `ImportLists`: reading lists, matching their entries, adding series, the sync schedule. |
 | `manhuascraper/forecast.py` | Release rhythm, next-chapter estimates, delayed and hiatus detection, the calendar. |
 | `manhuascraper/stats.py` | The numbers behind the Statistics page. |
+| `manhuascraper/librarylist.py` | `LibraryList`: the library list of `/api/series` and `/api/filters`, built once and kept (as dicts, JSON and gzip) until SQLite's `PRAGMA data_version` says the database changed. |
+| `manhuascraper/thumbs.py` | Small copies of the covers (`/api/series/{id}/cover?w=`), kept under `<data>/cache/covers`. |
 | `manhuascraper/auth.py` | The one login: password hashing, signed session cookies, the API key, wrong-password lockout, the 2.x accounts kept from 3.0.0. Stored in `auth.json`. |
 | `manhuascraper/sidecar.py` | `manhua.json` in every series folder (ids, titles, 18+, chapter files): built from the database, written atomically and only when changed, by a background sweep and after downloads. ManhuaScraper has no reading API: reader apps read the folder. |
 | `manhuascraper/webhook.py` | The generic webhook called after each download (Settings › Reader apps). |
@@ -35,7 +37,7 @@ Python 3.11 or newer. CI runs 3.12.
 | `manhuascraper/cli.py` | The `manhuascraper` command (Typer). |
 | `deploy/` | TrueNAS install YAML. |
 
-New tables are created with `create_all()` on start-up. Changing an existing table needs a step in `migrations.py` and a bump of `db.SCHEMA_VERSION`, with a test that upgrades a database of the previous version (see `tests/test_migration.py` and `tests/fixtures/schema_v0.sql`).
+New tables are created with `create_all()` on start-up, and so are new indexes on tables that already exist (`db._create_missing_indexes`; declare them in the model's `__table_args__`). Changing an existing table needs a step in `migrations.py` and a bump of `db.SCHEMA_VERSION`, with a test that upgrades a database of the previous version (see `tests/test_migration.py` and `tests/fixtures/schema_v0.sql`).
 
 ## Tests
 
@@ -71,6 +73,7 @@ Nothing touches the network. The pieces:
 | `test_cli.py` | Every CLI command. |
 | `test_app.py` | End-to-end runs: add, download, new chapter, delete. |
 | `test_stats.py` | `/api/stats`: counts, file sizes and their cache, the activity per day. |
+| `test_library_speed.py` | What keeps a big library quick: the library list built once and kept until the database changes, `fields=`, `ETag` and `304`, gzip, the badge counts in `/api/status`, new indexes added to an older database, and the cover copies (`cover?w=`). The browser side (only the rows on screen are drawn) is in `test_ui.py`. |
 | `test_ui.py` | Static files and SPA fallback, nav links vs. routes, `/api/wanted`, and Playwright click-throughs at desktop, tablet and phone sizes: every page, the calendar, import lists, download speed, library filters, the custom filter builder, the chapter tabs on the series page, and the login (skipped without `playwright`). |
 | `test_auth.py` | Password hashing, sessions and their expiry, tampered cookies, the API key, the removed home-network setting, lockout, the first-run setup, every `/api/auth` endpoint, `MANHUASCRAPER_AUTH=external`, the `auth` CLI. |
 | `test_sidecar.py` | `manhua.json` (content, unchanged files left alone, no folder created, deletes), ComicInfo's 18+ rating and MangaDex names, the download webhook and its test button, the content API being gone. |
