@@ -268,6 +268,13 @@ class SettingsIn(BaseModel):
     write_sidecars: bool | None = None
     webhook_url: str | None = None
     webhook_secret: str | None = None
+    #: API keys by indexer, e.g. ``{"pornhwadb": "pwdb_..."}``. An empty value forgets the key.
+    indexer_api_keys: dict[str, str] | None = None
+
+
+class IndexerKeyTest(BaseModel):
+    indexer: str
+    key: str = ""  # empty: try the saved key
 
 
 class WebhookTest(BaseModel):
@@ -591,13 +598,28 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             raise HTTPException(400, f"Unknown indexer: {key}")
         return key
 
+    def _visible_indexer(cls) -> bool:
+        """18+ only indexers are hidden with everything else 18+."""
+        return not (cls.adult_only and _hide_adult())
+
+    def _key_hint(key: str) -> str | None:
+        """The end of a saved API key, enough to tell which one it is. The key itself never leaves the server."""
+        value = lib.indexer_api_key(key)
+        return f"…{value[-4:]}" if len(value) >= 12 else ("…" if value else None)
+
     @app.get("/api/indexer")
     def indexer_info():
-        """The main indexer, plus every indexer used (main one first) in ``all``."""
+        """The main indexer, every indexer used (main one first) in ``all``, and the ones to turn on in ``optional``."""
         avail = indexers.available()
         cls = avail[lib.indexer_key]
+        used = [k for k in lib.indexer_keys() if _visible_indexer(avail[k])]
+        fallbacks = lib.app_settings.fallback_indexers
         return {"key": cls.key, "name": cls.name, "url": cls.base_url,
-                "all": [{"key": k, "name": avail[k].name, "url": avail[k].base_url} for k in lib.indexer_keys()]}
+                "all": [{"key": k, "name": avail[k].name, "url": avail[k].base_url} for k in used],
+                "optional": [{"key": k, "name": c.name, "url": c.base_url, "enabled": k in fallbacks,
+                              "adult_only": c.adult_only, "needs_key": c.needs_key, "key_url": c.key_url,
+                              "key_set": bool(lib.indexer_api_key(k)), "key_hint": _key_hint(k)}
+                             for k, c in avail.items() if k != lib.indexer_key and _visible_indexer(c)]}
 
     @app.get("/api/indexer/search")
     def indexer_search(q: str, indexer: str | None = None):
@@ -965,7 +987,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
     @app.get("/api/settings")
     def get_settings():
         visible = _visible_sources()
-        return {**lib.app_settings.__dict__,
+        # API keys stay on the server: /api/indexer says which are set.
+        return {**{k: v for k, v in lib.app_settings.__dict__.items() if k != "indexer_api_keys"},
                 "download_limits": {k: v for k, v in lib.download_limits().items() if k in visible},
                 "download_limit_ranges": {k: {"min": lo, "max": hi} for k, (lo, hi) in LIMIT_RANGES.items()},
                 "library_dir": str(lib.settings.library_dir), "data_dir": str(lib.settings.data_dir),
@@ -984,6 +1007,11 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 raise HTTPException(400, f"Unknown site(s): {', '.join(unknown)}")
         for k in body.fallback_indexers or []:
             _check_indexer(k)
+        for k, v in (body.indexer_api_keys or {}).items():
+            if k not in indexers.available() or not indexers.available()[k].needs_key:
+                raise HTTPException(400, f"No API key is used for: {k}")
+            if any(ch.isspace() for ch in v.strip()) or len(v) > 500:
+                raise HTTPException(400, f"That does not look like an API key for {indexers.available()[k].name}")
         if body.import_lists_interval_hours is not None and body.import_lists_interval_hours < MIN_INTERVAL_HOURS:
             raise HTTPException(400, f"Import lists sync at most every {MIN_INTERVAL_HOURS} hour(s)")
         if body.download_limits is not None:
@@ -1015,8 +1043,36 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             if body.download_limits is not None:
                 body.download_limits.update({k: v for k, v in lib.app_settings.download_limits.items()
                                              if k in hidden and k not in body.download_limits})
-        lib.save_app_settings(**body.model_dump())
+            if body.fallback_indexers is not None:
+                # Nor the hidden 18+ only indexers: they stay as they were.
+                body.fallback_indexers += [k for k in lib.app_settings.fallback_indexers
+                                           if k in indexers.available() and not _visible_indexer(indexers.available()[k])
+                                           and k not in body.fallback_indexers]
+        changes = body.model_dump()
+        keys = changes.pop("indexer_api_keys") or {}
+        lib.save_app_settings(**changes)
+        for k, v in keys.items():
+            # A first key turns its indexer on, unless this request says which ones are on.
+            lib.set_indexer_api_key(k, v, enable=body.fallback_indexers is None)
         return get_settings()
+
+    @app.post("/api/settings/indexer-key/test")
+    def test_indexer_key(body: IndexerKeyTest):
+        """Try an indexer's API key (the one given, else the saved one) with one small request."""
+        cls = indexers.available().get(_check_indexer(body.indexer) or "")
+        if cls is None or not cls.needs_key:
+            raise HTTPException(400, "No API key is used for this indexer")
+        key = body.key.strip() or lib.indexer_api_key(cls.key)
+        if not key:
+            raise HTTPException(400, "Enter the API key first")
+        idx = cls()
+        idx.api_key = key
+        try:
+            return {"ok": True, "message": idx.check_key()}
+        except Exception as exc:
+            return {"ok": False, "message": str(exc)}
+        finally:
+            idx.close()
 
     @app.post("/api/settings/webhook/test")
     def test_webhook(body: WebhookTest):

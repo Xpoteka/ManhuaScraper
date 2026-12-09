@@ -160,6 +160,8 @@ Keep the parsing in methods that take the HTML or JSON as input (like `parse_ser
 
 ## 5. The HTTP client
 
+Requests carry Chrome's TLS fingerprint by default, which most sites expect. A few sites do the opposite: they send browser look-alikes to a browser check and let through programs that say who they are. For those set `impersonate = None` and `user_agent = f"ManhuaScraper/{__version__}"` on the class (see `pornhwareader.py`). Never try to get past a browser check itself.
+
 `self.http` is a [`HttpClient`](../manhuascraper/sources/http.py) made for your source, using your `rate_limit`:
 
 - `self.http.get(url, params=..., headers=...)` and `self.http.post(url, json=...)` return a response with `.json()`, `.text`, `.content` and `.status_code`.

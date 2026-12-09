@@ -11,6 +11,7 @@ Set these on the container or in your shell. They are read at start-up.
 | `MANHUASCRAPER_HOST` | `0.0.0.0` | `0.0.0.0` | Address the web server binds to. Use `127.0.0.1` to allow local access only. |
 | `MANHUASCRAPER_PORT` | `8787` | `8787` | Web UI and API port. |
 | `MANHUASCRAPER_INDEXER` | `mangaupdates` | `mangaupdates` | Metadata indexer plugin. |
+| `MANHUASCRAPER_PORNHWADB_API_KEY` | none | none | Your PornhwaDB API key, if you would rather not keep it in `settings.json`. A key saved in Settings wins. See [PornhwaDB for 18+ series](metadata-and-sites.md#pornhwadb-for-18-series-430). |
 | `MANHUASCRAPER_AUTH` | `forms` | `forms` | `forms`: the web UI asks for a login. `external`: a reverse proxy in front already does, so ManhuaScraper asks nothing. See [Login and API key](security.md). |
 | `TZ` | system | `UTC` | Time zone for log timestamps. Times in the database are stored in UTC. |
 
@@ -28,7 +29,8 @@ Set these on the container or in your shell. They are read at start-up.
 | `source_order` | `["mangahub", "asurascans"]` | Sites to download from, best first. Sites not listed come after, A to Z. A series or chapter can prefer another site. |
 | `disabled_sources` | `[]` | Sites never searched or downloaded from. |
 | `metadata_refresh_hours` | `24` | How often metadata is re-read from MangaUpdates, and how often a series is searched again on sites where it was not found. |
-| `fallback_indexers` | `["mangadex"]` | Indexers tried, in order, for series MangaUpdates does not list. `[]` turns the fallback off (Settings, *Also look on MangaDex*). |
+| `fallback_indexers` | `["mangadex", "pornhwadb"]` | Indexers tried for series MangaUpdates does not list (Settings, *Also look on MangaDex* and *Also look on PornhwaDB*). `[]` turns the fallback off. PornhwaDB is only asked about 18+ series, and only once it has a key. An install from before 4.3.0 keeps its list: saving a first PornhwaDB key adds it. |
+| `indexer_api_keys` | `{}` | API keys of the indexers that need one: `{"pornhwadb": "pwdb_..."}`. Write-only through the API: `GET /api/settings` never returns it. |
 | `download_limits` | each site's defaults | Per site download speed (Settings, *Download speed*). See [Download speed](#download-speed). |
 | `import_lists_interval_hours` | `6` | How often every import list is read again for new series. Minimum 1. See [Import lists](import-lists.md). |
 | `show_adult` | `true` | Show 18+ series, covers, search results and the 18+ sites. `false` hides them everywhere (downloads keep running). See [18+ content](adult-content.md). |
@@ -43,7 +45,8 @@ Set these on the container or in your shell. They are read at start-up.
   "source_order": ["mangahub", "asurascans"],
   "disabled_sources": [],
   "metadata_refresh_hours": 24,
-  "fallback_indexers": ["mangadex"],
+  "fallback_indexers": ["mangadex", "pornhwadb"],
+  "indexer_api_keys": {"pornhwadb": "pwdb_..."},
   "download_limits": {"mangahub": {"chapters": 3, "pages": 4, "images_per_second": 10}},
   "import_lists_interval_hours": 6,
   "show_adult": true
@@ -55,7 +58,7 @@ Set these on the container or in your shell. They are read at start-up.
 | File | What it is |
 | --- | --- |
 | `manhuascraper.db` | SQLite database (series, site links, chapters and where each site has them, download states, history, import lists and their entries). Runs in WAL mode, so you may also see `-wal` and `-shm` files next to it. |
-| `settings.json` | The settings above. |
+| `settings.json` | The settings above, your PornhwaDB API key included when you saved one: keep the file private. |
 | `auth.json` | The login (user name and password hash), the API key and the cookie secret (see [Login and API key](security.md#what-is-stored)). Readable only by the app's user. `manhuascraper auth reset` removes the password from it. |
 | `cache/covers/` | Small copies of the covers for the library's lists (4.2.0), made when first asked for. Safe to delete: they are made again. No need to back it up. |
 | `manhuascraper.db.pre-0.4.bak` | Copy of a 0.3 database, made once by the upgrade to 0.4. Delete it when you're happy with 0.4. |

@@ -39,7 +39,7 @@ class RecordedHttp:
 
 def test_mangadex_is_registered_as_the_default_fallback():
     assert isinstance(indexers.get("mangadex"), MangaDex)
-    assert indexers.DEFAULT_FALLBACKS == ["mangadex"]
+    assert indexers.DEFAULT_FALLBACKS[0] == "mangadex"
 
 
 def test_mangadex_search():

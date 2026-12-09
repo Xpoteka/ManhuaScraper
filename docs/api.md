@@ -29,7 +29,7 @@ curl -H "X-Api-Key: $KEY" localhost:8787/api/queue
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/sources` | Installed sites in download order: `[{"key", "name", "url", "lang", "enabled", "adult"}]`. 18+ sites are left out while `show_adult` is off. |
-| `GET` | `/api/indexer` | The main metadata indexer: `{"key": "mangaupdates", "name", "url", "all": [{"key", "name", "url"}]}`. `all` is the main indexer, then the fallbacks (MangaDex). |
+| `GET` | `/api/indexer` | The main metadata indexer: `{"key": "mangaupdates", "name", "url", "all": [{"key", "name", "url"}], "optional": [...]}`. `all` is the main indexer, then the fallbacks in use (MangaDex; PornhwaDB once it has a key). `optional` lists every other installed indexer for Settings: `{"key", "name", "url", "enabled", "adult_only", "needs_key", "key_url", "key_set", "key_hint"}` (`key_hint` is the end of the saved key, never the key). 18+ only indexers are left out of both while `show_adult` is off. |
 | `GET` | `/api/indexer/search?q=<text>&indexer=<key>` | Search MangaUpdates, or the indexer named by `indexer` (e.g. `mangadex`). A link to any indexer as `q` returns that entry. Returns `[{"indexer", "indexer_id", "title", "cover_url", "url", "year", "type", "latest_chapter", "alt_titles", "description", "library_id"}]`. |
 | `GET` | `/api/search?source=<key>&q=<text>&page=1` | Search one site (used to fix a series' link to that site). An empty `q` lists popular series. A full URL as `q` looks up that series on whichever site it belongs to. Returns `[{"source", "series_id", "title", "cover_url", "url", "library_id"}]`. An 18+ site answers `403` while `show_adult` is off. |
 
@@ -190,7 +190,8 @@ What ManhuaReader can optionally ask for, with the API key, are things outside i
 | `GET` | `/api/status` | `{"version", "last_check", "next_check", "checking", "needs_review", "pending_match", "queue", "downloading", "import_lists", "show_adult"}`. `import_lists` is `{"syncing", "last_run", "next_run"}`. `checking` is `{"done", "total"}` while a check runs. `queue` is `{"total", "failed"}`: chapters queued or downloading, and failed ones (the numbers on the menu badges, without reading the queue). |
 | `POST` | `/api/system/check-now` | Check all monitored series now. |
 | `GET` | `/api/settings` | Settings plus `library_dir` and `data_dir`. |
-| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1), `fallback_indexers`, `download_limits`, `import_lists_interval_hours` (≥ 1), `show_adult`. See [Configuration](configuration.md). |
+| `PUT` | `/api/settings` | Change any of `check_interval_minutes` (≥ 5), `retry_failed`, `max_retries`, `source_order`, `disabled_sources`, `metadata_refresh_hours` (≥ 1), `fallback_indexers`, `indexer_api_keys` (`{"pornhwadb": "pwdb_..."}`; an empty value forgets the key; never returned), `download_limits`, `import_lists_interval_hours` (≥ 1), `show_adult`. See [Configuration](configuration.md). |
+| `POST` | `/api/settings/indexer-key/test` | Try an indexer's API key with one small request: `{"indexer": "pornhwadb", "key": "pwdb_..."}` (leave `key` out to try the saved one). Returns `{"ok": true or false, "message"}`. |
 
 ## Examples
 

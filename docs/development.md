@@ -78,6 +78,7 @@ Nothing touches the network. The pieces:
 | `test_auth.py` | Password hashing, sessions and their expiry, tampered cookies, the API key, the removed home-network setting, lockout, the first-run setup, every `/api/auth` endpoint, `MANHUASCRAPER_AUTH=external`, the `auth` CLI. |
 | `test_sidecar.py` | `manhua.json` (content, unchanged files left alone, no folder created, deletes), ComicInfo's 18+ rating and MangaDex names, the download webhook and its test button, the content API being gone. |
 | `test_fallback_indexer.py` | MangaDex against recorded answers, and series the main indexer does not list. |
+| `test_pornhwadb.py` | PornhwaDB against recorded answers: the API as an 18+ indexer (search, other titles, details, every error code, the key never leaving the server, the Test button, 18+ series only, hidden with 18+), and PornhwaDB Reader as a download site (search, series, list pages, uncensored editions, page data, credits pages, links, errors). |
 | `test_parallel.py` | Parallel downloads: per-site limits, images per second, pauses on 429/503, the speed numbers. |
 | `test_forecast.py` | Release rhythm and estimates, known dates, delayed and hiatus series, `/api/calendar` and the iCal feed. |
 | `test_version.py` | The version agrees in `pyproject.toml`, the package and the TrueNAS YAML. |

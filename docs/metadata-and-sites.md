@@ -25,9 +25,21 @@ Some series, mostly new Western webtoons such as *Dungeon Crawler Carl*, are not
 
 Series waiting for a match are looked up again once per *Refresh metadata every* (and when you press **Refresh**), so one that gets added to MangaUpdates or MangaDex later links itself.
 
+## PornhwaDB for 18+ series (4.3.0)
+
+[PornhwaDB](https://pornhwadb.com) is a community database of adult Korean manhwa (about 1,600 series) with a documented API. It is a second fallback, for 18+ series only:
+
+- **What it gives**: title and other titles, synopsis, cover, authors and artists, genres, status, first year, the readers' rating and the latest chapter number, which follows its own reader site and is often more current than MangaUpdates'. Like MangaUpdates it has no chapter list: its "chapters" are the scenes readers tagged.
+- **It needs your own API key**, which is free: sign in at pornhwadb.com, open your profile settings, *API keys*, and create one with the default `catalogue:read` permission. Paste it into **Settings › Metadata › PornhwaDB API key** and save; **Test** tries it. The key stays in `settings.json` on the server and is never sent back to the browser (the page shows its last four characters). `MANHUASCRAPER_PORNHWADB_API_KEY` works too. Without a key PornhwaDB is left out everywhere.
+- **When it is asked**: only about series marked 18+, when MangaUpdates has no good candidate, and then before MangaDex. A series that is not 18+ is never looked up there, so it cannot get an adult entry by a similar name. The badge then reads *Matched · PornhwaDB*, and the series page links to its PornhwaDB entry.
+- **By hand**: the Add page and the match dialog get a PornhwaDB choice next to MangaUpdates and MangaDex, and pasting a `pornhwadb.com/pornhwa/...` link works.
+- **Their rules**, which ManhuaScraper keeps to: personal, non-commercial use, at most 100 requests a minute per key (ManhuaScraper stays under 90 and waits when told to), no copying of the whole catalogue (only series you search for or have are asked for), and credit with a link where the data is shown. See their [API policy](https://pornhwadb.com/docs#guide/api-policy).
+
+Its sister site, PornhwaDB Reader, is one of the [18+ download sites](adult-content.md#18-download-sites) and needs no key.
+
 ## How a series is matched
 
-**On MangaUpdates.** When you add a series from the Add page you pick the MangaUpdates entry yourself. A series added from a site link, or one that came from 0.3, is searched by its title and alternative titles. It is linked automatically when one entry clearly matches (the same name, ignoring case, punctuation, accents and tags like `(Manhwa)` or `[All Chapters]`; novels never win). Otherwise MangaDex is tried (see above); if that has no clear match either, the series shows **Needs a match** and the library filter **Needs a metadata match** lists it: click the badge on the series page and pick the right entry, paste its MangaUpdates or MangaDex link, or use the site's details.
+**On MangaUpdates.** When you add a series from the Add page you pick the MangaUpdates entry yourself. A series added from a site link, or one that came from 0.3, is searched by its title and alternative titles. It is linked automatically when one entry clearly matches (the same name, ignoring case, punctuation, accents and tags like `(Manhwa)` or `[All Chapters]`; novels never win). Otherwise MangaDex is tried (see above; for an 18+ series PornhwaDB first, when you gave it a key); if that has no clear match either, the series shows **Needs a match** and the library filter **Needs a metadata match** lists it: click the badge on the series page and pick the right entry, paste its MangaUpdates or MangaDex link, or use the site's details.
 
 **On the sites.** Each enabled site is searched with the title and a few alternative titles. A result whose title matches well enough (90% or more) is linked. If nothing matches, the site shows **Not found** in the **Sites** box on the series page; ManhuaScraper searches again once a day (Settings, *Refresh metadata every*).
 

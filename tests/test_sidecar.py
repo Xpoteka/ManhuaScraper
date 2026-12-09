@@ -56,6 +56,7 @@ def test_written_after_downloads_with_ids_and_chapters(library):
 
 
 def test_no_folder_no_file_and_switch_off(library):
+    library._save_cover_async = lambda *a, **k: None  # a cover arriving late would refill the folder emptied below
     sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     for p in folder(library, sid).glob("*") if folder(library, sid).exists() else []:
         p.unlink()

@@ -1856,8 +1856,12 @@ async function settingsPage() {
         <div class="help" style="padding-bottom:12px">A series or a single chapter can prefer another site; set that on the series page.</div></div></div>
       <div class="card"><div class="card-head"><h3>Metadata</h3></div><div class="card-body">
         ${row("Metadata from", `<a href="${esc(indexer.url)}" target="_blank" rel="noopener">${esc(indexer.name)}</a>`, "Title, authors, cover, description and status of every series.")}
-        ${indexer.key !== "mangadex" ? row("Also look on MangaDex", `<label class="switch"><input type="checkbox" name="use_mangadex" ${(s.fallback_indexers || []).includes("mangadex") ? "checked" : ""}><span></span></label>`,
-          `For series that ${esc(indexer.name)} does not list, such as new Western webtoons. A series on neither keeps the details from its download site.`) : ""}
+        ${(indexer.optional || []).map(o => row(`Also look on ${esc(o.name)}`, `<label class="switch"><input type="checkbox" name="use_ix_${esc(o.key)}" data-use-ix="${esc(o.key)}" ${o.enabled ? "checked" : ""}><span></span></label>${o.needs_key && o.enabled && !o.key_set ? `<span class="pill warning">Needs an API key</span>` : ""}`,
+          o.adult_only ? `For 18+ series that ${esc(indexer.name)} does not list. Only asked about series marked 18+. Details taken from it link back to <a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.name)}</a>.`
+            : `For series that ${esc(indexer.name)} does not list, such as new Western webtoons. A series on neither keeps the details from its download site.`)
+          + (o.needs_key ? row(`${esc(o.name)} API key`, `<input class="input" name="ix_key_${esc(o.key)}" data-ix-key="${esc(o.key)}" type="password" autocomplete="off" spellcheck="false" placeholder="${o.key_set ? `Saved (${esc(o.key_hint || "…")}). Type a new one to replace it` : "Paste your key"}" style="width:320px;max-width:100%">
+          <button type="button" class="btn small ghost" data-ix-test="${esc(o.key)}">Test</button>${o.key_set ? `<button type="button" class="btn small ghost" data-ix-forget="${esc(o.key)}">Remove</button>` : ""}`,
+          `${esc(o.name)} only answers with your own key. ${o.key_url ? `<a href="${esc(o.key_url)}" target="_blank" rel="noopener">Create one</a> in your ${esc(o.name)} profile settings (it is free, the default permission is enough)` : "Create one on its site"}, paste it here and save. It stays on this server and is not shown again.`) : "")).join("")}
         ${row("Refresh metadata every", `<input class="input" type="number" name="metadata_refresh_hours" min="1" value="${s.metadata_refresh_hours}" style="width:110px"> <span class="muted">hours</span>`,
           "Also how often to look again for a series on sites where it was not found.")}
         ${row("List-site ids and chapter names", `<label class="switch"><input type="checkbox" name="extra_metadata" ${s.extra_metadata !== false ? "checked" : ""}><span></span></label>`,
@@ -1927,6 +1931,9 @@ async function settingsPage() {
     $("#save").disabled = false;
   };
   form.oninput = () => { $("#save").disabled = false; };
+  const useIx = () => [...form.querySelectorAll("[data-use-ix]")];
+  const ixKeyInputs = () => [...form.querySelectorAll("[data-ix-key]")];
+  const ixKeys = () => ixKeyInputs().filter(i => i.value.trim());
   $("#save").onclick = async () => {
     try {
       await api("/settings", { method: "PUT", body: {
@@ -1936,14 +1943,40 @@ async function settingsPage() {
         write_sidecars: form.write_sidecars.checked, webhook_url: form.webhook_url.value, webhook_secret: form.webhook_secret.value,
         download_limits: Object.fromEntries($$("[data-limits]").map(tr => [tr.dataset.limits,
           Object.fromEntries($$("[data-limit]", tr).map(i => [i.dataset.limit, +i.value]))])),
-        ...(form.use_mangadex ? { fallback_indexers: form.use_mangadex.checked ? ["mangadex"] : [] } : {}) } });
+        ...(useIx().length ? { fallback_indexers: useIx().filter(i => i.checked).map(i => i.dataset.useIx) } : {}),
+        ...(ixKeys().length ? { indexer_api_keys: Object.fromEntries(ixKeys().map(i => [i.dataset.ixKey, i.value.trim()])) } : {}) } });
+      const redraw = ixKeys().length || useIx().some(i => i.checked !== i.defaultChecked);
       sourcesCache = null;
       indexerCache = null;
       if (form.show_adult.checked !== showAdult) { adultChanged(form.show_adult.checked); settingsPage(); }
+      else if (redraw) settingsPage();
       toast("Settings saved", "success");
       $("#save").disabled = true;
     } catch (e) { toast(e.message, "error"); }
   };
+  ixKeyInputs().forEach(i => i.addEventListener("input", () => {
+    // A first key is typed to use that indexer: switch it on with it.
+    const use = useIx().find(u => u.dataset.useIx === i.dataset.ixKey);
+    if (use && i.value.trim() && !i.placeholder.startsWith("Saved")) use.checked = true;
+  }));
+  form.querySelectorAll("[data-ix-test]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const input = ixKeyInputs().find(i => i.dataset.ixKey === b.dataset.ixTest);
+      const r = await api("/settings/indexer-key/test", { method: "POST", body: { indexer: b.dataset.ixTest, key: input ? input.value.trim() : "" } });
+      toast(r.message, r.ok ? "success" : "error");
+    } catch (err) { toast(err.message, "error"); }
+    b.disabled = false;
+  });
+  form.querySelectorAll("[data-ix-forget]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      await api("/settings", { method: "PUT", body: { indexer_api_keys: { [b.dataset.ixForget]: "" } } });
+      indexerCache = null;
+      toast("API key removed", "success");
+      settingsPage();
+    } catch (err) { toast(err.message, "error"); b.disabled = false; }
+  });
   $("#writeSidecars").onclick = async e => {
     e.target.disabled = true;
     try { const r = await api("/settings/sidecars/write", { method: "POST" }); toast(r.written ? `Wrote ${plural(r.written, "file")}` : "Every manhua.json was up to date", "success"); }

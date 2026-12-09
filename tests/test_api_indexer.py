@@ -20,9 +20,12 @@ def ids(client, sid):
 
 
 def test_indexer_info_and_search(client):
-    assert client.get("/api/indexer").json() == {"key": "demoidx", "name": "Demo Index", "url": "https://index.example",
-                                                 "all": [{"key": "demoidx", "name": "Demo Index",
-                                                          "url": "https://index.example"}]}
+    info = client.get("/api/indexer").json()
+    optional = info.pop("optional")
+    assert info == {"key": "demoidx", "name": "Demo Index", "url": "https://index.example",
+                    "all": [{"key": "demoidx", "name": "Demo Index", "url": "https://index.example"}]}
+    # the other installed indexers can be turned on in Settings; none is on in the tests
+    assert "demoidx" not in [o["key"] for o in optional] and not any(o["enabled"] for o in optional)
     res = client.get("/api/indexer/search", params={"q": "tower"}).json()
     assert res[0]["indexer_id"] == "1" and res[0]["library_id"] is None
     sid = client.post("/api/series", json={"indexer_id": "1", "monitor": "none"}).json()["id"]
