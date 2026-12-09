@@ -218,6 +218,8 @@ function loadLibrary() {
 async function getLibrary(force = false) {
   const c = libraryCache;
   if (!force && c.at && Date.now() - c.at <= 15000 && (c.rich || !wantRich())) return c.list;
+  // A forced load follows a change: an answer already on its way may be from before it, so ask again after it.
+  if (force && libraryLoading) await libraryLoading.promise.catch(() => {});
   return loadLibrary();
 }
 /** The list loaded earlier, however old, unless something changed since (then null). A page coming back to the
@@ -680,9 +682,11 @@ function customFiltersModal(info, { onChange, onSelect }) {
           close();
           if (!await confirmDialog({ title: "Delete custom filter", text: `Delete the filter <b>${esc(f.label)}</b>?`, ok: "Delete", danger: true })) return;
           await api(`/customfilter/${id}`, { method: "DELETE" });
-          if (ui.filter === id) onSelect("all");  // Sonarr: deleting the filter in use goes back to All
           toast(`Deleted ${f.label}`, "success");
-          await onChange();
+          // The fresh filters first, then the selection: the library and the Filter menu are drawn from the
+          // same answer. (Drawn before it, the menu still listed the deleted filter until it was closed.)
+          const inUse = ui.filter === id;
+          try { await onChange(); } finally { if (inUse) onSelect("all"); }  // Sonarr: deleting the filter in use goes back to All
         }
       });
     },

@@ -972,6 +972,34 @@ def test_browser_adult_toggle(live_server, ui_lib, viewport):
         browser.close()
 
 
+def test_browser_deleting_the_filter_in_use_takes_it_off_the_menu_at_once(live_server, ui_lib):
+    """The library went back to All before the new list of filters was in: opened right then (a slow answer, a
+    busy machine: seen in CI), the Filter menu still offered the deleted filter until it was closed."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+        page.evaluate("""async () => { const r = await fetch('/api/customfilter', {method: 'POST', headers: {'content-type': 'application/json'},
+            body: JSON.stringify({label: 'Only Two', filters: [{key: 'title', type: 'contains', value: ['two']}]})});
+            localStorage.setItem('ms.ui', JSON.stringify({filter: (await r.json()).id})); }""")
+        page.reload()
+        page.wait_for_function("() => document.querySelectorAll('.poster').length === 1")
+        page.evaluate("""() => { const f = window.fetch; window.fetch = (u, ...a) =>
+            /api\\/filters/.test(u) ? new Promise(r => setTimeout(r, 600)).then(() => f(u, ...a)) : f(u, ...a); }""")
+        page.click("#filterMenu summary")
+        page.click("[data-custom-filters]")
+        page.click("[data-del]")
+        page.click("#cOk")
+        page.wait_for_function("() => document.querySelectorAll('.poster').length === 2")
+        assert page.evaluate("JSON.parse(localStorage.getItem('ms.ui')).filter") == "all"
+        assert page.locator(".filter-chip").count() == 0
+        page.click("#filterMenu summary")
+        assert page.locator("#filterMenu").inner_text().count("Only Two") == 0
+        browser.close()
+
+
 # ---------------------------------------------------------------------- a long library
 
 LONG_VIEWS = {  # view: (one item, its title)
