@@ -24,7 +24,7 @@ from sqlalchemy import select
 
 from manhuascraper import sources
 from manhuascraper.config import Settings
-from manhuascraper.db import Chapter, DownloadState
+from manhuascraper.db import Chapter, DownloadState, IndexState, Series
 from manhuascraper.service import MonitorMode
 from manhuascraper.sources.base import ChapterInfo, PageInfo, SeriesDetails, SeriesStatus, SeriesSummary, Source
 from manhuascraper.web import STATIC, create_app
@@ -970,3 +970,137 @@ def test_browser_adult_toggle(live_server, ui_lib, viewport):
         assert ui_lib.app_settings.show_adult is True
         assert not errors, errors
         browser.close()
+
+
+# ---------------------------------------------------------------------- a long library
+
+LONG_VIEWS = {  # view: (one item, its title)
+    "posters": (".poster", ".t"),
+    "overview": (".ov", "h3"),
+    "table": ("table.list tbody tr:not(.win-pad)", ".poster-cell > span"),
+}
+
+
+def _bulk(lib, n):
+    """A long library, written straight to the database (adding that many series through a site takes a while).
+    Some titles are long and every description is: rows must come out the same height all the same."""
+    with lib.Session.begin() as s:
+        for i in range(n):
+            long = " and the Very Long Name That Goes On and On Without End" if i % 7 == 0 else ""
+            series = Series(indexer="demoidx", indexer_id=f"bulk-{i}", index_state=IndexState.LINKED, title=f"Bulk {i:04d}{long}",
+                            library_title=f"Bulk {i:04d}", status=SeriesStatus.ONGOING, monitored=True, folder=f"Bulk {i:04d}",
+                            authors=["Someone"], series_type="Manhwa", description="Words and more words. " * (i % 5) * 12)
+            series.chapters = [Chapter(number=float(k), title=f"Ch {k}", state=DownloadState.DOWNLOADED if k == 1 else DownloadState.MISSING)
+                               for k in (1, 2)]
+            s.add(series)
+
+
+IN_VIEW = """sel => { const el = [...document.querySelectorAll(sel)].find(e => { const r = e.getBoundingClientRect();
+    return r.top > 170 && r.bottom < innerHeight - 70; }); return el ? (el.matches('a') ? el : el.querySelector('a')).getAttribute('href') : null; }"""
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+@pytest.mark.parametrize("view", list(LONG_VIEWS))
+def test_browser_a_long_library_draws_only_what_is_on_screen(live_server, ui_lib, viewport, view):
+    """With hundreds of series only the rows near the screen are in the page, the page is as tall as if all were,
+    and scrolling, searching, sorting and coming back from a series all land on the right rows."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    _bulk(ui_lib, 400)
+    item, title = LONG_VIEWS[view]
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script(f"localStorage.getItem('ms.ui') || localStorage.setItem('ms.ui', JSON.stringify({{libView: '{view}'}}))")
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(item)
+        titles = lambda: page.locator(f"{item} {title}").all_inner_texts()
+        drawn = lambda: page.locator(item).count()
+
+        assert 0 < drawn() < 120, "every series was drawn"
+        assert titles()[0].startswith("Bulk 0000") and "402 series" in page.locator("#libFooter").inner_text()
+        # Every row is the same height, long titles and descriptions or not; the page is as tall as the whole list.
+        rows = page.evaluate("""sel => { const r = [...document.querySelectorAll(sel)].map(e => e.getBoundingClientRect());
+            const tops = [...new Set(r.map(x => Math.round(x.top)))].sort((a, b) => a - b);
+            return { heights: r.map(x => x.height), perRow: r.filter(x => Math.abs(x.top - r[0].top) < 1).length, stride: tops[2] - tops[1] }; }""", item)
+        assert max(rows["heights"]) - min(rows["heights"]) <= 1.5, rows["heights"]
+        height = page.evaluate("document.documentElement.scrollHeight")
+        assert height > (402 / rows["perRow"]) * rows["stride"] * 0.98
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+
+        # The end of the list is the end of the library.
+        page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        page.wait_for_function("([sel, t]) => [...document.querySelectorAll(sel + ' ' + t)].pop()?.textContent.includes('Series Two')", arg=[item, title])
+        assert drawn() < 120 and not titles()[0].startswith("Bulk 0000")
+        assert abs(page.evaluate("document.documentElement.scrollHeight") - height) <= 2
+
+        # Open a series from the middle and come back: the library is where it was left, at once.
+        page.evaluate("window.scrollTo(0, Math.round(document.documentElement.scrollHeight * 0.5))")
+        page.wait_for_function(IN_VIEW, arg=item)
+        href = page.evaluate(IN_VIEW, item)
+        left_at = page.evaluate("Math.round(scrollY)")
+        page.click(f"a[href='{href}']", position={"x": 12, "y": 12})
+        page.wait_for_selector(".hero")
+        page.go_back()
+        page.wait_for_selector(item)
+        page.wait_for_function("y => Math.abs(scrollY - y) <= 2", arg=left_at)
+        box = page.locator(f"a[href='{href}']").bounding_box()
+        assert box and 0 <= box["y"] < viewport["height"], "the series that was opened is not on screen"
+        assert drawn() < 120
+
+        # A search short enough is drawn whole; clearing it brings the long list back.
+        page.fill("#searchInput", "Bulk 03")
+        page.wait_for_function("sel => document.querySelectorAll(sel).length === 100", arg=item)
+        assert all(t.startswith("Bulk 03") for t in titles())
+        page.press("#searchInput", "Escape")
+        page.wait_for_function("sel => document.querySelectorAll(sel).length < 100", arg=item)
+        assert "402 series" in page.locator("#libFooter").inner_text()
+
+        # Sorting the other way round puts the last series first.
+        page.evaluate("window.scrollTo(0, 0)")
+        page.click("#sortMenu summary")
+        page.click("#sortMenu [data-sort=title]")
+        page.wait_for_function("([sel, t]) => document.querySelector(sel + ' ' + t)?.textContent.includes('Series Two')", arg=[item, title])
+        assert drawn() < 120
+        browser.close()
+        assert not errors, errors
+
+
+def test_browser_the_30_s_refresh_leaves_an_unchanged_library_alone(live_server, ui_lib):
+    """Nothing changed on the server: nothing is drawn again and the page stays put. One series changed: its
+    card is drawn again, the others stay the very same elements."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    _bulk(ui_lib, 300)
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport={"width": 1366, "height": 850})
+        page.clock.install()
+        page.goto(live_server + "/#/")
+        page.wait_for_selector(".poster")
+        page.evaluate("window.scrollTo(0, 4000)")
+        page.wait_for_function("document.querySelector('.poster').getBoundingClientRect().top < 0")
+        page.wait_for_function(IN_VIEW, arg=".poster")
+        hrefs = page.evaluate("""() => { const on = [...document.querySelectorAll('.poster')].filter(e => { const r = e.getBoundingClientRect();
+            return r.top > 0 && r.bottom < innerHeight; }); on.forEach(e => { e.dataset.kept = '1'; }); return on.map(e => e.getAttribute('href')); }""")
+        assert len(hrefs) >= 2
+        requests = []
+        page.on("response", lambda r: requests.append((r.status, r.url)) if "/api/series?" in r.url else None)
+
+        page.clock.run_for(31_000)
+        page.wait_for_timeout(400)
+        assert requests, "the library was not asked for again"
+        assert page.evaluate("Math.round(scrollY)") == 4000
+        assert page.locator(".poster[data-kept]").count() == len(hrefs)
+
+        sid = int(hrefs[0].rsplit("/", 1)[1])
+        with ui_lib.Session.begin() as s:
+            for ch in s.scalars(select(Chapter).where(Chapter.series_id == sid)):
+                ch.state = DownloadState.DOWNLOADED
+        page.clock.run_for(31_000)
+        page.wait_for_function("h => document.querySelector(`.poster[href='${h}'] .progress`)?.textContent.trim() === '2 / 2'", arg=hrefs[0])
+        assert page.evaluate("Math.round(scrollY)") == 4000
+        assert page.locator(f".poster[href='{hrefs[0]}'][data-kept]").count() == 0   # this one was drawn again
+        assert page.locator(".poster[data-kept]").count() == len(hrefs) - 1          # the others were not touched
+        browser.close()
+

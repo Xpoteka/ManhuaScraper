@@ -31,16 +31,30 @@ from .db import Chapter, ChapterRelease, DownloadState
 
 def chapter_counts(session, series_id: int | None = None) -> dict[int, dict[str, int]]:
     """Chapter counts per series id. Series without chapters are absent."""
+    return chapter_counts_and_latest(session, series_id)[0]
+
+
+def chapter_counts_and_latest(session, series_id: int | None = None
+                              ) -> tuple[dict[int, dict[str, int]], dict[int, datetime | None]]:
+    """:func:`chapter_counts`, and when each series' newest chapter came out, from one pass over the chapters.
+
+    The library asks for both for every series, so this is the query a big library waits on. A downloaded
+    chapter counts the same whether a site still offers it, so only the others are looked up in the releases
+    (through the ``ix_chapter_releases_usable`` index, without reading the release rows).
+    """
     on_site = exists().where(ChapterRelease.chapter_id == Chapter.id, ChapterRelease.blocked.is_(False))
-    has_release = case((on_site, 1), else_=0)
+    has_release = case((Chapter.state == DownloadState.DOWNLOADED, 1), (on_site, 1), else_=0)
     had_error = case((Chapter.error.is_not(None), 1), else_=0)
     keys = (Chapter.series_id, Chapter.state, Chapter.locked, Chapter.ignored, has_release, had_error)
-    q = select(*keys, func.count()).group_by(*keys)
+    q = select(*keys, func.count(), func.max(Chapter.published_at)).group_by(*keys)
     if series_id is not None:
         q = q.where(Chapter.series_id == series_id)
     out: dict[int, dict[str, int]] = {}
-    for sid, state, locked, ignored, released, error, n in session.execute(q):
+    latest: dict[int, datetime | None] = {}
+    for sid, state, locked, ignored, released, error, n, newest in session.execute(q):
         c = out.setdefault(sid, dict.fromkeys(COUNT_KEYS, 0))
+        if newest is not None and (latest.get(sid) is None or newest > latest[sid]):
+            latest[sid] = newest
         c["chapter_count"] += n
         if state == DownloadState.DOWNLOADED:
             c["downloaded_count"] += n
@@ -60,7 +74,7 @@ def chapter_counts(session, series_id: int | None = None) -> dict[int, dict[str,
             c["failed_count"] += n
     for c in out.values():
         c["available_count"] = c["chapter_count"] - c["ignored_count"] - c["locked_count"] - c["unavailable_count"]
-    return out
+    return out, latest
 
 
 COUNT_KEYS = ("chapter_count", "downloaded_count", "missing_count", "queued_count", "retrying_count", "failed_count",

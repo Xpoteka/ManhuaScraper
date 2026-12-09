@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 import json
+import logging
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -13,6 +14,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -24,6 +26,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 
 from .sources.base import ChapterInfo, SeriesStatus
 
+log = logging.getLogger(__name__)
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -175,7 +178,12 @@ class Chapter(Base):
     """One chapter of a series, whatever site it comes from."""
 
     __tablename__ = "chapters"
-    __table_args__ = (UniqueConstraint("series_id", "number"),)
+    __table_args__ = (
+        UniqueConstraint("series_id", "number"),
+        # The download queue in its order (4.2.0): the worker reads the head of it for every chapter it
+        # starts, which meant sorting the whole queue each time.
+        Index("ix_chapters_queue", "state", "queued_at", "series_id", "number"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     series_id: Mapped[int] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
@@ -205,7 +213,12 @@ class ChapterRelease(Base):
     """A chapter as one site offers it: what to fetch to download it from there."""
 
     __tablename__ = "chapter_releases"
-    __table_args__ = (UniqueConstraint("chapter_id", "source"),)
+    __table_args__ = (
+        UniqueConstraint("chapter_id", "source"),
+        # "Does any site still offer this chapter?" answered from the index alone (4.2.0): the library
+        # asks it for every chapter that is not downloaded.
+        Index("ix_chapter_releases_usable", "chapter_id", "blocked"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), index=True)
@@ -350,9 +363,29 @@ def make_engine(db_path: str):
         cur.close()
 
     Base.metadata.create_all(engine)
+    _create_missing_indexes(engine)
     with engine.begin() as conn:
         conn.exec_driver_sql(f"PRAGMA user_version={SCHEMA_VERSION}")
     return engine
+
+
+def _create_missing_indexes(engine) -> list[str]:
+    """Add the indexes newer versions define on tables that already exist.
+
+    ``create_all`` only makes the indexes of the tables it creates, so a database from an older version
+    would never get them. Building one reads the whole table once (a second or two on a big library).
+    """
+    made = []
+    with engine.begin() as conn:
+        have = {r[0] for r in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='index'")}
+        for table in Base.metadata.tables.values():
+            for index in table.indexes:
+                if index.name not in have:
+                    index.create(conn)
+                    made.append(index.name)
+    if made:
+        log.info("Database: added index %s", ", ".join(made))
+    return made
 
 
 def make_sessionmaker(db_path: str) -> sessionmaker[Session]:

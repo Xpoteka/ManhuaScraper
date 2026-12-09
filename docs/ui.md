@@ -43,6 +43,8 @@ Every series you added, in one of three views (buttons on the right of the toolb
 
 While a filter is on, its name shows above the library (click × to go back to All), the Filter button is highlighted, **Update All** becomes **Update Filtered** (it checks only the series on screen, including unmonitored ones), and the totals at the bottom are for the series on screen. If nothing matches you get a note saying the series are hidden by the filter, with a button to clear it. The library refreshes every 30 seconds while it is open, so a series moves in or out of a filter as its downloads finish.
 
+A library of a thousand series or more stays quick: only the rows on and near the screen are drawn (the scroll bar still covers the whole library), covers load as small copies, and a refresh that finds nothing new changes nothing on the page. Coming back from a series, the library is where you left it. So that every row is the same height, a long title is cut to two lines, the Overview shows up to three lines of description, and the Table drops the *Sites* column, then *Added*, as the window gets narrower.
+
 ### Custom filters
 
 **Filter → Custom Filters → Add Custom Filter** opens the filter builder. Give the filter a label and add conditions; a series has to match all of them. Each condition is a field, a test and a value:
@@ -193,6 +195,8 @@ The UI is three static files in `manhuascraper/static/`: `index.html` (the shell
 - Icons are inline SVG paths in the `ICONS` table.
 - Colours, spacing and the light theme are CSS custom properties at the top of `app.css`. Breakpoints: 1024px (sidebar becomes a drawer) and 720px (phone layout with the bottom tab bar, bottom-sheet dialogs and compact tables).
 - Preferences that only matter for the UI live in `localStorage` under `ms.ui`.
+- The library's three views are drawn through `windowedList()` in `app.js`: above 120 items only the rows near the screen are in the page, and padding (two spacer rows in the table) stands in for the rest. It relies on **every row of a view being the same height**; the CSS of `.poster`, `.ov` and `table.list.lib` sees to that, so keep it that way when changing a card. An item is one element built from an HTML string; elements whose HTML did not change are kept across redraws.
+- The library is loaded once and shared (`getLibrary()`): the header search, the pages and the 30 second refresh use the same list, one request at a time, and an unchanged `ETag` keeps the very same array so nothing is drawn again. Covers in lists go through `seriesCover(id, width)`, which asks for a [small copy](api.md#series).
 
 `tests/test_ui.py` checks the static files, the SPA fallback, that every navigation link has a route, and the `/api/wanted` endpoint. It also has browser tests that click through every page at desktop, tablet and phone sizes, including creating the login, changing the password and logging out and in again; it runs in CI, and locally when the optional `playwright` package and a Chromium build are installed (it is skipped otherwise):
 

@@ -306,27 +306,35 @@ button.pill.adult-off { text-transform: none; }
 .poster .art { position: relative; aspect-ratio: 2 / 3; background: var(--surface-3); overflow: hidden; }
 .poster .art img, .cover-img { width: 100%; height: 100%; object-fit: cover; }
 .poster .corner { position: absolute; top: 8px; left: 8px; display: flex; gap: 4px; }
-.poster .corner .pill { backdrop-filter: blur(6px); background: rgba(10, 12, 16, .7); }
+/* No blur behind the pills: every blurred pill is a layer of its own for the browser to composite while
+   scrolling, and nearly every card has one. A darker plain background reads the same. */
+.poster .corner .pill { background: rgba(10, 12, 16, .82); }
 .poster .unmon { position: absolute; top: 0; right: 0; width: 0; height: 0; border-style: solid; border-width: 0 30px 30px 0; border-color: transparent var(--grey) transparent transparent; }
 .poster .progress { border-radius: 0; height: 16px; }
 .poster .progress > b { line-height: 16px; font-size: 10.5px; }
 .poster .meta { padding: 9px 11px 11px; min-width: 0; }
 .poster .t { font-weight: 650; font-size: 13.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.6em; }
 .poster .s { display: flex; justify-content: space-between; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+/* One line each, whatever the text: every card must be the same height (see windowedList in app.js). */
+.poster .s span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.poster .s span:first-child { flex: none; }
 .posters.no-detail .meta { display: none; }
 
 .cover-fallback { width: 100%; height: 100%; display: grid; place-items: center; color: rgba(255, 255, 255, .8); background: linear-gradient(160deg, #1e3a5f, #3b2a6b); }
 .cover-fallback svg.i { width: 42%; height: auto; max-width: 64px; stroke-width: 1.5; }
 
 .overview-list { display: flex; flex-direction: column; gap: 12px; }
-.ov { display: grid; grid-template-columns: 110px 1fr; gap: 18px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); }
+/* A fixed height (cover + padding + border): the library draws only the rows on screen and needs every row the
+   same height. The text is cut to fit: two lines of facts, three of description. */
+.ov { display: grid; grid-template-columns: 110px 1fr; gap: 18px; padding: 12px; height: 191px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); }
 .ov:hover { border-color: var(--border-strong); text-decoration: none; }
 .ov .art { aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--surface-3); }
-.ov .body { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ov .body { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .ov h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
 .ov .desc { color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.ov .facts { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
-.ov .progress { max-width: 360px; margin-top: auto; }
+.ov .facts { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); flex: none; max-height: 46px; overflow: hidden; }
+.ov h3, .ov .progress { flex: none; }
+.ov .progress { max-width: 360px; width: 100%; margin-top: auto; }
 
 .lib-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12.5px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; }
@@ -350,6 +358,21 @@ table.list .sub { font-size: 12px; color: var(--muted); }
 table.list .poster-cell { display: flex; align-items: center; gap: 12px; color: var(--text); font-weight: 600; }
 table.list .poster-cell img, table.list .poster-cell .cover-fallback { width: 34px; height: 50px; border-radius: 4px; object-fit: cover; font-size: 14px; flex: none; }
 table.list tr.selected td { background: var(--accent-soft); }
+/* The library table draws only the rows on screen (windowedList in app.js): columns of fixed width, so rows
+   coming and going never move them, and rows of one height. */
+table.list.lib { table-layout: fixed; }
+table.list.lib th.c-sites { width: 18%; }
+table.list.lib th.c-status { width: 124px; }
+table.list.lib th.c-chapters { width: 160px; }
+table.list.lib th.c-date { width: 124px; }
+/* The title gets what is left, so columns go before it gets too narrow to read. */
+@media (max-width: 1280px) { table.list.lib .c-sites { display: none; } }
+@media (max-width: 860px) { table.list.lib .c-added { display: none; } }
+table.list.lib .poster-cell { height: 50px; overflow: hidden; }
+table.list.lib .poster-cell > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; min-width: 0; }
+table.list.lib td .ellipsis { display: block; }
+/* Stands in for the rows above and below the ones drawn. */
+table.list tr.win-pad td { padding: 0; border: 0; background: none !important; }
 .lvl-error { color: var(--err); }
 .lvl-warning { color: var(--warn); }
 .lvl-info { color: var(--accent); }
@@ -522,7 +545,7 @@ table.list tr.selected td { background: var(--accent-soft); }
   .poster .s span:last-child { display: none; }
   .poster .corner { top: 6px; left: 6px; }
   .poster .corner .pill { height: 19px; font-size: 10px; padding: 0 7px; }
-  .ov { grid-template-columns: 78px 1fr; gap: 12px; padding: 10px; }
+  .ov { grid-template-columns: 78px 1fr; gap: 12px; padding: 10px; height: 167px; }  /* title, two lines of facts, two of description, the bar */
   .ov .desc { -webkit-line-clamp: 2; }
 
   .hero .inner { grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding: 18px 14px 18px; }
@@ -551,6 +574,9 @@ table.list tr.selected td { background: var(--accent-soft); }
   .add-form { flex-direction: column; }
   .add-form .big { flex: none; }
   table.list .poster-cell img, table.list .poster-cell .cover-fallback { width: 28px; height: 40px; }
+  table.list.lib .poster-cell { height: 40px; }
+  table.list.lib th.c-status { width: 104px; }
+  table.list.lib th.c-chapters { width: 112px; }
   .result { grid-template-columns: 56px 1fr; gap: 12px; }
   .result .actions { grid-column: 1 / -1; }
   .result .actions .btn { width: 100%; }
