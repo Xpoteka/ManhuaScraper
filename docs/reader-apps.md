@@ -42,7 +42,7 @@ One per series folder, next to the CBZ files. Every field is optional and reader
 
 | Field | What |
 | --- | --- |
-| `ids` | The series on AniList, MyAnimeList (numbers), MangaDex (a UUID) and MangaUpdates (a number). `null` when unknown. With these a reader app needs no title search. |
+| `ids` | The series on AniList, MyAnimeList (numbers), MangaDex (a UUID) and MangaUpdates (a number). `null` when unknown. With these a reader app needs no title search. A series whose details come from PornhwaDB also has `pornhwadb` (a number, 4.3.0); other series do not have that key. |
 | `alt_titles` | Other titles (not `title`). |
 | `adult` | 18+, as ManhuaScraper decided it (or as you set it on the series page). |
 | `status` | `ongoing`, `completed`, `hiatus`, `cancelled` or `unknown`. |

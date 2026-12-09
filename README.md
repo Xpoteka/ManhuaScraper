@@ -43,8 +43,11 @@ The library, a series with its chapters, the download queue and the wanted list,
 | `hentai20` | [Hentai20](https://hentai20.io) | 18+ |
 | `hentara` | [Hentara](https://hentara.com) | 18+, many uncensored. The JSON files its app reads |
 | `manhwa18com` | [Manhwa18.com](https://manhwa18.com) | 18+, original-quality pages (large, so gentler download defaults) |
+| `pornhwareader` | [PornhwaDB Reader](https://pornhwareader.com) | 18+, the reader of PornhwaDB. Uncensored editions are used where a chapter has one |
 
 18+ sites are only searched for series marked 18+, and are hidden with everything else 18+ when *Show 18+ content* is off. See [18+ content](docs/adult-content.md).
+
+Series details come from [MangaUpdates](https://www.mangaupdates.com), with MangaDex and, for 18+ manhwa, [PornhwaDB](https://pornhwadb.com) (with your own free API key) for series it does not list. See [Metadata and sites](docs/metadata-and-sites.md).
 
 Each site is a plugin. To add one, see [Writing a source](docs/writing-a-source.md).
 

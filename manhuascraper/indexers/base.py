@@ -66,9 +66,29 @@ class Indexer(abc.ABC):
     #: Hosts whose images browsers can't load directly (hotlink protection);
     #: the web UI fetches covers from these through the app instead.
     proxied_image_hosts: tuple[str, ...] = ()
+    #: The indexer only answers with the user's own API key (Settings >
+    #: Metadata, or the ``MANHUASCRAPER_<KEY>_API_KEY`` environment variable).
+    #: Without one it is left out everywhere.
+    needs_key: bool = False
+    #: Where the user gets that key.
+    key_url: str | None = None
+    #: Lists 18+ series only: looked up for series marked 18+, never for
+    #: others, and hidden with everything else 18+.
+    adult_only: bool = False
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self.http = http or HttpClient(rate_limit=self.rate_limit)
+        #: Set by the library from the settings, for indexers with ``needs_key``.
+        self.api_key = ""
+
+    @property
+    def usable(self) -> bool:
+        """False while a key the indexer needs is missing."""
+        return bool(self.api_key) or not self.needs_key
+
+    def check_key(self) -> str:
+        """Try the API key with one small request. Returns a line for the user; raises ``SourceError`` if refused."""
+        return f"{self.name} needs no key."
 
     @abc.abstractmethod
     def search(self, query: str) -> list[IndexerSummary]:

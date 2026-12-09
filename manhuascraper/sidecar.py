@@ -81,12 +81,16 @@ def series_ids(series: Series, extra: SeriesExtra | None) -> dict[str, Any]:
         mangadex = series.indexer_id
     if mangadex == "none":
         mangadex = None
-    return {
+    ids = {
         "anilist": _int_id(extra.anilist_id if extra else None),
         "mal": _int_id(extra.mal_id if extra else None),
         "mangadex": mangadex,
         "mangaupdates": _int_id(series.indexer_id) if series.indexer == "mangaupdates" else None,
     }
+    if series.indexer == "pornhwadb":
+        # Only on the series it applies to, so the files of all the others stay as they are.
+        ids["pornhwadb"] = _int_id(series.indexer_id)
+    return ids
 
 
 def chapter_volume(c: Chapter, names: dict | None) -> str | None:

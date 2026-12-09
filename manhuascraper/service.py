@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import threading
 import time
@@ -92,6 +93,8 @@ class AppSettings:
     disabled_sources: list[str] = field(default_factory=list)
     #: Metadata indexers tried, in order, when the main one does not list a series.
     fallback_indexers: list[str] = field(default_factory=lambda: list(indexers.DEFAULT_FALLBACKS))
+    #: API keys of the indexers that need one, by indexer key (PornhwaDB). Never sent to the browser.
+    indexer_api_keys: dict[str, str] = field(default_factory=dict)
     #: Per-site download limits, e.g. ``{"mangahub": {"chapters": 3, "pages": 4,
     #: "images_per_second": 10}}``. Sites not listed use their own defaults.
     download_limits: dict[str, dict] = field(default_factory=dict)
@@ -232,13 +235,53 @@ class Library:
         with self._registry_lock:
             if key not in self._indexers:
                 self._indexers[key] = indexers.get(key)
+                self._indexers[key].api_key = self.indexer_api_key(key)
             return self._indexers[key]
 
-    def indexer_keys(self) -> list[str]:
-        """The main indexer, then the fallbacks that are installed."""
+    def indexer_api_key(self, key: str) -> str:
+        """The user's API key for an indexer: from Settings, else ``MANHUASCRAPER_<KEY>_API_KEY``."""
+        saved = (self.app_settings.indexer_api_keys.get(key) or "").strip()
+        return saved or os.environ.get(f"MANHUASCRAPER_{key.upper()}_API_KEY", "").strip()
+
+    def set_indexer_api_key(self, key: str, value: str, enable: bool = True) -> None:
+        """Save (or, with an empty value, forget) an indexer's API key.
+
+        With ``enable``, the first key for an indexer also turns that indexer on.
+        """
+        if key not in indexers.available():
+            raise KeyError(key)
+        value = value.strip()
+        keys = dict(self.app_settings.indexer_api_keys)
+        first = value and not self.indexer_api_key(key)
+        if value:
+            keys[key] = value
+        else:
+            keys.pop(key, None)
+        fallbacks = list(self.app_settings.fallback_indexers)
+        if enable and first and key != self.indexer_key and key not in fallbacks:
+            fallbacks.append(key)
+        self.save_app_settings(indexer_api_keys=keys, fallback_indexers=fallbacks)
+        with self._registry_lock:
+            if key in self._indexers:
+                self._indexers[key].api_key = self.indexer_api_key(key)
+
+    def indexer_keys(self, adult: bool | None = None) -> list[str]:
+        """The main indexer, then the fallbacks that are installed and have the API key they need.
+
+        ``adult`` says what the series being looked up is: 18+ only indexers
+        are left out for a series that is not 18+, and come first among the
+        fallbacks for one that is (they know those series best). ``None``:
+        every indexer in the order of the settings.
+        """
         available = indexers.available()
-        keys = [self.indexer_key, *self.app_settings.fallback_indexers]
-        return [k for k in dict.fromkeys(keys) if k in available]
+        fallbacks = [k for k in dict.fromkeys(self.app_settings.fallback_indexers)
+                     if k in available and k != self.indexer_key
+                     and (not available[k].needs_key or self.indexer_api_key(k))]
+        if adult is False:
+            fallbacks = [k for k in fallbacks if not available[k].adult_only]
+        elif adult:
+            fallbacks.sort(key=lambda k: not available[k].adult_only)
+        return [k for k in [self.indexer_key, *fallbacks] if k in available]
 
     def enabled_sources(self) -> list[str]:
         return [k for k in sorted(sources.available()) if k not in self.app_settings.disabled_sources]
@@ -275,7 +318,7 @@ class Library:
                 if iid:
                     m = idx.get_series(iid)
                     return [IndexerSummary(m.indexer, m.indexer_id, m.title, m.cover_url, m.url, m.year, m.type,
-                                           m.latest_chapter, m.alt_titles, m.description)]
+                                           m.latest_chapter, m.alt_titles, m.description, m.adult)]
             return []
         return self.indexer_for(indexer_key).search(query)
 
@@ -488,10 +531,12 @@ class Library:
             names = [lk.title for lk in s.links if lk.title]
             title, alts = s.title, list(dict.fromkeys([*s.alt_titles, *names]))
             was_review = s.index_state == IndexState.REVIEW
+            adult = bool(s.adult)
         best, score, confident = self.match_indexer(title, alts)
         found_by = self.indexer_key
         if best is None or score < AUTO_LINK:
-            for key in self.indexer_keys()[1:]:
+            # An 18+ only indexer is asked about 18+ series only, and before the others.
+            for key in self.indexer_keys(adult=adult)[1:]:
                 try:
                     hit, sc, conf = self.match_indexer(title, alts, key)
                 except Exception as exc:

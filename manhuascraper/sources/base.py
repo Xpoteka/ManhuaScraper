@@ -140,6 +140,12 @@ class Source(abc.ABC):
     network: str | None = None
     #: Max requests per second this source should make to its site or API.
     rate_limit: float = 2.0
+    #: The browser whose TLS fingerprint the requests carry (see :class:`HttpClient`).
+    #: ``None`` makes a plain client, for sites that turn away browser look-alikes
+    #: but let in tools that say who they are (set ``user_agent`` then).
+    impersonate: str | None = "chrome"
+    #: Sent as ``User-Agent`` instead of the browser's, when set.
+    user_agent: str | None = None
     #: Download defaults (the user can change them in Settings): chapters
     #: downloaded at the same time, page images fetched at the same time per
     #: chapter, and page images per second in total. Images usually come from
@@ -150,8 +156,13 @@ class Source(abc.ABC):
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self._own_http = http is None
-        self.http = http or HttpClient(rate_limit=self.rate_limit)
+        self.http = http or self._identified(HttpClient(rate_limit=self.rate_limit, impersonate=self.impersonate))
         self._image_http: HttpClient | None = None
+
+    def _identified(self, client: HttpClient) -> HttpClient:
+        if self.user_agent:
+            client.session.headers["User-Agent"] = self.user_agent
+        return client
 
     @property
     def image_http(self):
@@ -162,8 +173,9 @@ class Source(abc.ABC):
         if not self._own_http:
             return self.http
         if self._image_http is None:
-            self._image_http = HttpClient(rate_limit=self.image_rate_limit,
-                                          pool_size=self.download_chapters * self.download_pages)
+            self._image_http = self._identified(HttpClient(
+                rate_limit=self.image_rate_limit, impersonate=self.impersonate,
+                pool_size=self.download_chapters * self.download_pages))
         return self._image_http
 
     def configure_downloads(self, chapters: int, pages: int, images_per_second: float) -> None:
