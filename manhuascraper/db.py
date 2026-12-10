@@ -198,6 +198,8 @@ class Chapter(Base):
     #: A failed download waits until then before its next try, but keeps its place in the queue.
     retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     file_path: Mapped[str | None] = mapped_column(String(1000))
+    #: Size of the downloaded CBZ in bytes (``-1`` when checked on disk and gone; ``None`` until measured).
+    file_size: Mapped[int | None] = mapped_column(Integer)
     page_count: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
     downloaded_from: Mapped[str | None] = mapped_column(String(64))
@@ -250,6 +252,10 @@ class Event(Base):
     """Activity history shown in the UI."""
 
     __tablename__ = "events"
+    __table_args__ = (
+        # Daily download/failure counts on the Statistics page, answered from the index alone.
+        Index("ix_events_kind_at", "kind", "at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

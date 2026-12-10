@@ -2464,28 +2464,42 @@ function activityChart(days, width = 720) {
 }
 
 async function statsPage(daysArg) {
-  const hash = location.hash;
+  const token = routeToken;
   let days = +(daysArg || 30);
+  let gen = 0;
+  let measurePoll = null;
+  let toastWhenMeasured = false;
+  const clearMeasurePoll = () => { if (measurePoll) { clearTimeout(measurePoll); measurePoll = null; } };
   const draw = async (refresh = false) => {
+    const mine = ++gen;
+    if (refresh) toastWhenMeasured = true;
     const [st, sources] = await Promise.all([api(`/stats?days=${days}${refresh ? "&refresh=true" : ""}`), getSources()]);
-    if (location.hash !== hash) return;
+    if (token !== routeToken || mine !== gen) return;
+    clearMeasurePoll();
     const ch = st.chapters, se = st.series, files = st.files, disk = st.disk;
     const total = ch.available;
     const dl = ch.by_state.downloaded;
     const sum30 = st.activity.reduce((a, d) => a + d.downloaded, 0);
     const fail30 = st.activity.reduce((a, d) => a + d.failed, 0);
+    const measuring = !!files.measuring;
+    const measureProgress = files.to_measure ? `measuring ${fmtNum(files.measured)} / ${fmtNum(files.to_measure)}…` : "measuring…";
+    if (!measuring && toastWhenMeasured) {
+      toastWhenMeasured = false;
+      toast("Library size measured", "success");
+    }
     const tile = (label, value, sub = "", href = "") => `<${href ? `a href="${href}"` : "div"} class="tile"><div class="tl">${label}</div><div class="tv">${value}</div>${sub ? `<div class="ts">${sub}</div>` : ""}</${href ? "a" : "div"}>`;
     const stateBar = STATE_LABELS.filter(([k]) => ch.by_state[k]).map(([k, l]) =>
       `<i class="seg-${k}" style="flex:${ch.by_state[k]}" title="${l}: ${fmtNum(ch.by_state[k])}"></i>`).join("");
     const libShare = disk && disk.total ? (100 * files.size) / disk.total : 0;
     const otherShare = disk && disk.total ? Math.max(0, (100 * disk.used) / disk.total - libShare) : 0;
+    const sizeSub = measuring ? measureProgress : dl ? `${fmtBytes(files.average_chapter)} per chapter` : "";
 
     $("#stats").innerHTML = `
       <div class="tiles">
         ${tile("Series", fmtNum(se.total), `${fmtNum(se.monitored)} monitored · ${fmtNum(se.complete)} all downloaded`, "#/")}
         ${tile("Chapters downloaded", fmtNum(dl), `of ${fmtNum(total)} available${total ? ` · ${Math.round((100 * dl) / total)}%` : ""}`)}
         ${tile("Missing", fmtNum(ch.missing), `${fmtNum(ch.by_state.queued + ch.by_state.downloading)} queued · ${fmtNum(ch.by_state.failed)} failed`, "#/wanted/missing")}
-        ${tile("Library size", fmtBytes(files.size), dl ? `${fmtBytes(files.average_chapter)} per chapter` : "")}
+        ${tile("Library size", fmtBytes(files.size), sizeSub)}
         ${tile("Pages", fmtNum(ch.pages), dl ? `${Math.round(ch.pages / dl)} per chapter` : "")}
         ${tile(`Last ${days} days`, fmtNum(sum30), `chapters downloaded${fail30 ? ` · ${fmtNum(fail30)} failed` : ""}`, "#/activity/history")}
       </div>
@@ -2504,13 +2518,16 @@ async function statsPage(daysArg) {
             ${ch.ignored ? `<tr><td><span class="pill skipped">Ignored</span></td><td class="act">${fmtNum(ch.ignored)}</td></tr>` : ""}
           </tbody></table></div></div>
 
-        <div class="card"><div class="card-head"><h3>Storage</h3><span class="muted small" title="${esc(fmtDate(files.measured_at, true))}">measured ${ago(files.measured_at)}</span>
-            <span style="flex:1"></span><button class="btn small ghost" id="remeasure">${icon("refresh")} Measure</button></div><div class="card-body">
+        <div class="card"><div class="card-head"><h3>Storage</h3>
+            ${measuring
+              ? `<span class="muted small">${measureProgress}</span>`
+              : `<span class="muted small" title="${esc(fmtDate(files.measured_at, true))}">measured ${ago(files.measured_at)}</span>`}
+            <span style="flex:1"></span><button class="btn small ghost" id="remeasure" ${measuring ? "disabled" : ""}>${icon("refresh")} ${measuring ? "Measuring…" : "Measure"}</button></div><div class="card-body">
           ${disk ? `<div class="disk-bar" title="Library ${fmtBytes(files.size)}, other ${fmtBytes(Math.max(0, disk.used - files.size))}, free ${fmtBytes(disk.free)}">
               <i class="lib" style="width:${libShare}%"></i><i class="other" style="width:${otherShare}%"></i></div>
             <div class="legend small" style="margin:10px 0 4px"><span><i class="caught-up"></i>ManhuaScraper ${fmtBytes(files.size)}</span><span><i class="unmonitored"></i>Other files ${fmtBytes(Math.max(0, disk.used - files.size))}</span><span><i class="free"></i>Free ${fmtBytes(disk.free)}</span></div>
             <dl class="kv"><dt>Disk</dt><dd>${fmtBytes(disk.total)} total, ${Math.round((100 * disk.used) / disk.total)}% used</dd>
-              ${dl && ch.by_state.missing ? `<dt>Missing chapters</dt><dd>about ${fmtBytes(files.average_chapter * ch.by_state.missing)} more to download</dd>` : ""}
+              ${dl && ch.by_state.missing && files.average_chapter ? `<dt>Missing chapters</dt><dd>about ${fmtBytes(files.average_chapter * ch.by_state.missing)} more to download</dd>` : ""}
               ${files.missing_files ? `<dt>Files gone</dt><dd class="lvl-warning">${fmtNum(files.missing_files)} downloaded chapters have no file any more</dd>` : ""}</dl>`
             : `<p class="muted">The library folder can't be read.</p>`}
         </div></div>
@@ -2528,7 +2545,7 @@ async function statsPage(daysArg) {
 
         <div class="card"><div class="card-head"><h3>Largest series</h3><span class="muted small">on disk</span></div><div class="card-body">
           ${files.largest.length ? hbars(files.largest.map(x => ({ label: x.title, value: x.size, href: `#/series/${x.series_id}`, sub: `· ${fmtNum(x.chapters)} ch` })), fmtBytes)
-            : `<p class="muted">Nothing downloaded yet.</p>`}
+            : `<p class="muted">${measuring ? "Measuring library files…" : "Nothing downloaded yet."}</p>`}
         </div></div>
 
         <div class="card"><div class="card-head"><h3>Top genres</h3></div><div class="card-body">
@@ -2536,8 +2553,13 @@ async function statsPage(daysArg) {
         </div></div>
       </div>`;
 
-    $("#days").onclick = e => { const b = e.target.closest("[data-days]"); if (b) { days = +b.dataset.days; draw(); } };
-    $("#remeasure").onclick = async e => { e.currentTarget.disabled = true; await draw(true); toast("Library size measured", "success"); };
+    const safeDraw = (rf = false) => draw(rf).catch(err => toast(err.message, "error"));
+    $("#days").onclick = e => { const b = e.target.closest("[data-days]"); if (b) { days = +b.dataset.days; safeDraw(); } };
+    $("#remeasure").onclick = async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try { await draw(true); } catch (err) { btn.disabled = false; toastWhenMeasured = false; toast(err.message, "error"); }
+    };
     // Chart tooltip: follows the hovered (or focused) day.
     const chart = $("#stats .chart"), tip = $(".chart-tip", chart);
     const show = g => {
@@ -2552,14 +2574,22 @@ async function statsPage(daysArg) {
     chart.onmouseleave = () => { show(null); $$(".col", chart).forEach(x => x.classList.remove("hover")); };
     chart.onfocusin = e => show(e.target.closest(".col"));
     chart.addEventListener("touchstart", e => show(e.target.closest(".col")), { passive: true });
+
+    if (measuring && token === routeToken) {
+      measurePoll = setTimeout(() => {
+        measurePoll = null;
+        if (token === routeToken && !document.hidden) draw().catch(() => {});
+      }, 3000);
+      timers.push(measurePoll);
+    }
   };
   view.innerHTML = `
     <div class="toolbar"><button class="tbtn" id="rf">${icon("refresh")}Refresh</button><div class="spacer"></div>
       ${settingsTabs("stats")}</div>
-    <div class="page" id="stats"></div>`;
-  $("#rf").onclick = () => draw();
+    <div class="page" id="stats"><div class="loading"><span class="spinner"></span></div></div>`;
+  $("#rf").onclick = () => draw().catch(err => toast(err.message, "error"));
   await draw();
-  every(60000, () => location.hash === hash && draw());
+  every(60000, () => token === routeToken && !document.hidden && !measurePoll && draw().catch(() => {}));
 }
 
 // ================================================================== calendar

@@ -43,7 +43,14 @@ def chapter_counts_and_latest(session, series_id: int | None = None
     (through the ``ix_chapter_releases_usable`` index, without reading the release rows).
     """
     on_site = exists().where(ChapterRelease.chapter_id == Chapter.id, ChapterRelease.blocked.is_(False))
-    has_release = case((Chapter.state == DownloadState.DOWNLOADED, 1), (on_site, 1), else_=0)
+    has_release = case(
+        (Chapter.state == DownloadState.DOWNLOADED, 1),
+        (Chapter.ignored.is_(True), 1),
+        (Chapter.locked.is_(True), 1),
+        (Chapter.state == DownloadState.SKIPPED, 1),
+        (on_site, 1),
+        else_=0,
+    )
     had_error = case((Chapter.error.is_not(None), 1), else_=0)
     keys = (Chapter.series_id, Chapter.state, Chapter.locked, Chapter.ignored, has_release, had_error)
     q = select(*keys, func.count(), func.max(Chapter.published_at)).group_by(*keys)
