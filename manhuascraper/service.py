@@ -36,7 +36,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from .adult import is_adult
-from . import chaptercheck, indexers, sidecar, sources, webhook
+from . import chaptercheck, indexers, sidecar, sources, stats, webhook
 from .config import Settings
 from .db import (
     Chapter,
@@ -1110,7 +1110,7 @@ class Library:
                             ch.releases.remove(rel)
                             target.releases.append(rel)
                     if target.state != DownloadState.DOWNLOADED and file:
-                        target.state, target.page_count = DownloadState.DOWNLOADED, ch.page_count
+                        target.state, target.page_count, target.file_size = DownloadState.DOWNLOADED, ch.page_count, ch.file_size
                         target.downloaded_from, target.error = ch.downloaded_from, None
                     elif file:
                         file = None  # target already has it
@@ -1182,7 +1182,7 @@ class Library:
                     path.unlink()
                     n += 1
                 if ch.file_path or ch.state == DownloadState.DOWNLOADED:
-                    ch.file_path = ch.page_count = ch.downloaded_from = None
+                    ch.file_path = ch.file_size = ch.page_count = ch.downloaded_from = None
                     ch.state = DownloadState.SKIPPED if ch.locked else DownloadState.MISSING
                 if ignore:
                     ch.ignored, ch.state = True, DownloadState.SKIPPED
@@ -1478,12 +1478,17 @@ class Library:
         old = self._library_file(ch.file_path) if ch.file_path and ch.file_path != rel_path else None
         if old:
             old.unlink()  # re-downloaded under the current naming
+        try:
+            file_size: int | None = path.stat().st_size
+        except OSError:
+            file_size = None
         with self.Session.begin() as session:
             row = session.get(Chapter, ch.id)
             if row:
                 row.state = DownloadState.DOWNLOADED
                 row.retry_at = None
                 row.file_path = rel_path
+                row.file_size = file_size
                 row.page_count = pages
                 row.error = None
                 row.downloaded_from = used
@@ -1619,6 +1624,7 @@ class Library:
             idx.close()
         self.import_lists.close()
         self.extras.close()
+        stats.close(self)
 
 
 def _numbers(nums: list[float], limit: int = 10) -> str:

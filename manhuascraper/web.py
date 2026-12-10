@@ -419,6 +419,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         if start_background:
             lib.stop()
         listing.close()
+        stats.close(lib)
 
     app = FastAPI(title="ManhuaScraper", version=__version__, lifespan=lifespan)
     app.state.library = lib
@@ -1228,7 +1229,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     @app.get("/api/stats")
     def get_stats(days: int = Query(30, ge=7, le=365), refresh: bool = False):
-        """Library statistics. File sizes are measured at most every 10 minutes unless ``refresh`` is set."""
+        """Library statistics. File sizes are stored per chapter; ``refresh`` re-measures files on disk."""
         with lib.Session() as session:
             hidden = _hidden_ids(session)
         return stats.compute(lib, days=days, refresh_sizes=refresh, hidden=hidden)
