@@ -13,7 +13,7 @@ Features:
 - Monitors series and downloads new chapters automatically (default: every 60 minutes)
 - Fast, polite downloads: several chapters and pages at once, with a per-site images-per-second limit and automatic pauses when a site says "too many requests"
 - Release calendar (month, week, day and agenda views): what came out, known dates (early access ending) and estimates of the next chapter from each series' release rhythm, with a confidence; spots delayed series and hiatuses; iCal feed for your calendar app
-- Latest releases: optionally downloads every new chapter your sites publish, into a separate folder, not only your library's (see [Latest releases](docs/latest-releases.md))
+- Latest releases: optionally downloads every new chapter your sites publish, into your library or a separate folder, not only your library's (see [Latest releases](docs/latest-releases.md))
 - Import lists: adds the series on your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, and keeps checking the list for new ones (default: every 6 hours)
 - Retries failed downloads, skips premium / early-access chapters until they unlock
 - Statistics: library size, downloads per day, chapters per state, disk space
@@ -83,7 +83,7 @@ The first visit asks you to create a login (also the first visit after updating 
 | [Configuration](docs/configuration.md) | Environment variables, settings, files in the data folder |
 | [Metadata and sites](docs/metadata-and-sites.md) | MangaUpdates, how series are found on the sites, download order, fixing wrong matches, upgrading from 0.3 |
 | [18+ content](docs/adult-content.md) | Which series count as 18+, showing and hiding them, the 18+ download sites |
-| [Latest releases](docs/latest-releases.md) | Downloading every new chapter of every site into its own folder: feeds, matching, what is left out, the free space floor |
+| [Latest releases](docs/latest-releases.md) | Downloading every new chapter of every site, into the library or its own folder: feeds, matching, what is left out, the free space floor |
 | [Import lists](docs/import-lists.md) | Adding your AniList, MyAnimeList, MangaUpdates, Kitsu or MangaDex list, the schedule, how entries are matched, writing a list provider |
 | [Web UI](docs/ui.md) | Every page of the UI: library views, series pages, adding, queue, wanted, settings |
 | [Reader apps](docs/reader-apps.md) | `manhua.json` in each series folder, ComicInfo.xml, the download webhook, ManhuaReader's optional requests and calendar |

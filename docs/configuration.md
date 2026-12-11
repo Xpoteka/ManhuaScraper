@@ -8,7 +8,7 @@ Set these on the container or in your shell. They are read at start-up.
 | --- | --- | --- | --- |
 | `MANHUASCRAPER_DATA` | `./data` | `/config` | Folder for the database and `settings.json`. Created if missing. |
 | `MANHUASCRAPER_LIBRARY` | `$MANHUASCRAPER_DATA/library` | `/library` | Where series folders and CBZ files go. |
-| `MANHUASCRAPER_LATEST` | not set | not set | Folder for series added from the sites' latest releases (4.4.0). Not set: that feature stays off. See [Latest releases](latest-releases.md). |
+| `MANHUASCRAPER_LATEST` | not set | not set | Separate folder for series added from the sites' latest releases (4.4.0). Not set: they go into the library (4.6.0). See [Latest releases](latest-releases.md). |
 | `MANHUASCRAPER_HOST` | `0.0.0.0` | `0.0.0.0` | Address the web server binds to. Use `127.0.0.1` to allow local access only. |
 | `MANHUASCRAPER_PORT` | `8787` | `8787` | Web UI and API port. |
 | `MANHUASCRAPER_INDEXER` | `mangaupdates` | `mangaupdates` | Metadata indexer plugin. |
@@ -33,7 +33,7 @@ Set these on the container or in your shell. They are read at start-up.
 | `fallback_indexers` | `["mangadex", "pornhwadb"]` | Indexers tried for series MangaUpdates does not list (Settings, *Also look on MangaDex* and *Also look on PornhwaDB*). `[]` turns the fallback off. PornhwaDB is only asked about 18+ series, and only once it has a key. An install from before 4.3.0 keeps its list: saving a first PornhwaDB key adds it. |
 | `indexer_api_keys` | `{}` | API keys of the indexers that need one: `{"pornhwadb": "pwdb_..."}`. Write-only through the API: `GET /api/settings` never returns it. |
 | `download_limits` | each site's defaults | Per site download speed (Settings, *Download speed*). See [Download speed](#download-speed). |
-| `latest_enabled`, `latest_interval_minutes`, `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_backfill`, `latest_min_free_gb` | off, `60`, `[]`, on, `[]` (all), `5`, off, `2000` | Latest releases; see [Latest releases](latest-releases.md). |
+| `latest_enabled`, `latest_interval_minutes`, `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_backfill`, `latest_into_library`, `latest_min_free_gb` | off, `60`, `[]`, on, `[]` (all), `5`, off, off, `2000` | Latest releases; see [Latest releases](latest-releases.md). |
 | `import_lists_interval_hours` | `6` | How often every import list is read again for new series. Minimum 1. See [Import lists](import-lists.md). |
 | `show_adult` | `true` | Show 18+ series, covers, search results and the 18+ sites. `false` hides them everywhere (downloads keep running). See [18+ content](adult-content.md). |
 

@@ -54,7 +54,7 @@ from .db import (
 from .downloader import Downloader, chapter_filename, safe_name
 from .extras import Extras
 from .importlists import ImportLists
-from .latest import LatestReleases
+from .latest import LatestReleases, feed_series_ids
 from .sidecar import Sidecars
 from .indexers.base import Indexer, IndexerSeries, IndexerSummary
 from .matching import AUTO_LINK, best_score, chapter_name, raw_score, search_terms
@@ -127,6 +127,8 @@ class AppSettings:
     latest_bulk_limit: int = 5
     #: Also download the older chapters of a series when it is added from a feed.
     latest_backfill: bool = False
+    #: Put series from the feeds in the library itself, not the separate latest folder (4.6.0).
+    latest_into_library: bool = False
     #: Add nothing while the latest folder's disk has less free space than this.
     latest_min_free_gb: int = 2000
 
@@ -376,7 +378,7 @@ class Library:
             with self.Session.begin() as session:
                 series = Series(title=meta.title, library_title=meta.title, index_state=IndexState.LINKED)
                 self._apply_metadata(series, meta)
-                series.folder = self._unique_folder(session, meta.title, latest)
+                series.folder = self._unique_folder(session, meta.title, latest and self.latest.separate)
                 series.monitored = monitor != MonitorMode.NONE
                 if latest_site is not None:
                     series.links.append(SeriesSource(
@@ -395,7 +397,7 @@ class Library:
             with self.Session.begin() as session:
                 series = Series(title=details.title, library_title=details.title, index_state=IndexState.PENDING)
                 self._apply_site_metadata(series, details)
-                series.folder = self._unique_folder(session, details.title, latest)
+                series.folder = self._unique_folder(session, details.title, latest and self.latest.separate)
                 series.monitored = monitor != MonitorMode.NONE
                 series.links.append(SeriesSource(
                     source=source, source_series_id=series_id, title=details.title, url=details.url,
@@ -1578,10 +1580,10 @@ class Library:
             q = select(Series.id).order_by(Series.id)
             if series_ids is None:
                 q = q.where((Series.monitored.is_(True)) | (Series.index_state == IndexState.PENDING))
-                # Series of the latest releases folder are checked when a site's feed shows them,
-                # and otherwise once a week (4.4.0).
+                # Series added from the sites' latest releases are checked when a site's feed shows them,
+                # and otherwise once a week (4.4.0), wherever their folder is.
                 week_ago = utcnow() - timedelta(days=LATEST_RECHECK_DAYS)
-                q = q.where(Series.folder.is_(None) | ~Series.folder.like(LATEST_PREFIX + "%")
+                q = q.where(Series.id.not_in(feed_series_ids())
                             | Series.last_checked_at.is_(None) | (Series.last_checked_at < week_ago))
             else:
                 q = q.where(Series.id.in_(series_ids))

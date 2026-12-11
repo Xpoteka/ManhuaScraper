@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, select
 
 from . import sources
+from .config import LATEST_PREFIX
 from .db import (
     Chapter,
     DownloadState,
@@ -51,6 +52,12 @@ if TYPE_CHECKING:
     from .service import Library
 
 log = logging.getLogger(__name__)
+
+
+def feed_series_ids():
+    """Ids of the series the latest releases job added (a subquery), wherever their folder is now."""
+    return select(LatestSeries.series_id).where(LatestSeries.state == LatestState.ADDED,
+                                                LatestSeries.series_id.is_not(None))
 
 #: The first read of a site goes this far back.
 FIRST_WINDOW = timedelta(hours=24)
@@ -116,6 +123,8 @@ class LatestReleases:
         #: Why the last run stopped early (low space, folder missing ...), shown in the UI.
         self.paused: str | None = None
         self.last_counts: dict[str, int] = {}
+        #: Progress of moving the latest folder into the library: {"done": n, "total": n} while it runs.
+        self.moving: dict[str, int] | None = None
 
     # ------------------------------------------------------------ settings
 
@@ -124,8 +133,14 @@ class LatestReleases:
         return self.lib.app_settings
 
     @property
-    def folder(self) -> Path | None:
-        return self.lib.settings.latest_dir
+    def separate(self) -> bool:
+        """New series go to the separate latest folder (else into the library itself, 4.6.0)."""
+        return self.lib.settings.latest_dir is not None and not self.settings.latest_into_library
+
+    @property
+    def folder(self) -> Path:
+        """Where new series go."""
+        return self.lib.settings.latest_dir if self.separate else self.lib.settings.library_dir
 
     def sites(self) -> list[str]:
         """Sites whose feeds are read: enabled, with a feed, not switched off for this feature."""
@@ -169,7 +184,9 @@ class LatestReleases:
             feeds = {f.source: f for f in session.scalars(select(LatestFeed))}
             counts = dict(session.execute(select(LatestSeries.state, func.count()).group_by(LatestSeries.state)).all())
             in_folder = session.scalar(select(func.count()).select_from(Series)
-                                       .where(Series.folder.like("@latest/%"))) or 0
+                                       .where(Series.id.in_(feed_series_ids()))) or 0
+            in_latest_folder = session.scalar(select(func.count()).select_from(Series)
+                                              .where(Series.folder.like(LATEST_PREFIX + "%"))) or 0
         followed = set(self.sites())
         site_rows = []
         for key, cls in sorted(available.items(), key=lambda kv: kv[1].name.lower()):
@@ -185,7 +202,11 @@ class LatestReleases:
         free = self.free_bytes()
         return {
             "enabled": self.settings.latest_enabled,
-            "folder": str(self.folder) if self.folder else None,
+            "folder": str(self.folder),
+            "into_library": not self.separate,
+            "has_latest_folder": self.lib.settings.latest_dir is not None,
+            "series_in_latest_folder": in_latest_folder,
+            "moving": self.moving,
             "free_bytes": free,
             "running": self._lock.locked(),
             "current": self.current,
@@ -227,9 +248,6 @@ class LatestReleases:
             total = Counts()
             self.paused = None
             try:
-                if self.folder is None:
-                    self.paused = "No latest releases folder: set MANHUASCRAPER_LATEST (see docs/latest-releases.md)."
-                    return total.as_dict()
                 for key in self.sites():
                     if only is not None and key not in only:
                         continue
@@ -449,7 +467,10 @@ class LatestReleases:
         """Check a series of the latest folder now (the library's own series wait for the normal check)."""
         with self.lib.Session() as session:
             s = session.get(Series, series_id)
-            if s is None or not s.monitored or not s.in_latest:
+            if s is None or not s.monitored:
+                return 0
+            if not session.scalar(select(func.count()).select_from(LatestSeries).where(
+                    LatestSeries.series_id == series_id, LatestSeries.state == LatestState.ADDED)):
                 return 0
             before = session.scalar(select(func.count()).select_from(Chapter).where(
                 Chapter.series_id == series_id, Chapter.state == DownloadState.QUEUED)) or 0
@@ -462,6 +483,82 @@ class LatestReleases:
             after = session.scalar(select(func.count()).select_from(Chapter).where(
                 Chapter.series_id == series_id, Chapter.state == DownloadState.QUEUED)) or 0
         return max(0, after - before)
+
+    # ------------------------------------------------------------ into the library
+
+    def move_to_library(self) -> dict[str, int]:
+        """Move every series of the separate latest folder into the library (4.6.0).
+
+        Folders get a free name in the library; chapter files and covers move, the stored
+        paths follow. Can be run again: it picks up what a download wrote meanwhile.
+        """
+        lib = self.lib
+        moved = files = failed = 0
+        with self._lock:  # no feed adds series meanwhile
+            with lib.Session() as session:
+                ids = list(session.scalars(select(Series.id).where(
+                    Series.folder.like(LATEST_PREFIX + "%") | Series.id.in_(
+                        select(Chapter.series_id).where(Chapter.file_path.like(LATEST_PREFIX + "%"))))
+                    .order_by(Series.id)))
+            self.moving = {"done": 0, "total": len(ids)}
+            try:
+                for sid in ids:
+                    if lib._stop.is_set():
+                        break
+                    try:
+                        files += self._move_series(sid)
+                        moved += 1
+                    except Exception as exc:
+                        failed += 1
+                        log.warning("Latest releases: moving series %s into the library failed: %s", sid, exc)
+                    self.moving["done"] += 1
+            finally:
+                self.moving = None
+        with lib.Session.begin() as session:
+            lib._event(session, "latest", f"Moved {moved} series ({files} chapters) from the latest releases folder "
+                                          f"into the library" + (f", {failed} failed" if failed else ""),
+                       "warning" if failed else "success")
+        return {"moved": moved, "files": files, "failed": failed}
+
+    def _move_series(self, series_id: int) -> int:
+        lib = self.lib
+        n = 0
+        with lib._series_lock(series_id), lib.Session.begin() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                return 0
+            old_dir = lib.settings.path(s.folder) if s.folder else None
+            if s.folder and s.folder.startswith(LATEST_PREFIX):
+                s.folder = lib._unique_folder(session, s.file_title, False)
+            new_dir = lib.settings.path(s.folder) if s.folder else lib.downloader.series_dir(s)
+            new_dir.mkdir(parents=True, exist_ok=True)
+            for ch in s.chapters:
+                if not (ch.file_path or "").startswith(LATEST_PREFIX):
+                    continue
+                src = lib.settings.path(ch.file_path)
+                dst = new_dir / src.name
+                if src.is_file():
+                    if dst.exists() and dst != src:
+                        dst = new_dir / f"{src.stem} ({ch.id}){src.suffix}"
+                    shutil.move(str(src), str(dst))
+                    n += 1
+                elif not dst.is_file():
+                    continue  # gone: leave the path, the normal file check deals with it
+                ch.file_path = lib.settings.rel(dst)
+            if old_dir is not None and old_dir != new_dir and old_dir.is_dir():
+                for cover in old_dir.glob("cover.*"):
+                    if not (new_dir / cover.name).exists():
+                        shutil.move(str(cover), str(new_dir / cover.name))
+                lib._delete_series_files(old_dir, [])  # the sidecar, and the folder once empty
+        lib.sidecars.mark(series_id)
+        return n
+
+    def move_in_background(self) -> bool:
+        if self.moving is not None:
+            return False
+        self.moving = {"done": 0, "total": 0}  # shown at once; the run sets the real total
+        threading.Thread(target=self.move_to_library, name="latest-move", daemon=True).start()
+        return True
 
     # ------------------------------------------------------------ schedule
 

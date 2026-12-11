@@ -1,6 +1,6 @@
 # Latest releases
 
-Latest releases downloads every new chapter your download sites publish, not only those of the series in your library. It is off until you give it its own folder and switch it on.
+Latest releases downloads every new chapter your download sites publish, not only those of the series in your library. It is off until you switch it on.
 
 ## How it works
 
@@ -38,7 +38,7 @@ While the folder's disk has less free space than the floor (2,000 GB by default)
 
 ## Setting it up
 
-The series go into their own folder, apart from your library, so your reader app can show them as a separate library.
+Without anything else set, the series go into your library, next to your own. To keep them apart instead (your reader app can then show them as a separate library, and you can wipe them in one go), give them their own folder:
 
 1. Make a folder (on TrueNAS, a dataset, for example `/mnt/HDDs/Media/manga-latest`) owned by the same user as the library.
 2. Mount it into the app and point `MANHUASCRAPER_LATEST` at it:
@@ -52,6 +52,8 @@ The series go into their own folder, apart from your library, so your reader app
 
 3. Open **Library › Latest Releases**, switch **Download the latest releases** on and save. **Check Now** reads the feeds right away.
 4. In ManhuaReader (or Komga, Kavita), add the same folder as a second library.
+
+**Into the library after all (4.6.0).** Switch on **Put them in the library** so new series go into the library, and press **Move them into the library** to move the series already in the separate folder (files, covers and stored paths). Press it again if a download finished in the old folder meanwhile. Then the folder can be unmounted. Series from the feeds are still checked only when a feed shows them, or once a week.
 
 The first read of a site goes back 24 hours. Each later read starts an hour before the newest update the previous one saw.
 
