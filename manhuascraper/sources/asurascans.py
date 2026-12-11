@@ -27,6 +27,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from . import register
 from .base import (
+    LatestUpdate,
     ChapterInfo,
     PageInfo,
     SeriesDetails,
@@ -205,6 +206,42 @@ class AsuraScans(Source):
                 tiles = TileLayout(cols=p.get("tile_cols") or 4, rows=p.get("tile_rows") or 5, order=list(p["tiles"]))
             pages.append(PageInfo(index=i, url=p["url"], headers=headers, tiles=tiles))
         return pages
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        """``/series?order=update``: series with a chapter since ``since`` (the feed has no chapter numbers)."""
+        out: list[LatestUpdate] = []
+        for page in range(max_pages):
+            body = self._api("/series", offset=page * PER_PAGE, limit=PER_PAGE, order="update") or {}
+            items = body.get("data") or []
+            found, done = self.parse_latest(items, since)
+            out.extend(found)
+            if done or len(items) < PER_PAGE:
+                break
+        return out
+
+    def parse_latest(self, items: list[dict[str, Any]], since: datetime) -> tuple[list[LatestUpdate], bool]:
+        """(series with a new chapter, reached series not touched since ``since``)."""
+        out: list[LatestUpdate] = []
+        done = False
+        for item in items:
+            touched = _parse_date(item.get("updated_at"))
+            if touched is not None and touched < since:
+                done = True  # sorted by this date: nothing newer follows
+                break
+            last = _parse_date(item.get("last_chapter_at"))
+            if last is None or last < since or not item.get("slug"):
+                continue  # changed for another reason (cover, description ...)
+            kind = (item.get("type") or "").lower() or None
+            out.append(LatestUpdate(
+                source=self.key, series_id=item["slug"], title=item.get("title") or item["slug"], updated_at=last,
+                alt_titles=[t for t in item.get("alt_titles") or [] if isinstance(t, str)],
+                url=self._public_url(item), cover_url=item.get("cover"),
+                kind=kind if kind in ("manga", "manhwa", "manhua") else None))
+        return out, done
 
     def series_id_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlparse(url)

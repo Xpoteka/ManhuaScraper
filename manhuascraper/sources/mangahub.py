@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import register
 from .base import (
+    LatestUpdate,
     ChapterInfo,
     PageInfo,
     SeriesDetails,
@@ -34,6 +35,19 @@ from .base import (
 
 CDN_URL = "https://imgx.mghcdn.com"
 THUMB_URL = "https://thumb.mghcdn.com"
+
+#: The updates page (4.4.0): one ``media-manga`` block per series.
+_UPDATE_ITEM = re.compile(r'<div class="media-manga media">.*?</p></div></div>', re.S)
+_UPDATE_SERIES = re.compile(r'<h4 class="media-heading">.*?<a href="[^"]*/manga/([^"/?#]+)"[^>]*>(.*?)</a>', re.S)
+_UPDATE_CHAPTER = re.compile(r'href="[^"]*/chapter/([^"/?#]+)/chapter-(\d+(?:\.\d+)?)"')
+_UPDATE_IMG = re.compile(r'<img[^>]+src="([^"]+)"')
+
+
+def _html_text(value: str) -> str:
+    import html as _html
+
+    return " ".join(_html.unescape(re.sub(r"<[^>]+>", " ", value)).split())
+
 
 _API_ERROR = re.compile(r"rate\s*limit|api\s*key\s*(?:invalid)?|encryption(?:\s*error)?", re.I)
 
@@ -244,6 +258,42 @@ class MangaHub(Source):
             pages = decrypt_pages(pages, self._chapter_crypto())
         headers = {"Referer": f"{self.base_url}/"}
         return [PageInfo(index=i, url=u, headers=headers) for i, u in enumerate(parse_page_list(pages))]
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+    #: The updates page shows no dates (30 series a page, newest first, about 30 an hour),
+    #: so each check reads this many pages and the caller skips chapters it saw before.
+    latest_pages = 4
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        out: dict[str, LatestUpdate] = {}
+        for page in range(1, min(max_pages, self.latest_pages) + 1):
+            url = f"{self.base_url}/updates" + (f"/page/{page}" if page > 1 else "")
+            html = self.http.get(url, headers={"Referer": f"{self.base_url}/"}).text
+            found = self.parse_latest(html)
+            for up in found:
+                out.setdefault(up.series_id, up)
+            if not found:
+                break
+        return list(out.values())
+
+    def parse_latest(self, html: str) -> list[LatestUpdate]:
+        out: list[LatestUpdate] = []
+        for m in _UPDATE_ITEM.finditer(html):
+            block = m.group(0)
+            series = _UPDATE_SERIES.search(block)
+            chapter = _UPDATE_CHAPTER.search(block)
+            if not series:
+                continue
+            slug, title = series.group(1), _html_text(series.group(2))
+            if not title:
+                continue
+            numbers = [float(chapter.group(2))] if chapter and chapter.group(1) == slug else []
+            img = _UPDATE_IMG.search(block)
+            out.append(LatestUpdate(source=self.key, series_id=slug, title=title, numbers=numbers,
+                                    url=f"{self.base_url}/manga/{slug}", cover_url=img.group(1) if img else None))
+        return out
 
     def series_id_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlparse(url)

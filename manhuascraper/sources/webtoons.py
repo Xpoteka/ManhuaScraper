@@ -26,13 +26,14 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from . import register
 from .base import (
+    LatestUpdate,
     ChapterInfo,
     PageInfo,
     SeriesDetails,
@@ -328,6 +329,35 @@ class Webtoons(Source):
         return [PageInfo(index=i, url=u, headers=headers) for i, u in enumerate(urls)]
 
     # -- links -------------------------------------------------------------
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+    _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        """Originals marked UP on today's and yesterday's schedule (WEBTOON gives no chapter numbers there)."""
+        now = datetime.now(timezone.utc)
+        days = {self._DAYS[(now - timedelta(days=d)).weekday()] for d in range(0, 2)}
+        out: dict[str, LatestUpdate] = {}
+        for day in sorted(days):
+            _, tree = self._html(f"{BASE_URL}/en/originals/{day}")
+            for up in self.parse_latest(tree):
+                out.setdefault(up.series_id, up)
+        return list(out.values())
+
+    def parse_latest(self, tree) -> list[LatestUpdate]:
+        out = []
+        for a in tree.css("ul.webtoon_list li a[data-title-no]"):
+            if a.css_first("[class^=badge_up], [class*=' badge_up']") is None:
+                continue
+            title = _text(a.css_first(".title"))
+            if not title:
+                continue
+            img = a.css_first("img")
+            out.append(LatestUpdate(source=self.key, series_id=a.attributes["data-title-no"], title=title,
+                                    url=a.attributes.get("href"), cover_url=img.attributes.get("src") if img else None))
+        return out
 
     def series_id_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlparse(url)

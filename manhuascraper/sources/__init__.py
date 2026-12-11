@@ -13,6 +13,7 @@ from importlib.metadata import entry_points
 
 from .base import (
     ChapterInfo,
+    LatestUpdate,
     PageInfo,
     SeriesDetails,
     SeriesStatus,
@@ -78,6 +79,7 @@ def find_for_url(url: str) -> tuple[Source, str] | None:
 
 __all__ = [
     "ChapterInfo",
+    "LatestUpdate",
     "PageInfo",
     "SeriesDetails",
     "SeriesStatus",

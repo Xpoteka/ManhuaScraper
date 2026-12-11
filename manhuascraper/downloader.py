@@ -24,6 +24,7 @@ from xml.sax.saxutils import escape
 
 from PIL import Image
 
+from .config import stored_path
 from .db import Chapter, Series
 from .indexers.base import Indexer
 from .sources.base import ChapterInfo, PageInfo, Source, SourceError, TileLayout
@@ -116,11 +117,12 @@ def comic_info_xml(series: Series, chapter: Chapter, page_count: int, web: str |
 
 
 class Downloader:
-    def __init__(self, library_dir: Path) -> None:
+    def __init__(self, library_dir: Path, latest_dir: Path | None = None) -> None:
         self.library_dir = Path(library_dir)
+        self.latest_dir = Path(latest_dir) if latest_dir is not None else None
 
     def series_dir(self, series: Series) -> Path:
-        return self.library_dir / (series.folder or safe_name(series.title))
+        return stored_path(self.library_dir, self.latest_dir, series.folder or safe_name(series.title))
 
     def fetch_image(self, source: Source | Indexer, page: PageInfo) -> bytes:
         http = getattr(source, "image_http", None) or source.http

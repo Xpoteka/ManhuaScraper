@@ -106,6 +106,11 @@ class Series(Base):
     def file_title(self) -> str:
         return self.library_title or self.title
 
+    @property
+    def in_latest(self) -> bool:
+        """Added from the sites' latest releases and kept in that folder (4.4.0)."""
+        return (self.folder or "").startswith("@latest/")
+
 
 class SeriesExtra(Base):
     """Artwork, cast, tags and chapter names from AniList and MangaDex (see :mod:`manhuascraper.extras`).
@@ -344,6 +349,50 @@ class ImportListItem(Base):
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     import_list: Mapped[ImportList] = relationship(back_populates="items")
+
+
+class LatestState(str, enum.Enum):
+    ADDED = "added"  # added to the latest releases folder
+    EXISTING = "existing"  # already in the library (or the latest folder) under another site
+    UNMATCHED = "unmatched"  # not found on a metadata indexer: not downloaded; looked up again later
+    SKIPPED = "skipped"  # bulk upload, novel, raw ...: see ``note``
+    FAILED = "failed"  # an error; tried again at the next check
+
+
+class LatestFeed(Base):
+    """One site's latest-updates feed: when it was read and how that went (4.4.0)."""
+
+    __tablename__ = "latest_feeds"
+
+    source: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: Newest update seen; the next read starts a little before it.
+    checked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_count: Mapped[int | None] = mapped_column(Integer)
+
+
+class LatestSeries(Base):
+    """A series one site's latest-updates feed listed, and what was done with it (4.4.0)."""
+
+    __tablename__ = "latest_series"
+    __table_args__ = (UniqueConstraint("source", "source_series_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(64))
+    source_series_id: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str] = mapped_column(String(500))
+    url: Mapped[str | None] = mapped_column(String(1000))
+    cover_url: Mapped[str | None] = mapped_column(String(1000))
+    state: Mapped[LatestState] = mapped_column(Enum(LatestState), index=True)
+    series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id", ondelete="SET NULL"), index=True)
+    note: Mapped[str | None] = mapped_column(Text)
+    #: Highest chapter number the feed showed, so feeds without dates tell new chapters from seen ones.
+    max_number: Mapped[float | None] = mapped_column(Float)
+    adult: Mapped[bool | None] = mapped_column(Boolean)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 #: Bumped whenever existing tables change; see :mod:`manhuascraper.migrations`.

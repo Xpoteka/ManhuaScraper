@@ -280,6 +280,7 @@ const routes = [
   [/^\/settings\/security$/, securityPage, "security"],
   [/^\/settings\/lists$/, importListsPage, "lists"],
   [/^\/settings\/lists\/(\d+)$/, importListPage, "lists"],
+  [/^\/latest$/, latestPage, "latest"],
   [/^\/system$/, systemPage, "system"],
   [/^\/statistics$/, () => statsPage(), "stats"],
   [/^\/logout$/, logOut, ""],
@@ -2097,6 +2098,117 @@ function listSyncLine(data, l) {
   if (s && s.list_id === l.id) return `<span class="pill queued">${s.step === "reading" ? "Reading the list…" : `Adding ${s.done + 1} of ${s.total}`}</span>`;
   if (l.last_error) return `<span class="err-text">${esc(l.last_error)}</span>`;
   return `<span class="muted small">${l.last_sync_at ? `Synced ${ago(l.last_sync_at)}` : l.enabled ? "Not synced yet" : "Off"}</span>`;
+}
+
+// ================================================================== latest releases (4.4.0)
+
+const LATEST_STATES = { added: "Added", existing: "In library", unmatched: "Not found", skipped: "Skipped", failed: "Failed" };
+const LATEST_PILL = { added: "ok", existing: "source", unmatched: "warning", skipped: "skipped", failed: "failed" };
+
+async function latestPage() {
+  const hash = location.hash;
+  let state = "", shown = 50, dirty = false;
+  view.innerHTML = `
+    <div class="toolbar"><button class="tbtn" id="lrSave" disabled>${icon("save")}Save Changes</button><button class="tbtn" id="lrRun">${icon("refresh")}Check Now</button></div>
+    <div class="page page-narrow" id="lr"><div class="card"><div class="card-body"><span class="spinner"></span></div></div></div>`;
+  const row = (name, ctl, help = "") => `<div class="setting"><div class="name">${name}</div><div class="ctl">${ctl}</div>${help ? `<div class="help">${help}</div>` : ""}</div>`;
+
+  const drawItems = async () => {
+    const box = $("#lrItems");
+    if (!box) return;
+    const data = await api(`/latest/items?limit=${shown}${state ? `&state=${state}` : ""}`);
+    if (location.hash !== hash) return;
+    box.innerHTML = data.items.length ? `<div class="table-wrap" style="border:0;border-radius:0"><table class="list">
+        <thead><tr><th>Series</th><th class="hide-sm">Site</th><th>Result</th><th class="hide-sm">Seen</th></tr></thead><tbody>
+        ${data.items.map(x => `<tr>
+          <td>${x.series_id ? `<a href="#/series/${x.series_id}">${esc(x.title)}</a>` : x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}${x.adult ? ` <span class="pill plain skipped">18+</span>` : ""}
+            ${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ""}</td>
+          <td class="hide-sm">${esc(x.source_name)}</td>
+          <td><span class="pill ${LATEST_PILL[x.state] || ""}">${esc(LATEST_STATES[x.state] || x.state)}</span></td>
+          <td class="hide-sm muted">${ago(x.last_seen_at)}</td></tr>`).join("")}</tbody></table></div>
+        ${data.total > data.items.length ? `<div class="card-body"><button class="btn ghost small" id="lrMore">Show more (${data.total - data.items.length} left)</button></div>` : ""}`
+      : `<div class="card-body muted">Nothing here yet.</div>`;
+    if ($("#lrMore")) $("#lrMore").onclick = () => { shown += 100; drawItems(); };
+  };
+
+  const draw = async () => {
+    const [st, s] = await Promise.all([api("/latest"), api("/settings")]);
+    if (location.hash !== hash) return;
+    const c = st.counts || {}, kinds = new Set(s.latest_kinds || []), skip = new Set(s.latest_skip_sources || []);
+    const free = st.free_bytes != null ? `${fmtBytes(st.free_bytes)} free` : "";
+    const reading = st.running ? (st.sites.find(x => x.key === st.current) || {}).name : null;
+    const scroll = window.scrollY;
+    $("#lr").innerHTML = `
+      <p class="muted" style="margin-top:0">Downloads every new chapter your sites publish, not only those of your library. Each site's latest-updates page is read on a schedule;
+        a series new to you is matched on the metadata index and added to its own folder, monitored for new chapters only. Raws, machine translations, novels and whole series uploaded at once are left out, and every chapter is downloaded once, from the best site.</p>
+      ${st.folder ? "" : `<div class="card"><div class="card-body warn-text">No latest releases folder yet. Add a second folder to the app (for example <code>/latest</code>) and set <code>MANHUASCRAPER_LATEST</code> to it; see <a href="https://github.com/Xpoteka/ManhuaScraper/blob/main/docs/latest-releases.md" target="_blank" rel="noopener">the guide</a>.</div></div>`}
+      ${st.paused ? `<div class="card"><div class="card-body warn-text">${esc(st.paused)}</div></div>` : ""}
+      <form id="lrForm">
+      <div class="card"><div class="card-head"><h3>Latest releases</h3>${st.running ? `<span class="pill queued">Reading ${esc(reading || "")}</span>` : ""}</div><div class="card-body">
+        ${row("Download the latest releases", `<label class="switch"><input type="checkbox" name="latest_enabled" ${s.latest_enabled ? "checked" : ""} ${st.folder ? "" : "disabled"}><span></span></label>`,
+          st.folder ? `Into <code>${esc(st.folder)}</code>${free ? ` (${free})` : ""}. Add this folder to your reader app as a separate library.` : "Needs the folder above.")}
+        ${row("Read the sites every", `<input class="input" type="number" name="latest_interval_minutes" min="15" value="${s.latest_interval_minutes}" style="width:110px"> <span class="muted">minutes</span>`,
+          `Last read ${st.last_run ? ago(st.last_run) : "not yet"}${st.next_run ? `, next ${ago(st.next_run)}` : ""}.`)}
+        ${row("Stop adding below", `<input class="input" type="number" name="latest_min_free_gb" min="0" value="${s.latest_min_free_gb}" style="width:110px"> <span class="muted">GB free</span>`,
+          "Nothing new is added while the folder's disk has less free space than this. Chapters already queued still download.")}
+        ${row("Bulk uploads", `<input class="input" type="number" name="latest_bulk_limit" min="1" max="100" value="${s.latest_bulk_limit}" style="width:110px"> <span class="muted">chapters</span>`,
+          "A series new to you with more new chapters than this in one read is a site uploading its back catalogue: it is added only once it gets a normal new chapter.")}
+        ${showAdult ? row("Include 18+", `<label class="switch"><input type="checkbox" name="latest_include_adult" ${s.latest_include_adult ? "checked" : ""}><span></span></label>`, "18+ series and the 18+ sites' feeds.") : ""}
+        ${row("Types", `<div class="check-chips">${Object.entries(KIND_NAMES).map(([k, n]) => `<label><input type="checkbox" data-kind="${k}" ${kinds.has(k) ? "checked" : ""}><span>${esc(n)}</span></label>`).join("")}</div>`,
+          "Leave all unticked to add every type.")}
+      </div></div>
+      <div class="card"><div class="card-head"><h3>Sites</h3><span class="muted small">${st.sites_without_feed.length ? `No feed: ${st.sites_without_feed.map(esc).join(", ")}` : ""}</span></div>
+        <div class="table-wrap" style="border:0;border-radius:0"><table class="list">
+          <thead><tr><th>Site</th><th>Follow</th><th class="hide-sm">Last read</th><th class="num">Series</th></tr></thead><tbody>
+          ${st.sites.map(x => `<tr><td>${esc(x.name)}${x.enabled ? "" : ` <span class="pill plain skipped">site off</span>`}${x.last_error ? `<div class="warn-text small">${esc(x.last_error)}</div>` : ""}</td>
+            <td><label class="switch"><input type="checkbox" data-site="${esc(x.key)}" ${skip.has(x.key) ? "" : "checked"}><span></span></label></td>
+            <td class="hide-sm muted">${x.last_run_at ? ago(x.last_run_at) : "not yet"}</td><td class="num">${x.last_count ?? ""}</td></tr>`).join("")}
+          </tbody></table></div></div>
+      </form>
+      <div class="card"><div class="card-head"><h3>Series from the feeds</h3><span class="muted small">${plural(st.series_in_folder, "series")} in the folder</span></div>
+        <div class="card-body"><div class="check-chips" id="lrStates">
+          <label><input type="radio" name="lrst" value="" ${state ? "" : "checked"}><span>All</span></label>
+          ${Object.entries(LATEST_STATES).map(([k, n]) => `<label><input type="radio" name="lrst" value="${k}" ${state === k ? "checked" : ""}><span>${n} ${c[k] || 0}</span></label>`).join("")}</div></div>
+        <div id="lrItems"></div></div>`;
+    window.scrollTo(0, scroll);
+    const form = $("#lrForm");
+    form.oninput = form.onchange = () => { dirty = true; $("#lrSave").disabled = false; };
+    $("#lrStates").onchange = e => {
+      state = e.target.value;
+      shown = 50;
+      drawItems();
+    };
+    await drawItems();
+  };
+
+  $("#lrSave").onclick = async () => {
+    const form = $("#lrForm");
+    const body = {
+      latest_enabled: form.latest_enabled.checked,
+      latest_interval_minutes: +form.latest_interval_minutes.value,
+      latest_min_free_gb: +form.latest_min_free_gb.value,
+      latest_bulk_limit: +form.latest_bulk_limit.value,
+      latest_kinds: $$("[data-kind]", form).filter(x => x.checked).map(x => x.dataset.kind),
+      latest_skip_sources: $$("[data-site]", form).filter(x => !x.checked).map(x => x.dataset.site),
+    };
+    if (form.latest_include_adult) body.latest_include_adult = form.latest_include_adult.checked;
+    try {
+      await api("/settings", { method: "PUT", body });
+      toast("Saved", "success");
+      dirty = false;
+      $("#lrSave").disabled = true;
+      draw();
+    } catch (e) { toast(e.message, "error"); }
+  };
+  $("#lrRun").onclick = async () => {
+    try {
+      const r = await api("/latest/run", { method: "POST", body: {} });
+      toast(r.started ? "Reading the sites' latest releases now" : "Already reading them");
+      setTimeout(draw, 1500);
+    } catch (e) { toast(e.message, "error"); }
+  };
+  await draw();
+  every(10000, () => location.hash === hash && !dirty && !document.querySelector(".modal") && draw());
 }
 
 async function importListsPage() {

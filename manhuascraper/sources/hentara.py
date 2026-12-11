@@ -24,6 +24,7 @@ from typing import Any
 
 from . import register
 from .base import (
+    LatestUpdate,
     ChapterInfo,
     PageInfo,
     SeriesDetails,
@@ -174,6 +175,30 @@ class Hentara(Source):
         return [PageInfo(index=i, url=p["image_url"], headers=headers) for i, p in enumerate(items)]
 
     # -- links -------------------------------------------------------------
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        """The series list carries each series' latest episode and its date."""
+        return self.parse_latest(self.index(), since)
+
+    def parse_latest(self, comics: list[dict[str, Any]], since: datetime) -> list[LatestUpdate]:
+        out = []
+        for c in comics:
+            when = parse_date(c.get("latest_episode_date"))
+            if not c.get("slug") or not c.get("title") or when is None or when < since:
+                continue
+            try:
+                numbers = [float(c["latest_episode"])] if c.get("latest_episode") is not None else []
+            except (TypeError, ValueError):
+                numbers = []
+            out.append(LatestUpdate(source=self.key, series_id=c["slug"], title=c["title"].strip(), numbers=numbers,
+                                    updated_at=when, url=f"{BASE_URL}/manhwa/{c['slug']}",
+                                    cover_url=c.get("thumbnail_url"), adult=True, kind="manhwa"))
+        out.sort(key=lambda u: u.updated_at, reverse=True)
+        return out
 
     def series_id_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlparse(url)

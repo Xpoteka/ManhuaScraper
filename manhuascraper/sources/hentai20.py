@@ -22,6 +22,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from . import register
 from .base import (
+    LatestUpdate,
     ChapterInfo,
     PageInfo,
     SeriesDetails,
@@ -172,6 +173,37 @@ class Hentai20(Source):
         return [PageInfo(index=i, url=u, headers=headers) for i, u in enumerate(dict.fromkeys(urls))]
 
     # -- links -------------------------------------------------------------
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+    #: The update list shows no dates: each check reads this many pages (20 series each).
+    latest_pages = 2
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        out: dict[str, LatestUpdate] = {}
+        for page in range(1, min(max_pages, self.latest_pages) + 1):
+            found = self.parse_latest(self._get("/manga/", order="update", **({"page": page} if page > 1 else {})))
+            for up in found:
+                out.setdefault(up.series_id, up)
+            if not found:
+                break
+        return list(out.values())
+
+    def parse_latest(self, html: str) -> list[LatestUpdate]:
+        out = []
+        for a in HTMLParser(html).css(".listupd .bs .bsx a[href]"):
+            slug = self.series_id_from_url(a.attrs["href"])
+            title = _text(a.css_first(".tt")) or (a.attrs.get("title") or "").strip()
+            if not slug or not title or is_raw(title, slug):
+                continue
+            n = chapter_number(_text(a.css_first(".epxs")))
+            img = a.css_first("img")
+            cover = img.attrs.get("src") if img is not None else None
+            out.append(LatestUpdate(source=self.key, series_id=slug, title=title, numbers=[n] if n is not None else [],
+                                    url=f"{BASE_URL}/manga/{slug}/", adult=True,
+                                    cover_url=_THUMB_SIZE.sub("", cover) if cover else None))
+        return out
 
     def series_id_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlparse(url)

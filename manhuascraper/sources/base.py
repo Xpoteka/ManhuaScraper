@@ -97,6 +97,34 @@ class SeriesDetails:
 
 
 @dataclass
+class LatestUpdate:
+    """One series on a site's latest-updates page, with the chapters it shows as new (4.4.0).
+
+    ``numbers`` may be empty when the feed only says "updated" (WEBTOON, Asura): the
+    series' own chapter list then tells which chapters came out since.
+    """
+
+    source: str
+    series_id: str
+    title: str
+    numbers: list[float] = field(default_factory=list)
+    #: When the newest of those chapters came out, when the feed says.
+    updated_at: datetime | None = None
+    alt_titles: list[str] = field(default_factory=list)
+    url: str | None = None
+    cover_url: str | None = None
+    #: 18+ according to the site (None: the site does not say).
+    adult: bool | None = None
+    #: Untranslated uploads and machine translations are never downloaded.
+    raw: bool = False
+    machine_translated: bool = False
+    #: "manga", "manhwa" or "manhua", when the site says.
+    kind: str | None = None
+    #: Ids the site knows on metadata indexers, e.g. ``{"mangadex": "...", "mangaupdates": "..."}``.
+    ids: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class TileLayout:
     """Some sites scramble images into tiles. ``order[i]`` is where source tile i goes."""
 
@@ -212,6 +240,17 @@ class Source(abc.ABC):
         if not series_id or not m:
             return None
         return series_id, float(m.group(1))
+
+    #: The site has a latest-updates page or API that :meth:`latest` reads (4.4.0).
+    has_latest: bool = False
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        """Series updated since ``since``, newest first, from the site's latest-updates page or API.
+
+        Feeds that carry no dates (MangaHub, Hentai20) return the first few pages; the caller
+        tells new chapters from ones it saw before.
+        """
+        raise NotImplementedError(f"{self.name} has no latest-updates feed")
 
     def get_chapters(self, series_id: str) -> list[ChapterInfo]:
         return self.get_series(series_id).chapters
