@@ -11,7 +11,7 @@ from pathlib import Path
 #: Stored paths of series in the latest releases folder start with this (4.4.0).
 LATEST_PREFIX = "@latest/"
 
-#: Stored paths in an extra root folder (4.7.0) start with ``@root<id>/``; the library itself has none.
+#: Stored paths in an extra root folder (4.8.0) start with ``@root<id>/``; the library itself has none.
 _ROOT_RE = re.compile(r"^@root(\d+)/")
 
 
@@ -54,7 +54,7 @@ class Settings:
     #: Second folder for series added from the sites' latest releases (4.4.0), so they stay apart
     #: from the library; a reader app can show it as its own library. None: that feature is off.
     latest_dir: Path | None = None
-    #: More folders series can be kept in, by id (4.7.0, Settings › Root folders). Kept in
+    #: More folders series can be kept in, by id (4.8.0, Settings › Root folders). Kept in
     #: settings.json and filled in by the Library; this dict is shared with the downloader.
     extra_roots: dict[int, Path] = field(default_factory=dict)
 

@@ -33,7 +33,7 @@ You can turn monitoring on or off later on the series page.
 
 ## The queue
 
-One chapter downloads at a time, oldest queued first. Every page is fetched, checked to really be an image (not a Cloudflare or error page), and written into a CBZ. The CBZ is first written to a temporary `.part` file and only renamed when complete, so a crash never leaves a broken chapter behind.
+One chapter downloads at a time, newest release first (chapters without a release date after those with one), so new chapters are readable even behind a big backlog. Every page is fetched, checked to really be an image (not a Cloudflare or error page), and written into a CBZ. The CBZ is first written to a temporary `.part` file and only renamed when complete, so a crash never leaves a broken chapter behind.
 
 If a download fails it is retried later (after 5, then 10 minutes by default), up to the number of attempts in [Settings](configuration.md#settings-in-the-web-ui). After the last attempt it is marked `failed` and shows up in the queue's failed list and in History.
 

@@ -40,6 +40,7 @@ from . import chaptercheck, indexers, sidecar, sources, stats, webhook
 from . import folders as folder_picker
 from .config import LATEST_PREFIX, Settings, root_of, root_prefix
 from .db import (
+    queue_order,
     Chapter,
     ChapterRelease,
     DownloadState,
@@ -132,7 +133,7 @@ class AppSettings:
     latest_into_library: bool = False
     #: Add nothing while the latest folder's disk has less free space than this.
     latest_min_free_gb: int = 2000
-    #: More folders series can be kept in (4.7.0), like Sonarr's root folders: ``[{"id": 1, "path": "/manga2"}]``.
+    #: More folders series can be kept in (4.8.0), like Sonarr's root folders: ``[{"id": 1, "path": "/manga2"}]``.
     #: The library (MANHUASCRAPER_LIBRARY) is always one, with id 0. Managed in Settings › Root folders.
     root_folders: list[dict] = field(default_factory=list)
     #: Where new series go: 0 for the library, else a root folder's id.
@@ -1355,7 +1356,7 @@ class Library:
             )).all()
         return self.set_chapters_state(list(ids), True)
 
-    # ------------------------------------------------------------ root folders (4.7.0)
+    # ------------------------------------------------------------ root folders (4.8.0)
 
     def _sync_roots(self) -> None:
         """Fill ``settings.extra_roots`` (shared with the downloader) from settings.json."""
@@ -1568,7 +1569,7 @@ class Library:
     def _claim(self, ready_only: bool = True, respect_limits: bool = True):
         """Mark the next queued chapter as downloading and return it.
 
-        Picks the oldest queued chapter whose first site has a free download
+        Picks the newest released queued chapter whose first site has a free download
         slot, so one busy site never holds up the others.
         """
         with self._claim_lock:
@@ -1576,7 +1577,7 @@ class Library:
             with self.Session() as session:
                 q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source).join(Series)
                      .where(Chapter.state == DownloadState.QUEUED)
-                     .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number).limit(2000))
+                     .order_by(*queue_order()).limit(2000))
                 if ready_only:
                     q = q.where(or_(Chapter.retry_at.is_(None), Chapter.retry_at <= utcnow()))
                 rows = session.execute(q).all()

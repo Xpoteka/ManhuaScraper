@@ -1,4 +1,4 @@
-"""Root folders (4.7.0): more folders to download into, managed in Settings, picked per series."""
+"""Root folders (4.8.0): more folders to download into, managed in Settings, picked per series."""
 
 from __future__ import annotations
 

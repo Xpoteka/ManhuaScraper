@@ -135,17 +135,30 @@ def test_queue_missing_skips_locked_and_downloaded(library):
     assert library.queue_missing(sid) == 2  # chapters 2 and 3
 
 
-def test_queue_runs_oldest_first(library):
+def test_queue_runs_newest_release_first(library):
+    """Even behind a big backlog, the newest releases download first (4.7.0)."""
     sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     ids = {n: c.id for n, c in chapters(library, sid).items()}
-    for n in (3.0, 1.0, 2.0):
+    now = utcnow()
+    with library.Session.begin() as s:
+        s.get(Chapter, ids[1.0]).published_at = now - timedelta(days=30)
+        s.get(Chapter, ids[2.0]).published_at = now - timedelta(days=1)
+        s.get(Chapter, ids[3.0]).published_at = None  # no date: after the dated ones
+    for n in (2.0, 3.0, 1.0):
         library.set_chapters_state([ids[n]], True)
     order = []
     run = library._run_download
     library._run_download = lambda ch, *rest: (order.append(ch.number), run(ch, *rest))
     while library.process_one():
         pass
-    assert order == [3.0, 1.0, 2.0]
+    assert order == [2.0, 1.0, 3.0]
+
+
+def test_without_dates_the_newest_chapter_goes_first(library):
+    sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
+    chs = chapters(library, sid)
+    library.set_chapters_state([chs[n].id for n in (1.0, 2.0, 3.0)], True)  # a whole backlog at once
+    assert library._claim()[0].number == 3.0
 
 
 def test_download_records_file_and_event(library):
@@ -184,9 +197,12 @@ def test_failed_download_is_retried_later_then_marked_failed(library):
 
 
 def test_a_retry_keeps_its_place_in_the_queue(library):
-    """A chapter that failed once must not wait behind everything queued after it."""
+    """A chapter that failed once must not wait behind older releases queued after it."""
     sid = library.add_series(source="demo", series_id="tower", monitor=MonitorMode.NONE)
     chs = chapters(library, sid)
+    with library.Session.begin() as s:
+        for n, days in ((1.0, 1), (2.0, 5), (3.0, 9)):
+            s.get(Chapter, chs[n].id).published_at = utcnow() - timedelta(days=days)
     library.source("demo").http.fail_urls.add("https://demo.example/1/0.png")
     library.set_chapters_state([chs[1.0].id], True)
     assert library.process_one()  # fails, waits for a retry

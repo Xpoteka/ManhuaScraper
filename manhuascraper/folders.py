@@ -1,4 +1,4 @@
-"""Root folders an admin picks in Settings (4.7.0): the folders mounted into the container.
+"""Root folders an admin picks in Settings (4.8.0): the folders mounted into the container.
 
 In Docker, ManhuaScraper only sees the folders mounted into its container, so the folder browser
 behind **Settings › Root folders** starts at those mounts (read from ``/proc/self/mountinfo``:

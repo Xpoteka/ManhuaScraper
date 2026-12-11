@@ -922,7 +922,7 @@ table.list.items .poster-cell > span { min-width: 0; overflow: hidden; }
   .cf-cond .cf-btns { grid-column: 1 / -1; justify-content: flex-end; }
 }
 
-/* Root folders (4.7.0): the folder browser */
+/* Root folders (4.8.0): the folder browser */
 .folder-browser { border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
 .folder-browser .fb-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); min-height: 40px; }
 .folder-browser .fb-head code { overflow-wrap: anywhere; }

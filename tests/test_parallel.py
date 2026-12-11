@@ -89,7 +89,8 @@ def test_pages_limit_of_one_fetches_one_after_another(library):
 def test_a_busy_site_does_not_hold_up_the_others(library, second_site):
     library.save_app_settings(download_limits={"demo": {"chapters": 1}})
     sid = library.add_series("1", MonitorMode.NONE)
-    queue(library, sid, [1.0, 2.0, 3.0, 4.0])  # 1-3 come from demo first, 4 only from demo2
+    queue(library, sid, [4.0, 3.0, 2.0, 1.0])  # 1-3 come from demo first, 4 only from demo2
+    # (no release dates here: the newest queued goes first, so the queue runs 1, 2, 3, 4)
 
     first = library._claim()
     second = library._claim()

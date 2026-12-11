@@ -18,7 +18,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from . import __version__, auth as authmod, filters, forecast, indexers, latest, lists, extras, sources, stats, thumbs, webhook
 from .auth import Auth, AuthError
 from .config import root_of
-from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, LatestState, Series, SeriesExtra, SeriesSource
+from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, LatestState, Series, SeriesExtra, SeriesSource, queue_order
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .librarylist import LibraryList, Payload, series_item
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
@@ -181,7 +181,7 @@ class AddSeries(BaseModel):
     source: str | None = None
     series_id: str | None = None
     monitor: str = MonitorMode.ALL
-    #: The root folder it goes to (4.7.0): 0 the library, else a root folder's id. Default: Settings' default.
+    #: The root folder it goes to (4.8.0): 0 the library, else a root folder's id. Default: Settings' default.
     root_folder: int | None = None
 
 
@@ -803,7 +803,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     @app.put("/api/series/{series_id}/root-folder")
     def move_series_root(series_id: int, body: RootFolderPick):
-        """Move the series' folder into another root folder (4.7.0); its files move with it."""
+        """Move the series' folder into another root folder (4.8.0); its files move with it."""
         with lib.Session() as session:
             s = session.get(Series, series_id)
             if s is None:
@@ -952,7 +952,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             rows = session.execute(
                 select(Chapter, Series.title).join(Series)
                 .where(Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING]), *_visible())
-                .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number).limit(500)
+                .order_by(*queue_order()).limit(500)
             ).all()
             total = session.scalar(select(func.count()).select_from(Chapter).join(Series).where(
                 Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING]), *_visible()))
@@ -1023,7 +1023,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         return [p.__dict__ for p in sorted(list(lib.active.values()), key=lambda p: p.started_at)
                 if p.series_id not in hidden]
 
-    # ---------------------------------------------------------------- root folders (4.7.0)
+    # ---------------------------------------------------------------- root folders (4.8.0)
 
     @app.get("/api/rootfolders")
     def get_root_folders():

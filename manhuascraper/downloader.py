@@ -121,7 +121,7 @@ class Downloader:
                  extra_roots: dict[int, Path] | None = None) -> None:
         self.library_dir = Path(library_dir)
         self.latest_dir = Path(latest_dir) if latest_dir is not None else None
-        #: The root folders (4.7.0): the Library's own dict, so changes in Settings apply at once.
+        #: The root folders (4.8.0): the Library's own dict, so changes in Settings apply at once.
         self.extra_roots = extra_roots if extra_roots is not None else {}
 
     def series_dir(self, series: Series) -> Path:

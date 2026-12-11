@@ -179,6 +179,12 @@ class SeriesSource(Base):
     series: Mapped[Series] = relationship(back_populates="links")
 
 
+def queue_order():
+    """The download queue's order: newest release first, so new chapters are readable even behind a
+    big backlog (4.7.0). Chapters without a release date come after those with one, newest queued first."""
+    return (Chapter.published_at.desc().nulls_last(), Chapter.queued_at.desc(), Chapter.number.desc(), Chapter.id)
+
+
 class Chapter(Base):
     """One chapter of a series, whatever site it comes from."""
 
@@ -188,6 +194,8 @@ class Chapter(Base):
         # The download queue in its order (4.2.0): the worker reads the head of it for every chapter it
         # starts, which meant sorting the whole queue each time.
         Index("ix_chapters_queue", "state", "queued_at", "series_id", "number"),
+        # The download queue goes newest release first (4.7.0).
+        Index("ix_chapters_newest", "state", "published_at", "number"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

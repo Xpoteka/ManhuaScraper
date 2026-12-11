@@ -1003,7 +1003,7 @@ function renderResults() {
   $$("[data-add]", box).forEach(b => b.onclick = () => addDialog(addState.results[+b.dataset.add]));
 }
 
-/** The library and the root folders (4.7.0), for the Add dialog and a series' Move. */
+/** The library and the root folders (4.8.0), for the Add dialog and a series' Move. */
 const rootName = f => f.main ? `${f.path} (library)` : f.path;
 const rootRadios = (roots, picked) => `<div class="radio-cards" id="rootPick">${roots.map(f => `<label><input type="radio" name="root" value="${f.id}" ${f.id === picked ? "checked" : ""} ${f.writable ? "" : "disabled"}>
   <span><b>${esc(rootName(f))}</b><small>${f.writable ? `${f.free_bytes != null ? `${fmtBytes(f.free_bytes)} free · ` : ""}${f.series} series` : "Can't write here: not mounted, or read only"}</small></span></label>`).join("")}</div>`;
@@ -1852,7 +1852,7 @@ async function wantedPage(kind, page = 1) {
 
 // ================================================================== settings
 
-/** Move a series' folder to another root folder (4.7.0): its chapter files, cover and manhua.json go along. */
+/** Move a series' folder to another root folder (4.8.0): its chapter files, cover and manhua.json go along. */
 async function moveDialog(s, done) {
   let roots;
   try { roots = await api("/rootfolders"); } catch (err) { toast(err.message, "error"); return; }
@@ -1887,7 +1887,7 @@ async function moveDialog(s, done) {
   });
 }
 
-/** Pick a folder ManhuaScraper can see (4.7.0): starts at the folders mounted into the container. */
+/** Pick a folder ManhuaScraper can see (4.8.0): starts at the folders mounted into the container. */
 function folderBrowser(onPick) {
   let at = null;
   modal({
@@ -1937,7 +1937,7 @@ function folderBrowser(onPick) {
   });
 }
 
-/** Settings › Root folders (4.7.0): the library and more folders to download into. */
+/** Settings › Root folders (4.8.0): the library and more folders to download into. */
 async function drawRootFolders() {
   const card = $("#rootFolders");
   if (!card) return;
