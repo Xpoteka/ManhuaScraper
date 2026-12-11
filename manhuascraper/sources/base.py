@@ -177,10 +177,11 @@ class Source(abc.ABC):
     #: Download defaults (the user can change them in Settings): chapters
     #: downloaded at the same time, page images fetched at the same time per
     #: chapter, and page images per second in total. Images usually come from
-    #: a CDN, which takes far more traffic than the site itself.
-    download_chapters: int = 3
-    download_pages: int = 4
-    image_rate_limit: float = 10.0
+    #: a CDN, which takes far more traffic than the site itself. Raised in 4.9.0 from 3, 4 and 10:
+    #: big libraries outgrew them, and a site that answers "too many requests" still slows us down.
+    download_chapters: int = 5
+    download_pages: int = 6
+    image_rate_limit: float = 20.0
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self._own_http = http is None

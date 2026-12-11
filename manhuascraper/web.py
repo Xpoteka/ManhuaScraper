@@ -290,6 +290,8 @@ class SettingsIn(BaseModel):
     latest_backfill: bool | None = None
     latest_into_library: bool | None = None
     latest_min_free_gb: int | None = None
+    use_free_sites: bool | None = None
+    one_site_per_series: bool | None = None
 
 
 class LatestRun(BaseModel):

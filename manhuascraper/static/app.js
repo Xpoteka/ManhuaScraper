@@ -2010,6 +2010,8 @@ async function settingsPage() {
       <div class="card"><div class="card-head"><h3>Downloads</h3></div><div class="card-body">
         ${row("Retry failed downloads", `<label class="switch"><input type="checkbox" name="retry_failed" ${s.retry_failed ? "checked" : ""}><span></span></label>`, "Put a chapter back in the queue when a page fails to download.")}
         ${row("Attempts per chapter", `<input class="input" type="number" name="max_retries" min="1" max="10" value="${s.max_retries}" style="width:110px">`, "After this many failed attempts the chapter is marked failed.")}
+        ${row("Use other sites when one is busy", `<label class="switch"><input type="checkbox" name="use_free_sites" ${s.use_free_sites !== false ? "checked" : ""}><span></span></label>`, "When the first site of a chapter has no free download slot, download it from the next site that has it. Chapters you pinned to a site always wait for that site.")}
+        ${row("Keep each series on one site", `<label class="switch"><input type="checkbox" name="one_site_per_series" ${s.one_site_per_series !== false ? "checked" : ""}><span></span></label>`, "Download every chapter of a series from the site it was downloaded from so far, so it reads the same throughout. Different series still download from different sites at the same time. A chapter that site doesn't have comes from another one.")}
       </div></div>
       <div class="card"><div class="card-head"><h3>Download speed</h3><span class="muted small">Per site</span></div>
         <div class="table-wrap" style="border:0;border-radius:0"><table class="list limits">
@@ -2074,7 +2076,7 @@ async function settingsPage() {
   $("#save").onclick = async () => {
     try {
       await api("/settings", { method: "PUT", body: {
-        check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value,
+        check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value, use_free_sites: form.use_free_sites.checked, one_site_per_series: form.one_site_per_series.checked,
         metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
         show_adult: form.show_adult.checked, extra_metadata: form.extra_metadata.checked,
         write_sidecars: form.write_sidecars.checked, webhook_url: form.webhook_url.value, webhook_secret: form.webhook_secret.value,

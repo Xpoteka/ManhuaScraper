@@ -100,8 +100,7 @@ def test_pool_runs_requests_at_the_same_time(monkeypatch):
     monkeypatch.setattr(c, "_new_session", lambda: made.append(1) or S([]))
     c.session.close()
     c.session = S([])
-    c._pool = http_mod.queue.LifoQueue()
-    c._pool.put(c.session)
+    c._idle = [c.session]
     c._sessions = [c.session]
     results = []
     threads = [threading.Thread(target=lambda i=i: results.append(c.get(f"https://x.example/{i}").text)) for i in range(3)]
@@ -173,3 +172,88 @@ def test_cookie_lookup_tolerates_duplicate_domains():
     assert c.cookie("mhub_access") in ("old", "new")
     assert c.cookie("missing") is None
     c.close()
+
+
+def test_downloads_go_ahead_of_other_requests_on_a_busy_site():
+    """4.9.0: a chapter's page list does not wait behind the library check on the same site."""
+    import threading
+    import time as real_time
+
+    from manhuascraper.sources.http import first_in_line
+
+    c = HttpClient(rate_limit=0)
+    order = []
+    started = threading.Event()
+    release = threading.Event()
+
+    class S(ScriptedSession):
+        def request(self, method, url, **kw):
+            if url.endswith("/hold"):
+                started.set()
+                release.wait(5)
+            order.append(url.rsplit("/", 1)[1])
+            return Resp(200, url)
+
+    c.session = S([])
+    c._idle = [c.session]
+    c._sessions = [c.session]
+
+    def check(name):
+        c.get(f"https://x.example/{name}")
+
+    def download():
+        with first_in_line():
+            c.get("https://x.example/pages")
+
+    holder = threading.Thread(target=check, args=("hold",))
+    holder.start()
+    started.wait(5)
+    waiting = [threading.Thread(target=check, args=(f"check{i}",)) for i in range(3)]
+    for t in waiting:
+        t.start()
+    real_time.sleep(0.1)
+    urgent = threading.Thread(target=download)
+    urgent.start()
+    real_time.sleep(0.1)
+    release.set()
+    for t in [holder, *waiting, urgent]:
+        t.join(5)
+    assert order[0] == "hold" and order[1] == "pages"
+    assert sorted(order[2:]) == ["check0", "check1", "check2"]
+
+
+
+def test_sessions_keep_one_curl_handle_whatever_thread_uses_them():
+    """4.9.0: a handle per thread per session ran the app out of open files."""
+    c = HttpClient(rate_limit=0, pool_size=2)
+    assert c.session._use_thread_local_curl is False
+    c.close()
+
+
+def test_open_files_limit_is_raised(monkeypatch):
+    resource = pytest.importorskip("resource")
+    from manhuascraper import service
+
+    calls = []
+    monkeypatch.setattr(resource, "getrlimit", lambda what: (1024, 1048576))
+    monkeypatch.setattr(resource, "setrlimit", lambda what, lim: calls.append(lim))
+    service._raise_open_files_limit()
+    assert calls == [(65536, 1048576)]
+
+
+def test_closing_waits_for_a_busy_session():
+    """A session in use is closed when its request ends, not under it (curl would crash)."""
+    c = HttpClient(rate_limit=0)
+    closed = []
+
+    class S(ScriptedSession):
+        def close(self):
+            closed.append(self)
+
+    c.session = S([Resp(200, "ok")])
+    c._idle = [c.session]
+    c._sessions = [c.session]
+    with c._borrowed() as s:
+        c.close()
+        assert closed == []
+    assert closed == [s]

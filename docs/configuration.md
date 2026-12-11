@@ -40,6 +40,8 @@ API: `GET/POST /api/rootfolders`, `DELETE /api/rootfolders/{id}`, `PUT /api/root
 | `metadata_refresh_hours` | `24` | How often metadata is re-read from MangaUpdates, and how often a series is searched again on sites where it was not found. |
 | `fallback_indexers` | `["mangadex", "pornhwadb"]` | Indexers tried for series MangaUpdates does not list (Settings, *Also look on MangaDex* and *Also look on PornhwaDB*). `[]` turns the fallback off. PornhwaDB is only asked about 18+ series, and only once it has a key. An install from before 4.3.0 keeps its list: saving a first PornhwaDB key adds it. |
 | `indexer_api_keys` | `{}` | API keys of the indexers that need one: `{"pornhwadb": "pwdb_..."}`. Write-only through the API: `GET /api/settings` never returns it. |
+| `use_free_sites` | `true` | Start a chapter from the next site that has it when its first site is busy (4.9.0). |
+| `one_site_per_series` | `true` | Download every chapter of a series from the site it was downloaded from so far; other series use other sites at the same time (4.9.0). |
 | `download_limits` | each site's defaults | Per site download speed (Settings, *Download speed*). See [Download speed](#download-speed). |
 | `latest_enabled`, `latest_interval_minutes`, `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_backfill`, `latest_into_library`, `latest_min_free_gb` | off, `60`, `[]`, on, `[]` (all), `5`, off, off, `2000` | Latest releases; see [Latest releases](latest-releases.md). |
 | `import_lists_interval_hours` | `6` | How often every import list is read again for new series. Minimum 1. See [Import lists](import-lists.md). |
@@ -57,7 +59,7 @@ API: `GET/POST /api/rootfolders`, `DELETE /api/rootfolders/{id}`, `PUT /api/root
   "metadata_refresh_hours": 24,
   "fallback_indexers": ["mangadex", "pornhwadb"],
   "indexer_api_keys": {"pornhwadb": "pwdb_..."},
-  "download_limits": {"mangahub": {"chapters": 3, "pages": 4, "images_per_second": 10}},
+  "download_limits": {"mangahub": {"pages": 8}},
   "import_lists_interval_hours": 6,
   "show_adult": true
 }
@@ -79,9 +81,13 @@ Every site has three download limits, set in **Settings > Download speed**:
 
 | Limit | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| Chapters at once | 3 | 1 to 10 | Chapters downloading from this site at the same time. |
-| Pages at once | 4 | 1 to 16 | Page images fetched at the same time within one chapter. |
-| Images per second | 10 | 0.5 to 50 | Page images per second from this site, all chapters together. |
+| Chapters at once | 5 | 1 to 10 | Chapters downloading from this site at the same time. |
+| Pages at once | 6 | 1 to 16 | Page images fetched at the same time within one chapter. |
+| Images per second | 20 | 0.5 to 50 | Page images per second from this site, all chapters together. |
+
+MangaDex, WEBTOON and Manhwa18.com have lower defaults of their own. Only limits that differ from a site's defaults are saved, so better defaults in a later version still apply.
+
+When a chapter's first site has no free slot, it starts from the next site that has it and a free slot (**Settings > Downloads > Use other sites when one is busy**, `use_free_sites`, on by default). Chapters pinned to a site wait for that site. With **Keep each series on one site** (`one_site_per_series`, on by default) a series waits for its own site (the one most of its chapters came from), so only different series spread over the free sites. A download's page list goes ahead of the library check and the feeds on the same site.
 
 *Images per second* is the real limit on how hard a site is hit; the other two only help reach it (with slow image servers, more at once keeps the rate up). Each site also has a small connection pool (chapters × pages), so connections are kept alive and reused.
 
