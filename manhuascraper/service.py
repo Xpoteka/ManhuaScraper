@@ -133,11 +133,16 @@ class AppSettings:
     latest_into_library: bool = False
     #: Add nothing while the latest folder's disk has less free space than this.
     latest_min_free_gb: int = 2000
+    #: When a chapter's first site has no free download slot, start it from the next site that has it
+    #: and a free slot (4.9.0). Chapters pinned to a site still wait for that site.
+    use_free_sites: bool = True
     #: More folders series can be kept in (4.8.0), like Sonarr's root folders: ``[{"id": 1, "path": "/manga2"}]``.
     #: The library (MANHUASCRAPER_LIBRARY) is always one, with id 0. Managed in Settings › Root folders.
     root_folders: list[dict] = field(default_factory=list)
     #: Where new series go: 0 for the library, else a root folder's id.
     default_root: int = 0
+    #: 1 once the download limits saved by older versions were brought up to 4.9.0's defaults.
+    limits_version: int = 0
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -168,7 +173,7 @@ LIMIT_RANGES = {"chapters": (1, 10), "pages": (1, 16), "images_per_second": (0.5
 #: Series of the latest releases folder are checked by the normal monitor only this often (feeds do the rest).
 LATEST_RECHECK_DAYS = 7
 #: Never run more download threads than this, whatever the settings add up to.
-MAX_WORKERS = 32
+MAX_WORKERS = 48
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -194,6 +199,7 @@ class Library:
         self.downloader = Downloader(self.settings.library_dir, self.settings.latest_dir, self.settings.extra_roots)
         self.app_settings_path = self.settings.data_dir / "settings.json"
         self.app_settings = AppSettings.load(self.app_settings_path)
+        self._upgrade_download_limits()
         #: Where the container's mounts are listed (tests point it elsewhere), see manhuascraper.folders.
         self.mountinfo = os.environ.get("MANHUASCRAPER_MOUNTINFO") or "/proc/self/mountinfo"
         self._sync_roots()
@@ -237,6 +243,39 @@ class Library:
                     src.configure_downloads(lim["chapters"], lim["pages"], lim["images_per_second"])
                 self._sources[key] = src
             return self._sources[key]
+
+    def _upgrade_download_limits(self) -> None:
+        """Forget saved limits that are only the old defaults (4.9.0).
+
+        Saving Settings stored every site's limits, so the old defaults (3 chapters, 4 pages,
+        10 images a second) were kept for good and the new ones never applied. Limits a user
+        changed stay as they are.
+        """
+        if self.app_settings.limits_version >= 1:
+            return
+        old = {"chapters": 3, "pages": 4, "images_per_second": 10.0}
+        self.app_settings.download_limits = {
+            k: v for k, v in self.app_settings.download_limits.items()
+            if not (isinstance(v, dict) and {f: v.get(f) for f in old} == old)}
+        self.app_settings.limits_version = 1
+        if self.app_settings_path.exists():
+            self.app_settings.save(self.app_settings_path)
+
+    def _drop_default_limits(self) -> None:
+        """Keep only the limits that differ from a site's defaults, so better defaults still apply later."""
+        avail = sources.available()
+        kept = {}
+        for key, lim in self.app_settings.download_limits.items():
+            cls = avail.get(key)
+            if cls is None or not isinstance(lim, dict):
+                kept[key] = lim
+                continue
+            defaults = {"chapters": cls.download_chapters, "pages": cls.download_pages,
+                        "images_per_second": cls.image_rate_limit}
+            changed = {k: v for k, v in lim.items() if defaults.get(k) != v}
+            if changed:
+                kept[key] = changed
+        self.app_settings.download_limits = kept
 
     def download_limits(self) -> dict[str, dict]:
         """Download limits of every installed site: the user's settings over the site's defaults."""
@@ -1539,6 +1578,8 @@ class Library:
         for k, v in changes.items():
             if v is not None and k in AppSettings.__dataclass_fields__:
                 setattr(self.app_settings, k, v)
+        if changes.get("download_limits") is not None:
+            self._drop_default_limits()
         self.app_settings.save(self.app_settings_path)
         self._apply_download_limits()
         self._wake_monitor.set()
@@ -1563,14 +1604,21 @@ class Library:
     def _primary_source(self, pinned: str | None, preferred: str | None, releases: list[tuple[str, bool, bool]]
                         ) -> str | None:
         """The site a chapter will be downloaded from first, or None if no enabled site has it."""
+        return next(iter(self._usable_sources(pinned, preferred, releases)), None)
+
+    def _usable_sources(self, pinned: str | None, preferred: str | None, releases: list[tuple[str, bool, bool]]
+                        ) -> list[str]:
+        """The enabled sites that have a chapter, best first."""
         usable = {src for src, locked, blocked in releases if not locked and not blocked}
-        return next((k for k in self.source_order(preferred, pinned) if k in usable), None)
+        return [k for k in self.source_order(preferred, pinned) if k in usable]
 
     def _claim(self, ready_only: bool = True, respect_limits: bool = True):
         """Mark the next queued chapter as downloading and return it.
 
         Picks the newest released queued chapter whose first site has a free download
-        slot, so one busy site never holds up the others.
+        slot, so one busy site never holds up the others. With ``use_free_sites`` (4.9.0) a
+        chapter whose first site is full starts from the next site that has it and a free slot,
+        unless it is pinned to a site.
         """
         with self._claim_lock:
             limits = self.download_limits()
@@ -1591,10 +1639,18 @@ class Library:
                                    ChapterRelease.blocked).where(ChapterRelease.chapter_id.in_(ids[i:i + 500]))):
                         rels.setdefault(cid, []).append((src, locked, blocked))
             pick, primary = None, None
+            spill = self.app_settings.use_free_sites
             for cid, pinned, preferred in rows:
-                first = self._primary_source(pinned, preferred, rels.get(cid, []))
-                if first is None or not respect_limits or self._busy[first] < limits.get(first, {}).get("chapters", 1):
-                    pick, primary = cid, first
+                sites = self._usable_sources(pinned, preferred, rels.get(cid, []))
+                if not sites or not respect_limits:
+                    pick, primary = cid, (sites[0] if sites else None)
+                    break
+                # A pinned chapter only ever starts from its pinned site (or the first one).
+                for site in (sites if spill and not pinned else sites[:1]):
+                    if self._busy[site] < limits.get(site, {}).get("chapters", 1):
+                        pick, primary = cid, site
+                        break
+                if pick is not None:
                     break
             if pick is None:
                 return None
@@ -1635,7 +1691,10 @@ class Library:
             extra = session.get(SeriesExtra, series.id)
             names = (extra.chapter_names if extra else None) or {}
         md_name, md_volume = sidecar.chapter_title(ch, names), sidecar.chapter_volume(ch, names)
-        candidates = sorted((r for r in releases if r.source in rank and not r.locked), key=lambda r: rank[r.source])
+        # The site the chapter was started from goes first (with free sites on, that can be a later
+        # one); the others follow in the usual order if it fails.
+        candidates = sorted((r for r in releases if r.source in rank and not r.locked),
+                            key=lambda r: (r.source != primary, rank[r.source]))
         errors: list[str] = []
         result = None
         try:

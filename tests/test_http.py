@@ -173,3 +173,52 @@ def test_cookie_lookup_tolerates_duplicate_domains():
     assert c.cookie("mhub_access") in ("old", "new")
     assert c.cookie("missing") is None
     c.close()
+
+
+def test_downloads_go_ahead_of_other_requests_on_a_busy_site():
+    """4.9.0: a chapter's page list does not wait behind the library check on the same site."""
+    import threading
+    import time as real_time
+
+    from manhuascraper.sources.http import first_in_line
+
+    c = HttpClient(rate_limit=0)
+    order = []
+    started = threading.Event()
+    release = threading.Event()
+
+    class S(ScriptedSession):
+        def request(self, method, url, **kw):
+            if url.endswith("/hold"):
+                started.set()
+                release.wait(5)
+            order.append(url.rsplit("/", 1)[1])
+            return Resp(200, url)
+
+    c.session = S([])
+    c._pool = type(c._pool)()
+    c._pool.put(c.session)
+
+    def check(name):
+        c.get(f"https://x.example/{name}")
+
+    def download():
+        with first_in_line():
+            c.get("https://x.example/pages")
+
+    holder = threading.Thread(target=check, args=("hold",))
+    holder.start()
+    started.wait(5)
+    waiting = [threading.Thread(target=check, args=(f"check{i}",)) for i in range(3)]
+    for t in waiting:
+        t.start()
+    real_time.sleep(0.1)
+    urgent = threading.Thread(target=download)
+    urgent.start()
+    real_time.sleep(0.1)
+    release.set()
+    for t in [holder, *waiting, urgent]:
+        t.join(5)
+    assert order[0] == "hold" and order[1] == "pages"
+    assert sorted(order[2:]) == ["check0", "check1", "check2"]
+

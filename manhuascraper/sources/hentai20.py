@@ -51,9 +51,9 @@ class Hentai20(Source):
     base_url = BASE_URL
     adult = True
     rate_limit = 2.0
-    download_chapters = 3
-    download_pages = 4
-    image_rate_limit = 10.0
+    download_chapters = 5
+    download_pages = 6
+    image_rate_limit = 20.0
 
     def _get(self, path: str, **params) -> str:
         return self.http.get(f"{BASE_URL}{path}", params=params or None, headers={"Referer": f"{BASE_URL}/"}).text

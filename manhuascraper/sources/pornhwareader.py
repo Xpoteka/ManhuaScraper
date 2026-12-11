@@ -71,9 +71,9 @@ class PornhwaReader(Source):
     impersonate = None
     user_agent = f"ManhuaScraper/{__version__}"
     rate_limit = 2.0
-    download_chapters = 3
-    download_pages = 4
-    image_rate_limit = 10.0
+    download_chapters = 5
+    download_pages = 6
+    image_rate_limit = 20.0
 
     def _get(self, path: str, **params: Any) -> str:
         return self.http.get(f"{BASE_URL}{path}", params=params or None, headers={"Referer": f"{BASE_URL}/"}).text

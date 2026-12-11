@@ -28,6 +28,7 @@ from .config import stored_path
 from .db import Chapter, Series
 from .indexers.base import Indexer
 from .sources.base import ChapterInfo, PageInfo, Source, SourceError, TileLayout
+from .sources.http import first_in_line
 
 log = logging.getLogger(__name__)
 
@@ -169,7 +170,8 @@ class Downloader:
         Up to ``workers`` page images (default: the source's setting) are
         fetched at the same time; the source's image rate limit still applies.
         """
-        pages = source.get_pages(info)
+        with first_in_line():  # ahead of the library check and the feeds on this site
+            pages = source.get_pages(info)
         if not pages:
             raise SourceError("Chapter has no pages")
 

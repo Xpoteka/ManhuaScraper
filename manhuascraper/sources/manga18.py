@@ -60,9 +60,9 @@ class Manga18Base(Source):
     adult = True
     network = "manga18"
     rate_limit = 2.0
-    download_chapters = 3
-    download_pages = 4
-    image_rate_limit = 10.0
+    download_chapters = 5
+    download_pages = 6
+    image_rate_limit = 20.0
 
     def _get(self, path: str, **params) -> str:
         return self.http.get(f"{self.base_url}{path}", params=params or None,

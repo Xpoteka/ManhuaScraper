@@ -109,9 +109,9 @@ class Comizy(Source):
     name = "Comizy"
     base_url = BASE_URL
     rate_limit = 2.0
-    download_chapters = 3
-    download_pages = 4
-    image_rate_limit = 10.0
+    download_chapters = 5
+    download_pages = 6
+    image_rate_limit = 20.0
 
     # -- helpers -----------------------------------------------------------
 

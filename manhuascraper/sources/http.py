@@ -36,13 +36,70 @@ class HttpError(Exception):
         self.body = body
 
 
+_local = threading.local()
+
+
+@contextlib.contextmanager
+def first_in_line() -> Iterator[None]:
+    """Requests made by this thread inside the block go ahead of other waiting ones (4.9.0).
+
+    A download asks a site for a chapter's page list through the same client as the library
+    check and the latest-releases feeds; with this it no longer queues behind them.
+    """
+    before = getattr(_local, "urgent", False)
+    _local.urgent = True
+    try:
+        yield
+    finally:
+        _local.urgent = before
+
+
+def _is_urgent() -> bool:
+    return getattr(_local, "urgent", False)
+
+
+class _Turns:
+    """A lock where callers marked :func:`first_in_line` go before the others waiting."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._busy = False
+        self._urgent = 0
+
+    @contextlib.contextmanager
+    def hold(self) -> Iterator[None]:
+        urgent = _is_urgent()
+        with self._cond:
+            if urgent:
+                self._urgent += 1
+            try:
+                while self._busy or (not urgent and self._urgent):
+                    self._cond.wait()
+            finally:
+                if urgent:
+                    self._urgent -= 1
+            self._busy = True
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._busy = False
+                self._cond.notify_all()
+
+
 class RateLimiter:
-    """Simple thread-safe limiter: at most ``rate`` calls per second."""
+    """Simple thread-safe limiter: at most ``rate`` calls per second.
+
+    Callers marked :func:`first_in_line` take the next free slot; the others wait until no
+    such caller is waiting.
+    """
 
     def __init__(self, rate: float) -> None:
         self.interval = 1.0 / rate if rate > 0 else 0.0
         self._next = 0.0
         self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._urgent = 0
 
     def set_rate(self, rate: float) -> None:
         with self._lock:
@@ -54,14 +111,25 @@ class RateLimiter:
             self._next = max(self._next, time.monotonic() + seconds)
 
     def wait(self) -> None:
-        with self._lock:
+        urgent = _is_urgent()
+        with self._cond:
+            if urgent:
+                self._urgent += 1
+            else:
+                while self._urgent:
+                    self._cond.wait(1.0)
             now = time.monotonic()
             delay = self._next - now
-            if not self.interval and delay <= 0:
-                return
-            self._next = max(now, self._next) + self.interval
-        if delay > 0:
-            time.sleep(delay)
+            if self.interval or delay > 0:
+                self._next = max(now, self._next) + self.interval
+        try:
+            if delay > 0:
+                time.sleep(delay)
+        finally:
+            if urgent:
+                with self._cond:
+                    self._urgent -= 1
+                    self._cond.notify_all()
 
 
 class HttpClient:
@@ -88,7 +156,7 @@ class HttpClient:
         self._sessions = [self.session]
         self._pool_size = max(1, pool_size)
         self._pool_lock = threading.Lock()
-        self._single = threading.Lock()
+        self._single = _Turns()
 
     def _new_session(self) -> cffi.Session:
         session = cffi.Session(impersonate=self.impersonate, timeout=self.timeout)
@@ -108,7 +176,7 @@ class HttpClient:
         if self._pool_size == 1:
             # One session: requests take turns (the web UI and the download
             # workers share one client per source).
-            with self._single:
+            with self._single.hold():
                 yield self.session
             return
         session = self._borrow()
