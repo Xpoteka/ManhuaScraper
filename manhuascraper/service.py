@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from .adult import is_adult
@@ -136,6 +136,10 @@ class AppSettings:
     #: When a chapter's first site has no free download slot, start it from the next site that has it
     #: and a free slot (4.9.0). Chapters pinned to a site still wait for that site.
     use_free_sites: bool = True
+    #: Download all chapters of a series from the same site, the one it was downloaded from so far
+    #: (4.9.0), so the series reads the same throughout. Different series still download from
+    #: different sites at once. A chapter that site doesn't have comes from another one.
+    one_site_per_series: bool = True
     #: More folders series can be kept in (4.8.0), like Sonarr's root folders: ``[{"id": 1, "path": "/manga2"}]``.
     #: The library (MANHUASCRAPER_LIBRARY) is always one, with id 0. Managed in Settings › Root folders.
     root_folders: list[dict] = field(default_factory=list)
@@ -220,6 +224,8 @@ class Library:
         #: Chapters downloading right now, by chapter id.
         self.active: dict[int, Progress] = {}
         self._busy: Counter[str] = Counter()  # chapters downloading per site
+        #: The site a series without downloads was started on, so its next chapters follow it.
+        self._series_site: dict[int, str] = {}
         self._claim_lock = threading.Lock()
         self._workers_lock = threading.Lock()
         self._worker_count = 0
@@ -1625,7 +1631,7 @@ class Library:
         with self._claim_lock:
             limits = self.download_limits()
             with self.Session() as session:
-                q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source).join(Series)
+                q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source, Chapter.series_id).join(Series)
                      .where(Chapter.state == DownloadState.QUEUED)
                      .order_by(*queue_order()).limit(CLAIM_WINDOW))
                 if ready_only:
@@ -1640,17 +1646,24 @@ class Library:
                             select(ChapterRelease.chapter_id, ChapterRelease.source, ChapterRelease.locked,
                                    ChapterRelease.blocked).where(ChapterRelease.chapter_id.in_(ids[i:i + 500]))):
                         rels.setdefault(cid, []).append((src, locked, blocked))
-            pick, primary = None, None
+                homes = self._home_sites(session, {r[3] for r in rows}) if self.app_settings.one_site_per_series else {}
+            pick, primary, pick_series = None, None, None
             spill = self.app_settings.use_free_sites
-            for cid, pinned, preferred in rows:
+            for cid, pinned, preferred, sid in rows:
                 sites = self._usable_sources(pinned, preferred, rels.get(cid, []))
                 if not sites or not respect_limits:
-                    pick, primary = cid, (sites[0] if sites else None)
+                    pick, primary, pick_series = cid, (sites[0] if sites else None), sid
                     break
-                # A pinned chapter only ever starts from its pinned site (or the first one).
-                for site in (sites if spill and not pinned else sites[:1]):
+                home = (homes.get(sid) or self._series_site.get(sid)) if self.app_settings.one_site_per_series else None
+                if pinned:  # a pinned chapter only ever starts from its pinned site (or the first one)
+                    tries = sites[:1]
+                elif home in sites:  # the series' own site: wait for it, even when others are free
+                    tries = [home]
+                else:
+                    tries = sites if spill else sites[:1]
+                for site in tries:
                     if self._busy[site] < limits.get(site, {}).get("chapters", 1):
-                        pick, primary = cid, site
+                        pick, primary, pick_series = cid, site, sid
                         break
                 if pick is not None:
                     break
@@ -1669,8 +1682,22 @@ class Library:
                 session.expunge_all()
             if primary:
                 self._busy[primary] += 1
+                # A series with nothing downloaded yet: its next chapters follow this one's site.
+                self._series_site.setdefault(series.id, primary)
             self.active[ch.id] = Progress(ch.id, series.title, f"Chapter {ch.number:g}", series_id=series.id)
             return ch, series, releases, primary
+
+    def _home_sites(self, session: Session, series_ids: set[int]) -> dict[int, str]:
+        """The site each series downloaded most of its chapters from."""
+        counts: dict[int, Counter[str]] = {}
+        ids = list(series_ids)
+        for i in range(0, len(ids), 500):
+            for sid, src, n in session.execute(
+                    select(Chapter.series_id, Chapter.downloaded_from, func.count())
+                    .where(Chapter.series_id.in_(ids[i:i + 500]), Chapter.downloaded_from.is_not(None))
+                    .group_by(Chapter.series_id, Chapter.downloaded_from)):
+                counts.setdefault(sid, Counter())[src] = n
+        return {sid: c.most_common(1)[0][0] for sid, c in counts.items()}
 
     def process_one(self) -> bool:
         """Download the next queued chapter now. Returns False if the queue is empty."""

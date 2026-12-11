@@ -108,7 +108,8 @@ def test_a_busy_site_does_not_hold_up_the_others(library, second_site):
 
 
 def test_a_chapter_starts_from_the_next_site_when_its_first_is_busy(library, second_site):
-    library.save_app_settings(download_limits={"demo": {"chapters": 1}, "demo2": {"chapters": 1}})
+    library.save_app_settings(download_limits={"demo": {"chapters": 1}, "demo2": {"chapters": 1}},
+                              one_site_per_series=False)
     sid = library.add_series("1", MonitorMode.NONE)
     queue(library, sid, [4.0, 3.0, 2.0, 1.0])  # the queue runs 1, 2, 3, 4; demo2 has 2-4
 
@@ -123,6 +124,37 @@ def test_a_chapter_starts_from_the_next_site_when_its_first_is_busy(library, sec
     assert ch.state == DownloadState.DOWNLOADED and ch.downloaded_from == "demo2"
     library._run_download(*first)
     assert not library.active and not +library._busy
+
+
+def test_a_series_stays_on_the_site_it_was_downloaded_from(library, second_site):
+    library.save_app_settings(download_limits={"demo": {"chapters": 1}, "demo2": {"chapters": 2}})
+    sid = library.add_series("1", MonitorMode.NONE)
+    queue(library, sid, [1.0])
+    library._run_download(*library._claim())  # chapter 1 from demo: the series' site now
+    queue(library, sid, [3.0, 2.0])
+    first = library._claim()
+    assert (first[0].number, first[3]) == (2.0, "demo")
+    assert library._claim() is None  # 3 waits for demo, though demo2 is free and has it
+    library._run_download(*first)
+    assert library._claim()[3] == "demo"
+
+
+def test_one_site_per_series_can_be_turned_off(library, second_site):
+    library.save_app_settings(download_limits={"demo": {"chapters": 1}}, one_site_per_series=False)
+    sid = library.add_series("1", MonitorMode.NONE)
+    queue(library, sid, [1.0])
+    library._run_download(*library._claim())
+    queue(library, sid, [3.0, 2.0])
+    assert [library._claim()[3], library._claim()[3]] == ["demo", "demo2"]
+
+
+def test_a_new_series_follows_the_site_its_first_chapter_started_on(library, second_site):
+    library.save_app_settings(download_limits={"demo": {"chapters": 1}, "demo2": {"chapters": 2}})
+    sid = library.add_series("1", MonitorMode.NONE)
+    queue(library, sid, [3.0, 2.0])  # nothing downloaded yet; both sites have 2 and 3
+    first = library._claim()
+    assert (first[0].number, first[3]) == (2.0, "demo")
+    assert library._claim() is None  # 3 follows chapter 2's site, demo, which is full
 
 
 def test_a_pinned_chapter_waits_for_its_site(library, second_site):
@@ -140,7 +172,7 @@ def test_a_pinned_chapter_waits_for_its_site(library, second_site):
 
 
 def test_the_site_a_chapter_started_from_is_tried_first(library, second_site):
-    library.save_app_settings(download_limits={"demo": {"chapters": 1}})
+    library.save_app_settings(download_limits={"demo": {"chapters": 1}}, one_site_per_series=False)
     sid = library.add_series("1", MonitorMode.NONE)
     queue(library, sid, [3.0, 2.0])
     first, second = library._claim(), library._claim()
