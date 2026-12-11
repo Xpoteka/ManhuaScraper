@@ -68,6 +68,17 @@ def test_new_series_goes_to_the_latest_folder_with_only_new_chapters_queued(libr
     assert not list((tmp_path / "library").glob("*/*.cbz"))  # nothing in the library itself
 
 
+def test_older_chapters_too_queues_the_whole_series_when_added(library, feed):
+    library.app_settings.latest_backfill = True
+    feed.append(update([3.0]))
+    counts = library.latest.run()
+    assert counts["added"] == 1 and counts["queued"] == 3
+    with library.Session() as session:
+        s = session.get(Series, rows(library)[("demo", "tower")].series_id)
+        states = {c.number: c.state for c in s.chapters}
+    assert states[1.0] == states[2.0] == states[3.0] == DownloadState.QUEUED
+
+
 def test_a_series_already_in_the_library_is_left_to_the_normal_check(library, feed):
     sid = library.add_series("1", monitor="none")
     feed.append(update([3.0]))

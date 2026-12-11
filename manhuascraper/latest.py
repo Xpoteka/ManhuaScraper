@@ -391,8 +391,14 @@ class LatestReleases:
         if self.low_space():
             raise LowSpace()
 
-        sid = lib.add_series(str(indexer_id), monitor="future", indexer_key=ikey, latest_site=up)
+        backfill = self.settings.latest_backfill
+        sid = lib.add_series(str(indexer_id), monitor="all" if backfill else "future", indexer_key=ikey,
+                             latest_site=up)
         queued = self._queue_new(sid, new_numbers, since if not up.numbers else None)
+        if backfill:
+            with lib.Session() as session:
+                queued = session.scalar(select(func.count()).select_from(Chapter).where(
+                    Chapter.series_id == sid, Chapter.state == DownloadState.QUEUED)) or 0
         self._mark(key, up, LatestState.ADDED, sid, f"added from {lib.source(key).name}")
         return LatestState.ADDED, queued
 
