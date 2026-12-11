@@ -2140,7 +2140,7 @@ async function latestPage() {
     const scroll = window.scrollY;
     $("#lr").innerHTML = `
       <p class="muted" style="margin-top:0">Downloads every new chapter your sites publish, not only those of your library. Each site's latest-updates page is read on a schedule;
-        a series new to you is matched on the metadata index and added to its own folder, monitored for new chapters only. Raws, machine translations, novels and whole series uploaded at once are left out, and every chapter is downloaded once, from the best site.</p>
+        a series new to you is matched on the metadata index and added to its own folder, monitored for new chapters (and, if you switch it on below, with its earlier chapters too). Raws, machine translations, novels and whole series uploaded at once are left out, and every chapter is downloaded once, from the best site.</p>
       ${st.folder ? "" : `<div class="card"><div class="card-body warn-text">No latest releases folder yet. Add a second folder to the app (for example <code>/latest</code>) and set <code>MANHUASCRAPER_LATEST</code> to it; see <a href="https://github.com/Xpoteka/ManhuaScraper/blob/main/docs/latest-releases.md" target="_blank" rel="noopener">the guide</a>.</div></div>`}
       ${st.paused ? `<div class="card"><div class="card-body warn-text">${esc(st.paused)}</div></div>` : ""}
       <form id="lrForm">
@@ -2149,6 +2149,8 @@ async function latestPage() {
           st.folder ? `Into <code>${esc(st.folder)}</code>${free ? ` (${free})` : ""}. Add this folder to your reader app as a separate library.` : "Needs the folder above.")}
         ${row("Read the sites every", `<input class="input" type="number" name="latest_interval_minutes" min="15" value="${s.latest_interval_minutes}" style="width:110px"> <span class="muted">minutes</span>`,
           `Last read ${st.last_run ? ago(st.last_run) : "not yet"}${st.next_run ? `, next ${ago(st.next_run)}` : ""}.`)}
+        ${row("Earlier chapters", `<label class="switch"><input type="checkbox" name="latest_download_earlier" ${s.latest_download_earlier ? "checked" : ""}><span></span></label>`,
+          "Also download every earlier chapter of a series when it is added. Off: only the new chapters, from then on. Needs much more space; series added before you switch this on are not changed.")}
         ${row("Stop adding below", `<input class="input" type="number" name="latest_min_free_gb" min="0" value="${s.latest_min_free_gb}" style="width:110px"> <span class="muted">GB free</span>`,
           "Nothing new is added while the folder's disk has less free space than this. Chapters already queued still download.")}
         ${row("Bulk uploads", `<input class="input" type="number" name="latest_bulk_limit" min="1" max="100" value="${s.latest_bulk_limit}" style="width:110px"> <span class="muted">chapters</span>`,
@@ -2188,6 +2190,7 @@ async function latestPage() {
       latest_interval_minutes: +form.latest_interval_minutes.value,
       latest_min_free_gb: +form.latest_min_free_gb.value,
       latest_bulk_limit: +form.latest_bulk_limit.value,
+      latest_download_earlier: form.latest_download_earlier.checked,
       latest_kinds: $$("[data-kind]", form).filter(x => x.checked).map(x => x.dataset.kind),
       latest_skip_sources: $$("[data-site]", form).filter(x => !x.checked).map(x => x.dataset.site),
     };

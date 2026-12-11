@@ -127,6 +127,8 @@ class AppSettings:
     latest_bulk_limit: int = 5
     #: Add nothing while the latest folder's disk has less free space than this.
     latest_min_free_gb: int = 2000
+    #: Also download the earlier chapters of a series when it is added (4.5.0); off: new chapters only.
+    latest_download_earlier: bool = False
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":

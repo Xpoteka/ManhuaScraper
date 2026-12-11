@@ -1,4 +1,4 @@
-"""Latest releases (4.4.0): feeds of the sites, the job that adds new series, and the parsers."""
+"""Latest releases (4.4.0, 4.5.0): feeds of the sites, the job that adds new series, and the parsers."""
 
 from __future__ import annotations
 
@@ -66,6 +66,17 @@ def test_new_series_goes_to_the_latest_folder_with_only_new_chapters_queued(libr
     assert ch.state == DownloadState.DOWNLOADED and ch.file_path.startswith("@latest/")
     assert (tmp_path / "latest" / ch.file_path[len("@latest/"):]).is_file()
     assert not list((tmp_path / "library").glob("*/*.cbz"))  # nothing in the library itself
+
+
+def test_earlier_chapters_are_downloaded_too_when_switched_on(library, feed):
+    library.app_settings.latest_download_earlier = True
+    feed.append(update([3.0]))
+    counts = library.latest.run()
+    assert counts["added"] == 1 and counts["queued"] == 3
+    row = rows(library)[("demo", "tower")]
+    with library.Session() as session:
+        states = {c.number: c.state for c in session.get(Series, row.series_id).chapters}
+    assert states[1.0] == states[2.0] == states[3.0] == DownloadState.QUEUED
 
 
 def test_a_series_already_in_the_library_is_left_to_the_normal_check(library, feed):

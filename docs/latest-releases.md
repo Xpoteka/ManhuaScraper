@@ -22,7 +22,7 @@ Manga18fx, Manhwa18.cc and Manhwa18.com have no feed here: they re-host the same
 For each series in a feed:
 
 1. **Already in your library** (linked to that site, or the same entry on the metadata index): nothing is added. Library series keep being checked by the normal monitor.
-2. **New to you**: it is matched on the metadata index the same way as import lists: an id the site knows first (MangaDex gives MangaUpdates and MangaDex ids), then the title on MangaUpdates, then the fallback indexers (PornhwaDB for 18+, MangaDex). A confident match is **added to the latest releases folder**, monitored for **new chapters only**, with the chapters the feed showed queued. The rest of its chapters are known but not downloaded; queue them by hand on its page if you want them.
+2. **New to you**: it is matched on the metadata index the same way as import lists: an id the site knows first (MangaDex gives MangaUpdates and MangaDex ids), then the title on MangaUpdates, then the fallback indexers (PornhwaDB for 18+, MangaDex). A confident match is **added to the latest releases folder**, monitored for **new chapters only**, with the chapters the feed showed queued. The rest of its chapters are known but not downloaded; queue them by hand on its page if you want them, or switch on **Earlier chapters** (4.5.0) to have every earlier chapter of each series downloaded when it is added.
 3. **No confident match**: nothing is downloaded (the metadata index is the source of truth), and the title is looked up again a week later. These show as *Not found*.
 
 Left out on purpose:
@@ -59,6 +59,8 @@ The first read of a site goes back 24 hours. Each later read starts an hour befo
 
 Measured on 2026-12-10: about 2,000 to 2,300 new chapters a day across these sites once raws, bulk uploads and duplicates are left out, roughly 35 to 40 GB a day at 17 MB a chapter (13 to 14 TB a year). About half of that is Japanese manga.
 
+With **Earlier chapters** on, each added series also brings its whole back catalogue, often tens or hundreds of chapters, so expect many times that at first. Keep the free space floor high.
+
 ## The page
 
 **Library › Latest Releases** has the switch and settings, one row per site (follow it or not, when it was last read, how many series its feed showed, the last error) and every series the feeds showed with what happened to it: *Added*, *In library*, *Not found*, *Skipped* (with the reason) or *Failed* (tried again at the next read).
@@ -68,7 +70,7 @@ Measured on 2026-12-10: about 2,000 to 2,300 new chapters a day across these sit
 - `GET /api/latest`: status, counts and the sites.
 - `GET /api/latest/items?state=added&limit=100&offset=0`: series from the feeds; `state` is `added`, `existing`, `unmatched`, `skipped` or `failed`.
 - `POST /api/latest/run` with `{"sites": ["comizy"]}` (optional): read the feeds now.
-- Settings (`PUT /api/settings`): `latest_enabled`, `latest_interval_minutes` (minimum 15), `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_min_free_gb`.
+- Settings (`PUT /api/settings`): `latest_enabled`, `latest_interval_minutes` (minimum 15), `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_min_free_gb`, `latest_download_earlier` (4.5.0).
 
 ## Writing a source with a feed
 

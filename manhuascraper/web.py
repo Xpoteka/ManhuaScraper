@@ -277,6 +277,7 @@ class SettingsIn(BaseModel):
     latest_kinds: list[str] | None = None
     latest_bulk_limit: int | None = None
     latest_min_free_gb: int | None = None
+    latest_download_earlier: bool | None = None
 
 
 class LatestRun(BaseModel):

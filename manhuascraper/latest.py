@@ -391,7 +391,9 @@ class LatestReleases:
         if self.low_space():
             raise LowSpace()
 
-        sid = lib.add_series(str(indexer_id), monitor="future", indexer_key=ikey, latest_site=up)
+        # "all" queues every chapter the series has (4.5.0, when asked); "future" only what comes next.
+        monitor = "all" if self.settings.latest_download_earlier else "future"
+        sid = lib.add_series(str(indexer_id), monitor=monitor, indexer_key=ikey, latest_site=up)
         queued = self._queue_new(sid, new_numbers, since if not up.numbers else None)
         self._mark(key, up, LatestState.ADDED, sid, f"added from {lib.source(key).name}")
         return LatestState.ADDED, queued
@@ -437,6 +439,10 @@ class LatestReleases:
                 c.state, c.queued_at, c.retry_at = DownloadState.QUEUED, utcnow(), None
         if picked:
             self.lib._wake_worker.set()
+        if self.settings.latest_download_earlier:
+            with self.lib.Session() as session:  # the earlier chapters add_series queued count too
+                return session.scalar(select(func.count()).select_from(Chapter).where(
+                    Chapter.series_id == series_id, Chapter.state == DownloadState.QUEUED)) or 0
         return len(picked)
 
     def _refresh(self, series_id: int) -> int:
