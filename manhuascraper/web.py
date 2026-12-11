@@ -276,6 +276,7 @@ class SettingsIn(BaseModel):
     latest_include_adult: bool | None = None
     latest_kinds: list[str] | None = None
     latest_bulk_limit: int | None = None
+    latest_backfill: bool | None = None
     latest_min_free_gb: int | None = None
 
 

@@ -68,11 +68,18 @@ Measured on 2026-12-10: about 2,000 to 2,300 new chapters a day across these sit
 - `GET /api/latest`: status, counts and the sites.
 - `GET /api/latest/items?state=added&limit=100&offset=0`: series from the feeds; `state` is `added`, `existing`, `unmatched`, `skipped` or `failed`.
 - `POST /api/latest/run` with `{"sites": ["comizy"]}` (optional): read the feeds now.
-- Settings (`PUT /api/settings`): `latest_enabled`, `latest_interval_minutes` (minimum 15), `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_min_free_gb`.
+- Settings (`PUT /api/settings`): `latest_enabled`, `latest_interval_minutes` (minimum 15), `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_backfill`, `latest_min_free_gb`.
 
 ## Writing a source with a feed
 
 Set `has_latest = True` and implement `latest(since, max_pages)`, returning `LatestUpdate` objects (site series id, title, the new chapter numbers if the feed shows them, the update time if it shows one, raw and machine-translation flags, ids on metadata indexers when the site knows them). Feeds without dates return their first pages; ManhuaScraper keeps the highest chapter number it saw per series and ignores what it saw before.
+
+## Older chapters too
+
+Off by default, a series added from a feed gets only its new chapters. Switch on
+**Older chapters too** (`latest_backfill`) to download every chapter of a series
+when it is added, and keep it complete. It applies to series added from then on
+and uses far more space.
 
 ## Why some added series get no chapters yet
 

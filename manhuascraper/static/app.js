@@ -2151,6 +2151,8 @@ async function latestPage() {
           `Last read ${st.last_run ? ago(st.last_run) : "not yet"}${st.next_run ? `, next ${ago(st.next_run)}` : ""}.`)}
         ${row("Stop adding below", `<input class="input" type="number" name="latest_min_free_gb" min="0" value="${s.latest_min_free_gb}" style="width:110px"> <span class="muted">GB free</span>`,
           "Nothing new is added while the folder's disk has less free space than this. Chapters already queued still download.")}
+        ${row("Older chapters too", `<label class="switch"><input type="checkbox" name="latest_backfill" ${s.latest_backfill ? "checked" : ""}><span></span></label>`,
+          "When a series is added, download all its chapters, not only the new ones. Uses much more space.")}
         ${row("Bulk uploads", `<input class="input" type="number" name="latest_bulk_limit" min="1" max="100" value="${s.latest_bulk_limit}" style="width:110px"> <span class="muted">chapters</span>`,
           "A series new to you with more new chapters than this in one read is a site uploading its back catalogue: it is added only once it gets a normal new chapter.")}
         ${showAdult ? row("Include 18+", `<label class="switch"><input type="checkbox" name="latest_include_adult" ${s.latest_include_adult ? "checked" : ""}><span></span></label>`, "18+ series and the 18+ sites' feeds.") : ""}
@@ -2188,6 +2190,7 @@ async function latestPage() {
       latest_interval_minutes: +form.latest_interval_minutes.value,
       latest_min_free_gb: +form.latest_min_free_gb.value,
       latest_bulk_limit: +form.latest_bulk_limit.value,
+      latest_backfill: form.latest_backfill.checked,
       latest_kinds: $$("[data-kind]", form).filter(x => x.checked).map(x => x.dataset.kind),
       latest_skip_sources: $$("[data-site]", form).filter(x => !x.checked).map(x => x.dataset.site),
     };

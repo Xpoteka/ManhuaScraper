@@ -125,6 +125,8 @@ class AppSettings:
     latest_kinds: list[str] = field(default_factory=list)
     #: More new chapters than this in one read is a site uploading a whole series: not added then.
     latest_bulk_limit: int = 5
+    #: Also download the older chapters of a series when it is added from a feed.
+    latest_backfill: bool = False
     #: Add nothing while the latest folder's disk has less free space than this.
     latest_min_free_gb: int = 2000
 
