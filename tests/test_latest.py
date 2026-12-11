@@ -152,10 +152,43 @@ def test_nothing_is_added_while_the_disk_is_short_of_space(library, feed, monkey
         assert session.scalar(select(Series.id)) is None
 
 
-def test_without_a_folder_nothing_runs(library):
+def test_without_a_separate_folder_series_go_into_the_library(library, monkeypatch):
     assert library.settings.latest_dir is None
+    monkeypatch.setattr(DemoSite, "has_latest", True, raising=False)
+    monkeypatch.setattr(DemoSite, "latest", lambda self, since, max_pages=20: [update([3.0])], raising=False)
+    library.app_settings.latest_min_free_gb = 0
+    assert library.latest.run()["added"] == 1
+    with library.Session() as session:
+        s = session.get(Series, rows(library)[("demo", "tower")].series_id)
+        assert not s.folder.startswith("@latest/") and not s.in_latest
+    assert library.latest.status()["into_library"] is True
+
+
+def test_into_the_library_and_moving_the_latest_folder(library, feed, tmp_path):
+    feed.append(update([3.0]))
     library.latest.run()
-    assert "MANHUASCRAPER_LATEST" in library.latest.paused
+    drain(library)
+    sid = rows(library)[("demo", "tower")].series_id
+    with library.Session() as session:
+        old_folder = session.get(Series, sid).folder
+    old_dir = tmp_path / "latest" / old_folder[len("@latest/"):]
+    assert any(old_dir.glob("*.cbz"))
+    # from now on into the library
+    library.app_settings.latest_into_library = True
+    assert library.latest.status()["series_in_latest_folder"] == 1
+    out = library.latest.move_to_library()
+    assert out == {"moved": 1, "files": 1, "failed": 0}
+    with library.Session() as session:
+        s = session.get(Series, sid)
+        assert not s.in_latest and s.folder
+        ch = session.scalar(select(Chapter).where(Chapter.series_id == sid, Chapter.number == 3.0))
+    assert ch.state == DownloadState.DOWNLOADED and not ch.file_path.startswith("@latest/")
+    assert (tmp_path / "library" / ch.file_path).is_file()
+    assert not old_dir.exists()
+    assert library.latest.status()["series_in_latest_folder"] == 0
+    # still a feed series: left out of the normal sweep, checked when the feed shows it
+    library.refresh_series(sid)
+    assert library.refresh_all() == 0
 
 
 def test_18_plus_can_be_left_out(library, feed):
@@ -218,10 +251,20 @@ def test_api(library, feed):
     assert client.get("/api/latest/items?state=nope").status_code == 400
 
 
-def test_api_refuses_to_turn_on_without_a_folder(library):
+def test_api_moves_the_latest_folder_into_the_library(library, feed):
     client = TestClient(create_app(library, start_background=False, auth=False))
-    assert client.put("/api/settings", json={"latest_enabled": True}).status_code == 400
-    assert client.post("/api/latest/run", json={}).status_code == 400
+    assert client.put("/api/settings", json={"latest_into_library": True}).status_code == 200
+    assert library.app_settings.latest_into_library is True
+    r = client.post("/api/latest/move-to-library")
+    assert r.status_code == 200 and r.json()["started"] in (True, False)
+    library.latest.move_to_library()  # wait for it
+    assert client.get("/api/latest").json()["into_library"] is True
+
+
+def test_api_move_needs_a_separate_folder(library):
+    client = TestClient(create_app(library, start_background=False, auth=False))
+    assert client.post("/api/latest/move-to-library").status_code == 400
+    assert client.put("/api/settings", json={"latest_enabled": True}).status_code == 200
 
 
 # ---------------------------------------------------------------- parsers

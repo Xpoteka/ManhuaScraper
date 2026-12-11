@@ -277,6 +277,7 @@ class SettingsIn(BaseModel):
     latest_kinds: list[str] | None = None
     latest_bulk_limit: int | None = None
     latest_backfill: bool | None = None
+    latest_into_library: bool | None = None
     latest_min_free_gb: int | None = None
 
 
@@ -1054,8 +1055,6 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         bad = [k for k in body.latest_kinds or [] if k not in KINDS]
         if bad:
             raise HTTPException(400, f"Unknown type(s): {', '.join(bad)}")
-        if body.latest_enabled and lib.settings.latest_dir is None:
-            raise HTTPException(400, "Set a latest releases folder first (MANHUASCRAPER_LATEST, see the docs)")
         if body.webhook_url is not None:
             try:
                 body.webhook_url = webhook.check_url(body.webhook_url)
@@ -1270,10 +1269,16 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     @app.post("/api/latest/run")
     def latest_run(body: LatestRun | None = None):
-        if lib.settings.latest_dir is None:
-            raise HTTPException(400, "Set a latest releases folder first (MANHUASCRAPER_LATEST, see the docs)")
         sites = (body.sites if body else None) or None
         return {"started": lib.latest.run_in_background(sites)}
+
+    @app.post("/api/latest/move-to-library")
+    def latest_move_to_library():
+        """Put new series in the library from now on, and move the separate folder's series there (4.6.0)."""
+        if lib.settings.latest_dir is None:
+            raise HTTPException(400, "There is no separate latest releases folder")
+        lib.save_app_settings(latest_into_library=True)
+        return {"started": lib.latest.move_in_background()}
 
     @app.post("/api/system/check-now")
     def check_now():

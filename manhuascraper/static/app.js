@@ -2140,13 +2140,17 @@ async function latestPage() {
     const scroll = window.scrollY;
     $("#lr").innerHTML = `
       <p class="muted" style="margin-top:0">Downloads every new chapter your sites publish, not only those of your library. Each site's latest-updates page is read on a schedule;
-        a series new to you is matched on the metadata index and added to its own folder, monitored for new chapters only. Raws, machine translations, novels and whole series uploaded at once are left out, and every chapter is downloaded once, from the best site.</p>
-      ${st.folder ? "" : `<div class="card"><div class="card-body warn-text">No latest releases folder yet. Add a second folder to the app (for example <code>/latest</code>) and set <code>MANHUASCRAPER_LATEST</code> to it; see <a href="https://github.com/Xpoteka/ManhuaScraper/blob/main/docs/latest-releases.md" target="_blank" rel="noopener">the guide</a>.</div></div>`}
+        a series new to you is matched on the metadata index and added, monitored for new chapters only. Raws, machine translations, novels and whole series uploaded at once are left out, and every chapter is downloaded once, from the best site.</p>
+      ${st.moving ? `<div class="card"><div class="card-body"><span class="spinner"></span> Moving the latest folder's series into the library: ${st.moving.done} of ${st.moving.total || "…"}</div></div>`
+        : st.series_in_latest_folder ? `<div class="card"><div class="card-body">${plural(st.series_in_latest_folder, "series")} ${st.series_in_latest_folder === 1 ? "is" : "are"} still in the separate latest folder.
+          <button class="btn small" id="lrMove" type="button" style="margin-left:8px">Move them into the library</button></div></div>` : ""}
       ${st.paused ? `<div class="card"><div class="card-body warn-text">${esc(st.paused)}</div></div>` : ""}
       <form id="lrForm">
       <div class="card"><div class="card-head"><h3>Latest releases</h3>${st.running ? `<span class="pill queued">Reading ${esc(reading || "")}</span>` : ""}</div><div class="card-body">
-        ${row("Download the latest releases", `<label class="switch"><input type="checkbox" name="latest_enabled" ${s.latest_enabled ? "checked" : ""} ${st.folder ? "" : "disabled"}><span></span></label>`,
-          st.folder ? `Into <code>${esc(st.folder)}</code>${free ? ` (${free})` : ""}. Add this folder to your reader app as a separate library.` : "Needs the folder above.")}
+        ${row("Download the latest releases", `<label class="switch"><input type="checkbox" name="latest_enabled" ${s.latest_enabled ? "checked" : ""}><span></span></label>`,
+          `Into <code>${esc(st.folder)}</code>${free ? ` (${free})` : ""}.${st.into_library ? "" : " Add this folder to your reader app as a separate library."}`)}
+        ${st.has_latest_folder ? row("Put them in the library", `<label class="switch"><input type="checkbox" name="latest_into_library" ${s.latest_into_library ? "checked" : ""}><span></span></label>`,
+          "New series go into your library instead of the separate latest folder. Series already there stay until you move them.") : ""}
         ${row("Read the sites every", `<input class="input" type="number" name="latest_interval_minutes" min="15" value="${s.latest_interval_minutes}" style="width:110px"> <span class="muted">minutes</span>`,
           `Last read ${st.last_run ? ago(st.last_run) : "not yet"}${st.next_run ? `, next ${ago(st.next_run)}` : ""}.`)}
         ${row("Stop adding below", `<input class="input" type="number" name="latest_min_free_gb" min="0" value="${s.latest_min_free_gb}" style="width:110px"> <span class="muted">GB free</span>`,
@@ -2175,6 +2179,14 @@ async function latestPage() {
     window.scrollTo(0, scroll);
     const form = $("#lrForm");
     form.oninput = form.onchange = () => { dirty = true; $("#lrSave").disabled = false; };
+    if ($("#lrMove")) $("#lrMove").onclick = async () => {
+      if (dirty) return toast("Save your changes first", "error");
+      try {
+        await api("/latest/move-to-library", { method: "POST" });
+        toast("Moving them into the library");
+      } catch (e) { return toast(e.message, "error"); }
+      draw();
+    };
     $("#lrStates").onchange = e => {
       state = e.target.value;
       shown = 50;
@@ -2195,6 +2207,7 @@ async function latestPage() {
       latest_skip_sources: $$("[data-site]", form).filter(x => !x.checked).map(x => x.dataset.site),
     };
     if (form.latest_include_adult) body.latest_include_adult = form.latest_include_adult.checked;
+    if (form.latest_into_library) body.latest_into_library = form.latest_into_library.checked;
     try {
       await api("/settings", { method: "PUT", body });
       toast("Saved", "success");
