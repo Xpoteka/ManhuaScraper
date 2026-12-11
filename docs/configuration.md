@@ -7,7 +7,7 @@ Set these on the container or in your shell. They are read at start-up.
 | Variable | Default (Python) | Default (Docker image) | Meaning |
 | --- | --- | --- | --- |
 | `MANHUASCRAPER_DATA` | `./data` | `/config` | Folder for the database and `settings.json`. Created if missing. |
-| `MANHUASCRAPER_LIBRARY` | `$MANHUASCRAPER_DATA/library` | `/library` | Where series folders and CBZ files go. |
+| `MANHUASCRAPER_LIBRARY` | `$MANHUASCRAPER_DATA/library` | `/library` | Where series folders and CBZ files go. More folders can be added in **Settings › Root folders** (4.7.0, see below). |
 | `MANHUASCRAPER_LATEST` | not set | not set | Separate folder for series added from the sites' latest releases (4.4.0). Not set: they go into the library (4.6.0). See [Latest releases](latest-releases.md). |
 | `MANHUASCRAPER_HOST` | `0.0.0.0` | `0.0.0.0` | Address the web server binds to. Use `127.0.0.1` to allow local access only. |
 | `MANHUASCRAPER_PORT` | `8787` | `8787` | Web UI and API port. |
@@ -17,6 +17,14 @@ Set these on the container or in your shell. They are read at start-up.
 | `TZ` | system | `UTC` | Time zone for log timestamps. Times in the database are stored in UTC. |
 
 `manhuascraper serve --host ... --port ...` overrides the last two.
+
+## Root folders (4.7.0)
+
+Like Sonarr's root folders: **Settings › Root folders** lists the library and any other folder series are downloaded into, with how many series each holds and its free space. **Add root folder** opens a list of the folders mounted into the container: open one, then *Add this folder*. A root folder must be writable and must not sit inside another (or hold one). New series go into the *default* one, or the one picked in the Add dialog; **Move** on a series page moves its folder (chapter files, cover, `manhua.json`) to another root folder. A root folder can be removed once no series is in it; nothing on disk is deleted.
+
+The app can't mount folders itself: add the folder as a volume in the app's YAML first (writable, for example `- /mnt/HDDs/Media/manga2:/manga2`), restart, then pick `/manga2`. A folder it doesn't see gets an answer with that line. Root folders are kept in `settings.json` (`root_folders`, `default_root`); stored paths of series in them start with `@root<id>/`. Point ManhuaReader (or Komga, Kavita) at each root folder too.
+
+API: `GET/POST /api/rootfolders`, `DELETE /api/rootfolders/{id}`, `PUT /api/rootfolders/default`, `GET /api/rootfolders/browse?path=`, `PUT /api/series/{id}/root-folder`, and `root_folder` on `POST /api/series`.
 
 ## Settings in the web UI
 

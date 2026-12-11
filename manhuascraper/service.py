@@ -37,7 +37,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from .adult import is_adult
 from . import chaptercheck, indexers, sidecar, sources, stats, webhook
-from .config import LATEST_PREFIX, Settings
+from . import folders as folder_picker
+from .config import LATEST_PREFIX, Settings, root_of, root_prefix
 from .db import (
     Chapter,
     ChapterRelease,
@@ -131,6 +132,11 @@ class AppSettings:
     latest_into_library: bool = False
     #: Add nothing while the latest folder's disk has less free space than this.
     latest_min_free_gb: int = 2000
+    #: More folders series can be kept in (4.7.0), like Sonarr's root folders: ``[{"id": 1, "path": "/manga2"}]``.
+    #: The library (MANHUASCRAPER_LIBRARY) is always one, with id 0. Managed in Settings › Root folders.
+    root_folders: list[dict] = field(default_factory=list)
+    #: Where new series go: 0 for the library, else a root folder's id.
+    default_root: int = 0
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -184,9 +190,12 @@ class Library:
         self.settings = settings or Settings.from_env()
         self.settings.library_dir.mkdir(parents=True, exist_ok=True)
         self.Session = make_sessionmaker(str(self.settings.db_path))
-        self.downloader = Downloader(self.settings.library_dir, self.settings.latest_dir)
+        self.downloader = Downloader(self.settings.library_dir, self.settings.latest_dir, self.settings.extra_roots)
         self.app_settings_path = self.settings.data_dir / "settings.json"
         self.app_settings = AppSettings.load(self.app_settings_path)
+        #: Where the container's mounts are listed (tests point it elsewhere), see manhuascraper.folders.
+        self.mountinfo = os.environ.get("MANHUASCRAPER_MOUNTINFO") or "/proc/self/mountinfo"
+        self._sync_roots()
         self.indexer_key = indexer_key or self.settings.indexer
 
         self._sources: dict[str, Source] = {}
@@ -358,15 +367,17 @@ class Library:
 
     def add_series(self, indexer_id: str | None = None, monitor: str = MonitorMode.ALL,
                    source: str | None = None, series_id: str | None = None,
-                   indexer_key: str | None = None, latest_site: LatestUpdate | None = None) -> int:
+                   indexer_key: str | None = None, latest_site: LatestUpdate | None = None,
+                   root: int | None = None) -> int:
         """Add a series by its indexer id, or by a site entry (``source`` + ``series_id``).
 
         Returns the library id. Adding something that is already in the
         library returns the existing id. With ``latest_site`` (a series from a site's
         latest-updates feed, see :mod:`manhuascraper.latest`) it goes to the latest releases
-        folder, linked to that site.
+        folder, linked to that site. ``root``: the root folder it goes to (default: Settings' default).
         """
         latest = latest_site is not None
+        root = self._check_root(self.app_settings.default_root if root is None else root, fallback=root is None)
         if indexer_id:
             ikey = indexer_key or self.indexer_key
             with self.Session() as session:
@@ -378,7 +389,7 @@ class Library:
             with self.Session.begin() as session:
                 series = Series(title=meta.title, library_title=meta.title, index_state=IndexState.LINKED)
                 self._apply_metadata(series, meta)
-                series.folder = self._unique_folder(session, meta.title, latest and self.latest.separate)
+                series.folder = self._unique_folder(session, meta.title, latest and self.latest.separate, root)
                 series.monitored = monitor != MonitorMode.NONE
                 if latest_site is not None:
                     series.links.append(SeriesSource(
@@ -397,7 +408,7 @@ class Library:
             with self.Session.begin() as session:
                 series = Series(title=details.title, library_title=details.title, index_state=IndexState.PENDING)
                 self._apply_site_metadata(series, details)
-                series.folder = self._unique_folder(session, details.title, latest and self.latest.separate)
+                series.folder = self._unique_folder(session, details.title, latest and self.latest.separate, root)
                 series.monitored = monitor != MonitorMode.NONE
                 series.links.append(SeriesSource(
                     source=source, source_series_id=series_id, title=details.title, url=details.url,
@@ -422,9 +433,9 @@ class Library:
         self._wake_worker.set()
         return sid
 
-    def _unique_folder(self, session: Session, title: str, latest: bool = False) -> str:
-        """A free folder name in the library (or, with ``latest``, the latest releases folder)."""
-        prefix = LATEST_PREFIX if latest else ""
+    def _unique_folder(self, session: Session, title: str, latest: bool = False, root: int = 0) -> str:
+        """A free folder name in the library, root folder ``root`` or, with ``latest``, the latest releases folder."""
+        prefix = LATEST_PREFIX if latest else root_prefix(root)
         base = safe_name(title)
         name, n = prefix + base, 2
         # Skip names used by another series, or folders already on disk
@@ -1343,6 +1354,185 @@ class Library:
                 Chapter.releases.any(ChapterRelease.blocked.is_(False)),  # no site has it: nothing to download
             )).all()
         return self.set_chapters_state(list(ids), True)
+
+    # ------------------------------------------------------------ root folders (4.7.0)
+
+    def _sync_roots(self) -> None:
+        """Fill ``settings.extra_roots`` (shared with the downloader) from settings.json."""
+        roots = self.settings.extra_roots
+        roots.clear()
+        for r in self.app_settings.root_folders:
+            try:
+                roots[int(r["id"])] = Path(r["path"])
+            except (KeyError, TypeError, ValueError):
+                log.warning("Ignored a broken root folder in settings.json: %r", r)
+
+    def _check_root(self, root: int, fallback: bool = False) -> int:
+        """A root folder id that exists (0 is the library). ``fallback``: a gone default means the library."""
+        root = int(root or 0)
+        if root and root not in self.settings.extra_roots:
+            if fallback:
+                return 0
+            raise ValueError("That root folder isn't set up any more")
+        return root
+
+    def root_folders(self) -> list[dict]:
+        """The library and every root folder: where, how many series, free space, and which is the default."""
+        counts: dict[int, int] = {}
+        with self.Session() as session:
+            for folder in session.scalars(select(Series.folder)):
+                if not (folder or "").startswith(LATEST_PREFIX):
+                    counts[root_of(folder)] = counts.get(root_of(folder), 0) + 1
+        out = []
+        for rid, path in [(0, self.settings.library_dir), *sorted(self.settings.extra_roots.items())]:
+            free = total = None
+            try:
+                usage = shutil.disk_usage(path)
+                free, total = usage.free, usage.total
+            except OSError:
+                pass
+            out.append({"id": rid, "path": str(path), "main": rid == 0, "default": rid == self.app_settings.default_root,
+                        "series": counts.get(rid, 0), "exists": path.is_dir(),
+                        "writable": path.is_dir() and os.access(path, os.W_OK), "free_bytes": free, "total_bytes": total})
+        if not any(r["default"] for r in out):
+            out[0]["default"] = True
+        return out
+
+    def _root_paths(self) -> list[Path]:
+        return [p for p in self.settings.roots()]
+
+    def folder_places(self) -> list[Path]:
+        """Where the folder browser starts: the mounted folders and the folders already in use."""
+        return folder_picker.places(folder_picker.read_mounts(self.mountinfo), self._root_paths(),
+                                    [self.settings.data_dir])
+
+    def browse_folders(self, path: str | None = None) -> dict:
+        """The folder browser behind Settings › Root folders: the places, or the folders in ``path``."""
+        starts = self.folder_places()
+        in_use = {str(p.resolve()): rid for rid, p in [(0, self.settings.library_dir), *self.settings.extra_roots.items()]}
+
+        def root_id(p: Path) -> int | None:
+            return in_use.get(str(p.resolve()))
+
+        place_list = [{"path": str(p), "root_id": root_id(p)} for p in starts]
+        if not (path or "").strip():
+            return {"places": place_list, "path": None, "parent": None, "folders": [], "more": False}
+        p = Path(os.path.abspath(path.strip()))
+        if not p.exists():
+            raise ValueError(folder_picker.not_mounted(str(p), starts))
+        if not folder_picker.allowed(p, starts, [self.settings.data_dir]):
+            raise ValueError(f"Only folders in {' or '.join(map(str, starts))} can be root folders: "
+                             "the folders mounted into ManhuaScraper.")
+        if not p.is_dir():
+            raise ValueError(f"{p} is a file, not a folder")
+        found, more = folder_picker.list_folders(p)
+        place = next((s for s in starts if folder_picker.inside(p, s)), None)
+        parent = None if place is None or p == place else p.parent
+        return {"places": place_list, "path": str(p), "parent": str(parent) if parent else None,
+                "root_id": root_id(p), "overlaps": [str(r) for r in self._root_paths()
+                                                     if r.resolve() != p.resolve() and (folder_picker.inside(p.resolve(), r.resolve())
+                                                                                        or folder_picker.inside(r.resolve(), p.resolve()))],
+                "folders": [{**f, "root_id": root_id(Path(f["path"]))} for f in found
+                            if folder_picker.allowed(Path(f["path"]), starts, [self.settings.data_dir])],
+                "more": more}
+
+    def add_root_folder(self, path: str) -> dict:
+        """Add a folder series can be downloaded into. It must be mounted, writable and apart from the others."""
+        if not (path or "").strip():
+            raise ValueError("Choose a folder, or type it as ManhuaScraper sees it, like /manga2")
+        p = Path(os.path.abspath(path.strip()))
+        starts = self.folder_places()
+        if not p.exists():
+            raise ValueError(folder_picker.not_mounted(str(p), starts))
+        if not p.is_dir():
+            raise ValueError(f"{p} is a file, not a folder")
+        if not folder_picker.allowed(p, starts, [self.settings.data_dir]):
+            raise ValueError(f"Root folders must be in {' or '.join(map(str, starts))}: the folders mounted into "
+                             f"ManhuaScraper. {folder_picker.mount_how(str(p))}")
+        for r in self._root_paths():
+            if folder_picker.inside(p.resolve(), r.resolve()) or folder_picker.inside(r.resolve(), p.resolve()):
+                raise ValueError(f"{p} overlaps {r}, which is already in use: series would be in two places at once. "
+                                 "Pick a folder beside it.")
+        if not os.access(p, os.W_OK):
+            raise ValueError(f"ManhuaScraper can't write in {p}. Mount it writable (not :ro) and give the app's user "
+                             "write access to the dataset.")
+        rid = max([0, *self.settings.extra_roots]) + 1
+        self.app_settings.root_folders = [*self.app_settings.root_folders, {"id": rid, "path": str(p)}]
+        self.app_settings.save(self.app_settings_path)
+        self._sync_roots()
+        with self.Session.begin() as session:
+            self._event(session, "settings", f"Added root folder {p}", "success")
+        return next(r for r in self.root_folders() if r["id"] == rid)
+
+    def remove_root_folder(self, root_id: int) -> None:
+        """Forget a root folder. Only an empty one: its series have to move first. Files are never touched."""
+        if root_id == 0:
+            raise ValueError("The library folder is set with MANHUASCRAPER_LIBRARY and can't be removed here")
+        if root_id not in self.settings.extra_roots:
+            raise KeyError(f"root folder {root_id}")
+        n = next(r["series"] for r in self.root_folders() if r["id"] == root_id)
+        if n:
+            raise ValueError(f"{n} series are kept in it. Move them to another root folder first "
+                             "(on a series: Edit, Root folder), then remove it.")
+        path = self.settings.extra_roots[root_id]
+        self.app_settings.root_folders = [r for r in self.app_settings.root_folders if int(r.get("id", -1)) != root_id]
+        if self.app_settings.default_root == root_id:
+            self.app_settings.default_root = 0
+        self.app_settings.save(self.app_settings_path)
+        self._sync_roots()
+        with self.Session.begin() as session:
+            self._event(session, "settings", f"Removed root folder {path} (its files stay)", "info")
+
+    def set_default_root(self, root_id: int) -> None:
+        self.app_settings.default_root = self._check_root(root_id)
+        self.app_settings.save(self.app_settings_path)
+
+    def move_series_to_root(self, series_id: int, root_id: int) -> int:
+        """Move a series' folder (chapters, cover, manhua.json) into another root folder. Returns the files moved.
+
+        The folder gets a free name there; stored paths follow. Can be run again: it picks up what
+        a download wrote meanwhile. Other tools' files stay in the old folder, which is kept then.
+        """
+        root_id = self._check_root(root_id)
+        target = self.settings.library_dir if root_id == 0 else self.settings.extra_roots[root_id]
+        if not target.is_dir() or not os.access(target, os.W_OK):
+            raise ValueError(f"ManhuaScraper can't write in {target}: is it still mounted?")
+        n = 0
+        with self._series_lock(series_id), self.Session.begin() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                raise KeyError(f"series {series_id}")
+            if s.folder and root_of(s.folder) == root_id and not s.folder.startswith(LATEST_PREFIX):
+                old_dir = None  # already there: only stray files (from an earlier, cut short move) follow
+            else:
+                old_dir = self.settings.path(s.folder) if s.folder else self.downloader.series_dir(s)
+                s.folder = self._unique_folder(session, s.file_title, False, root_id)
+            new_dir = self.settings.path(s.folder)
+            new_dir.mkdir(parents=True, exist_ok=True)
+            for ch in s.chapters:
+                if not ch.file_path:
+                    continue
+                src = self.settings.path(ch.file_path)
+                if src.parent == new_dir:
+                    continue
+                dst = new_dir / src.name
+                if src.is_file():
+                    if dst.exists():
+                        dst = new_dir / f"{src.stem} ({ch.id}){src.suffix}"
+                    shutil.move(str(src), str(dst))
+                    n += 1
+                elif not dst.is_file():
+                    continue  # gone: leave the path, the normal file check deals with it
+                ch.file_path = self.settings.rel(dst)
+            if old_dir is not None and old_dir != new_dir and old_dir.is_dir():
+                for cover in old_dir.glob("cover.*"):
+                    if not (new_dir / cover.name).exists():
+                        shutil.move(str(cover), str(new_dir / cover.name))
+                self._delete_series_files(old_dir, [])  # the sidecar, and the folder once empty
+            where = "the library" if root_id == 0 else str(target)
+            self._event(session, "moved", f"Moved {s.title} to {where} ({n} files)", "success", s)
+        self.sidecars.mark(series_id)
+        return n
 
     def save_app_settings(self, **changes) -> AppSettings:
         for k, v in changes.items():

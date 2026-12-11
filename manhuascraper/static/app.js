@@ -12,6 +12,7 @@ function esc(s) {
 }
 
 const ICONS = {
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
   library: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5A2.5 2.5 0 0 1 4 21.5z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -1002,7 +1003,15 @@ function renderResults() {
   $$("[data-add]", box).forEach(b => b.onclick = () => addDialog(addState.results[+b.dataset.add]));
 }
 
-function addDialog(r) {
+/** The library and the root folders (4.7.0), for the Add dialog and a series' Move. */
+const rootName = f => f.main ? `${f.path} (library)` : f.path;
+const rootRadios = (roots, picked) => `<div class="radio-cards" id="rootPick">${roots.map(f => `<label><input type="radio" name="root" value="${f.id}" ${f.id === picked ? "checked" : ""} ${f.writable ? "" : "disabled"}>
+  <span><b>${esc(rootName(f))}</b><small>${f.writable ? `${f.free_bytes != null ? `${fmtBytes(f.free_bytes)} free · ` : ""}${f.series} series` : "Can't write here: not mounted, or read only"}</small></span></label>`).join("")}</div>`;
+
+async function addDialog(r) {
+  let roots = [];
+  try { roots = await api("/rootfolders"); } catch { /* older server or a hiccup: no choice, the default is used */ }
+  const picked = (roots.find(f => f.default) || roots[0] || {}).id;
   const opts = [
     ["all", "All chapters", "Download every chapter now, then new ones as they come out."],
     ["future", "Future chapters", "Only download chapters released from now on."],
@@ -1017,7 +1026,8 @@ function addDialog(r) {
           <div class="muted small" style="margin-top:8px">${r.site ? "The details come from the metadata index once a match is found." : "ManhuaScraper looks for it on every site and merges their chapter lists."}</div></div></div>
       <div class="field"><span>Monitor</span><div class="radio-cards">
         ${opts.map(([v, t, d], i) => `<label><input type="radio" name="mon" value="${v}" ${i === 0 ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
-      </div></div>`,
+      </div></div>
+      ${roots.length > 1 ? `<div class="field"><span>Root folder</span>${rootRadios(roots, picked)}</div>` : ""}`,
     foot: `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mAdd">${icon("plus")} Add Series</button>`,
     onMount: (bg, close) => {
       $("#mAdd", bg).onclick = async e => {
@@ -1027,6 +1037,8 @@ function addDialog(r) {
         const monitor = $("input[name=mon]:checked", bg).value;
         try {
           const body = r.site ? { source: r.source, series_id: r.series_id, monitor } : { indexer_id: r.indexer_id, indexer: r.indexer, monitor };
+          const root = $("input[name=root]:checked", bg);
+          if (root) body.root_folder = +root.value;
           const { id } = await api("/series", { method: "POST", body });
           close();
           r.library_id = id;
@@ -1137,7 +1149,7 @@ async function seriesPage(id) {
             <div><b>List sites</b><span>${extrasLabel(s)} <button class="link-btn" id="pickExtras">Change</button></span></div>
             <div><b>Sites</b><span>${esc(sitesLabel(s))}</span></div>
             <div><b>Last checked</b><span>${ago(s.last_checked_at)}</span></div>
-            <div><b>Folder</b><span>${esc(s.folder || "")}</span></div>
+            <div><b>Folder</b><span>${esc(s.path || s.folder || "")}</span></div>
           </div>
           ${s.description ? `<div class="desc clamp" id="desc">${esc(s.description)}</div><button class="link-btn desc-more" id="descMore" hidden>Show more</button>` : ""}
           ${s.genres.length ? `<div class="tags" style="margin-top:12px">${s.genres.map(g => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
@@ -1179,6 +1191,7 @@ async function seriesPage(id) {
       <button class="tbtn" id="dlMissing">${icon("download")}Download Missing</button>
       <div class="sep"></div>
       <button class="tbtn" id="monToggle">${icon("bookmark")}<span id="monLabel"></span></button>
+      <button class="tbtn" id="moveRoot">${icon("folder")}Move</button>
       <div class="spacer"></div>
       ${s.url ? `<a class="tbtn" href="${esc(s.url)}" target="_blank" rel="noopener">${icon("external")}${esc(s.indexer_name || indexer.name)}</a>` : ""}
       <button class="tbtn" id="del">${icon("trash")}Delete</button>
@@ -1400,6 +1413,7 @@ async function seriesPage(id) {
     e.target.textContent = expand ? "Collapse all" : "Expand all";
   };
   $("#monToggle").onclick = toggleMonitor;
+  $("#moveRoot").onclick = () => moveDialog(s, reload);
   $("#refresh").onclick = async e => {
     const b = e.currentTarget;
     b.disabled = true; b.classList.add("spin");
@@ -1838,6 +1852,127 @@ async function wantedPage(kind, page = 1) {
 
 // ================================================================== settings
 
+/** Move a series' folder to another root folder (4.7.0): its chapter files, cover and manhua.json go along. */
+async function moveDialog(s, done) {
+  let roots;
+  try { roots = await api("/rootfolders"); } catch (err) { toast(err.message, "error"); return; }
+  if (roots.length < 2) {
+    toast("There is only the library folder. Add root folders in Settings, Root folders, to move series between them.", "info");
+    return;
+  }
+  modal({
+    title: "Move to another root folder",
+    body: `<p class="small" style="margin-top:0">Now in <code>${esc(s.path || s.folder || "")}</code>. The folder, its chapter files, cover and manhua.json move to the root folder you pick. Between two disks or datasets this copies every file, which can take a while for a long series.</p>
+      ${rootRadios(roots, s.root_folder ?? 0)}`,
+    foot: `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mMove">${icon("folder")} Move</button>`,
+    onMount: (bg, close) => {
+      $("#mMove", bg).onclick = async e => {
+        const btn = e.currentTarget;
+        const to = +$("input[name=root]:checked", bg).value;
+        if (to === (s.root_folder ?? 0)) { close(); return; }
+        btn.disabled = true;
+        btn.innerHTML = `<span class="spinner"></span> Moving…`;
+        try {
+          const r = await api(`/series/${s.id}/root-folder`, { method: "PUT", body: { root_folder: to } });
+          close();
+          toast(`Moved ${plural(r.moved_files, "file")} to ${r.path}`, "success");
+          done();
+        } catch (err) {
+          toast(err.message, "error");
+          btn.disabled = false;
+          btn.innerHTML = `${icon("folder")} Move`;
+        }
+      };
+    },
+  });
+}
+
+/** Pick a folder ManhuaScraper can see (4.7.0): starts at the folders mounted into the container. */
+function folderBrowser(onPick) {
+  let at = null;
+  modal({
+    title: "Add a root folder",
+    body: `<div class="folder-browser"><div class="fb-head" id="fbHead"></div><div class="fb-list" id="fbList"><div class="muted small">Looking…</div></div></div>
+      <p class="muted small" id="fbNote"></p>
+      <p class="muted small">Not listed? ManhuaScraper runs in a container and only sees the folders mounted into it. Add the folder as a volume in its YAML
+        (on TrueNAS: Apps, ManhuaScraper, Edit), like <code style="white-space:nowrap">- /mnt/pool/manga2:/manga2</code>, restart the app, and it shows up here. Or type a folder it sees:</p>
+      <div class="row" style="display:flex;gap:8px"><input class="input" id="fbPath" placeholder="/manga2" style="flex:1" autocomplete="off"><button class="btn" id="fbTyped">Add</button></div>`,
+    foot: `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="fbAdd" disabled>${icon("plus")} Add this folder</button>`,
+    onMount: (bg, close) => {
+      const draw = () => {
+        const top = !at.path;
+        $("#fbHead", bg).innerHTML = top ? `<b>Folders ManhuaScraper can see</b>`
+          : `<button class="btn small ghost" id="fbUp">${icon("up")} ${at.parent ? "Up" : "All folders"}</button><code>${esc(at.path)}</code>`;
+        const list = top ? at.places : at.folders;
+        $("#fbList", bg).innerHTML = list.length ? list.map(f => `<button type="button" class="fb-item" data-path="${esc(f.path)}">${icon("folder")}<span>${esc(top ? f.path : f.name)}</span>
+            ${f.root_id != null ? `<span class="badge">${f.root_id === 0 ? "Library" : "Root folder"}</span>` : ""}${icon("chevron")}</button>`).join("")
+          : `<div class="muted small">${top ? "No mounted folders found." : "No folders in here."}</div>`;
+        const taken = at.root_id != null || (at.overlaps || []).length;
+        $("#fbNote", bg).textContent = top ? "" : at.root_id != null ? "This folder is already in use."
+          : (at.overlaps || []).length ? `It overlaps ${at.overlaps.join(", ")}: series would be in two places at once. Pick a folder beside it.`
+          : at.more ? "Only the first 1,000 folders are listed." : "";
+        $("#fbAdd", bg).disabled = top || !!taken;
+        if ($("#fbUp", bg)) $("#fbUp", bg).onclick = () => open(at.parent);
+      };
+      const open = async path => {
+        try {
+          at = await api(`/rootfolders/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+          draw();
+        } catch (err) { toast(err.message, "error"); }
+      };
+      $("#fbList", bg).onclick = e => { const b = e.target.closest("[data-path]"); if (b) open(b.dataset.path); };
+      const add = async (path, btn) => {
+        btn.disabled = true;
+        try {
+          const r = await api("/rootfolders", { method: "POST", body: { path } });
+          close();
+          toast(`Added ${r.path}`, "success");
+          onPick(r);
+        } catch (err) { toast(err.message, "error"); btn.disabled = false; }
+      };
+      $("#fbAdd", bg).onclick = e => add(at.path, e.currentTarget);
+      $("#fbTyped", bg).onclick = e => { const v = $("#fbPath", bg).value.trim(); if (v) add(v, e.currentTarget); };
+      open(null);
+    },
+  });
+}
+
+/** Settings › Root folders (4.7.0): the library and more folders to download into. */
+async function drawRootFolders() {
+  const card = $("#rootFolders");
+  if (!card) return;
+  let roots;
+  try { roots = await api("/rootfolders"); } catch (err) { card.innerHTML = `<div class="muted small">${esc(err.message)}</div>`; return; }
+  card.innerHTML = `<div class="table-wrap" style="border:0;border-radius:0"><table class="list">
+      <thead><tr><th>Folder</th><th class="num">Series</th><th class="num">Free</th><th>New series</th><th></th></tr></thead>
+      <tbody>${roots.map(f => `<tr data-root="${f.id}"><td><code>${esc(f.path)}</code>${f.main ? ` <span class="muted small">library, MANHUASCRAPER_LIBRARY</span>` : ""}
+          ${f.writable ? "" : `<div class="small" style="color:var(--err)">Can't write here: not mounted, or read only</div>`}</td>
+        <td class="num">${f.series}</td><td class="num" style="white-space:nowrap">${f.free_bytes != null ? fmtBytes(f.free_bytes) : "–"}</td>
+        <td><label class="check-row"><input type="radio" name="defaultRoot" value="${f.id}" ${f.default ? "checked" : ""}><span>${f.default ? "Default" : ""}</span></label></td>
+        <td>${f.main ? "" : `<button type="button" class="btn small icon ghost" data-rm-root="${f.id}" title="Remove" aria-label="Remove ${esc(f.path)}">${icon("trash")}</button>`}</td></tr>`).join("")}
+      </tbody></table></div>
+    <div class="help" style="padding:10px 16px 14px;display:flex;gap:12px;align-items:flex-start">
+      <button type="button" class="btn small" id="addRoot">${icon("plus")} Add root folder</button>
+      <span>Like Sonarr's root folders: new series go to the default one, or the one you pick when adding. A series moves with <b>Move</b> on its page.
+        Only folders mounted into the container (a volume in the app's YAML, writable) can be added; removing one keeps its files.</span></div>`;
+  $("#addRoot").onclick = () => folderBrowser(drawRootFolders);
+  card.onchange = async e => {
+    if (e.target.name !== "defaultRoot") return;
+    try { await api("/rootfolders/default", { method: "PUT", body: { root_folder: +e.target.value } }); toast("New series go there now", "success"); }
+    catch (err) { toast(err.message, "error"); }
+    drawRootFolders();
+  };
+  card.onclick = async e => {
+    const b = e.target.closest("[data-rm-root]");
+    if (!b) return;
+    const f = roots.find(x => x.id === +b.dataset.rmRoot);
+    if (!await confirmDialog({ title: `Remove ${f.path}?`, text: "ManhuaScraper stops using it. Nothing on disk is deleted.", ok: "Remove", danger: true })) return;
+    try { await api(`/rootfolders/${f.id}`, { method: "DELETE" }); toast(`Removed ${f.path}`, "success"); }
+    catch (err) { toast(err.message, "error"); }
+    drawRootFolders();
+  };
+}
+
 async function settingsPage() {
   sourcesCache = null;
   const [s, st, sources, indexer] = await Promise.all([api("/settings"), api("/status"), getSources(), getIndexer()]);
@@ -1901,8 +2036,9 @@ async function settingsPage() {
         ${row("Library view", `<div class="seg" id="libv">${[["posters", "Posters"], ["overview", "Overview"], ["table", "Table"]].map(([k, l]) => `<button type="button" data-libv="${k}" class="${ui.libView === k ? "on" : ""}">${l}</button>`).join("")}</div>`)}
         ${row("Poster size", `<div class="seg" id="psize">${[["s", "Small"], ["m", "Medium"], ["l", "Large"]].map(([k, l]) => `<button type="button" data-psize="${k}" class="${ui.posterSize === k ? "on" : ""}">${l}</button>`).join("")}</div>`)}
       </div></div>
-      <div class="card"><div class="card-head"><h3>Folders</h3></div><div class="card-body">
-        ${row("Library", `<code>${esc(s.library_dir)}</code>`, "Set with MANHUASCRAPER_LIBRARY (a volume in Docker). Point Komga or Kavita at this folder.")}
+      <div class="card"><div class="card-head"><h3>Root folders</h3><span class="muted small">Where series are downloaded to. Point ManhuaReader, Komga or Kavita at each.</span></div>
+        <div id="rootFolders"><div class="muted small" style="padding:14px 16px">Looking…</div></div></div>
+      <div class="card"><div class="card-head"><h3>App data</h3></div><div class="card-body">
         ${row("App data", `<code>${esc(s.data_dir)}</code>`, "Database and settings. Set with MANHUASCRAPER_DATA.")}
       </div></div>
     </div>`;
@@ -1978,6 +2114,7 @@ async function settingsPage() {
       settingsPage();
     } catch (err) { toast(err.message, "error"); b.disabled = false; }
   });
+  drawRootFolders();
   $("#writeSidecars").onclick = async e => {
     e.target.disabled = true;
     try { const r = await api("/settings/sidecars/write", { method: "POST" }); toast(r.written ? `Wrote ${plural(r.written, "file")}` : "Every manhua.json was up to date", "success"); }
