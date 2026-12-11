@@ -172,6 +172,8 @@ class Progress:
 LIMIT_RANGES = {"chapters": (1, 10), "pages": (1, 16), "images_per_second": (0.5, 50.0)}
 #: Series of the latest releases folder are checked by the normal monitor only this often (feeds do the rest).
 LATEST_RECHECK_DAYS = 7
+#: Queued chapters looked at to find one a site with a free slot can start (was 2,000 before 4.9.0).
+CLAIM_WINDOW = 5000
 #: Never run more download threads than this, whatever the settings add up to.
 MAX_WORKERS = 48
 
@@ -1625,7 +1627,7 @@ class Library:
             with self.Session() as session:
                 q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source).join(Series)
                      .where(Chapter.state == DownloadState.QUEUED)
-                     .order_by(*queue_order()).limit(2000))
+                     .order_by(*queue_order()).limit(CLAIM_WINDOW))
                 if ready_only:
                     q = q.where(or_(Chapter.retry_at.is_(None), Chapter.retry_at <= utcnow()))
                 rows = session.execute(q).all()
@@ -1889,6 +1891,7 @@ class Library:
     # ------------------------------------------------------------ lifecycle
 
     def start(self) -> None:
+        _raise_open_files_limit()
         # Chapters left "downloading" by a crash or restart go back in the queue.
         with self.Session.begin() as session:
             session.execute(update(Chapter).where(Chapter.state == DownloadState.DOWNLOADING)
@@ -1917,6 +1920,20 @@ class Library:
         self.import_lists.close()
         self.extras.close()
         stats.close(self)
+
+
+def _raise_open_files_limit(want: int = 65536) -> None:
+    """Allow more open files than the usual 1,024 (4.9.0): every download keeps connections open."""
+    try:
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = want if hard == resource.RLIM_INFINITY else min(want, hard)
+        if soft != resource.RLIM_INFINITY and soft < target:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+            log.info("Open files limit raised from %s to %s", soft, target)
+    except (ImportError, ValueError, OSError) as exc:  # Windows, or not allowed
+        log.debug("Could not raise the open files limit: %s", exc)
 
 
 def _numbers(nums: list[float], limit: int = 10) -> str:

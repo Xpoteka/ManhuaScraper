@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import queue
 import threading
 import time
 from typing import Any, Iterator
@@ -56,35 +55,6 @@ def first_in_line() -> Iterator[None]:
 
 def _is_urgent() -> bool:
     return getattr(_local, "urgent", False)
-
-
-class _Turns:
-    """A lock where callers marked :func:`first_in_line` go before the others waiting."""
-
-    def __init__(self) -> None:
-        self._cond = threading.Condition()
-        self._busy = False
-        self._urgent = 0
-
-    @contextlib.contextmanager
-    def hold(self) -> Iterator[None]:
-        urgent = _is_urgent()
-        with self._cond:
-            if urgent:
-                self._urgent += 1
-            try:
-                while self._busy or (not urgent and self._urgent):
-                    self._cond.wait()
-            finally:
-                if urgent:
-                    self._urgent -= 1
-            self._busy = True
-        try:
-            yield
-        finally:
-            with self._cond:
-                self._busy = False
-                self._cond.notify_all()
 
 
 class RateLimiter:
@@ -143,7 +113,7 @@ class HttpClient:
     ) -> None:
         self.impersonate = impersonate
         self.timeout = timeout
-        self.session = self._new_session()
+        self._session = self._new_session()
         self.limiter = RateLimiter(rate_limit)
         self.retries = retries
         #: How many times a site told us to slow down (429/503); shown in the UI.
@@ -151,53 +121,87 @@ class HttpClient:
         # curl_cffi sessions are not thread-safe, so each request borrows one
         # session from the pool. The first one is ``self.session`` (it holds
         # the cookies sources set); more are made when they are needed.
-        self._pool: queue.LifoQueue = queue.LifoQueue()
-        self._pool.put(self.session)
-        self._sessions = [self.session]
+        # Requests marked first_in_line() get the next free session before the others.
+        self._sessions = [self._session]
+        self._idle = [self._session]
         self._pool_size = max(1, pool_size)
-        self._pool_lock = threading.Lock()
-        self._single = _Turns()
+        self._cond = threading.Condition()
+        self._urgent = 0
+        self._closed = False
+
+    @property
+    def session(self) -> cffi.Session:
+        """The first session: it holds the cookies sources set, and new ones copy it."""
+        return self._session
+
+    @session.setter
+    def session(self, value: cffi.Session) -> None:  # tests swap in a scripted session
+        with self._cond:
+            old = self._session
+            self._session = value
+            self._sessions = [value if s is old else s for s in self._sessions]
+            self._idle = [value if s is old else s for s in self._idle]
 
     def _new_session(self) -> cffi.Session:
-        session = cffi.Session(impersonate=self.impersonate, timeout=self.timeout)
+        # One curl handle per session, not one per thread that ever used it (4.9.0). The pool
+        # already hands a session to one thread at a time; with a handle per thread, every
+        # download worker kept its own handle (and open connection) for every session of every
+        # site, until the app ran out of open files ("[Errno 24] Too many open files").
+        try:
+            session = cffi.Session(impersonate=self.impersonate, timeout=self.timeout,
+                                   use_thread_local_curl=False)
+        except TypeError:  # curl_cffi before 0.10
+            session = cffi.Session(impersonate=self.impersonate, timeout=self.timeout)
         session.headers.update(DEFAULT_HEADERS)
         return session
 
     def set_pool_size(self, size: int) -> None:
         """Allow up to ``size`` requests at the same time."""
-        with self._pool_lock:
+        with self._cond:
             self._pool_size = max(1, size)
+            self._cond.notify_all()
 
     def set_rate(self, rate: float) -> None:
         self.limiter.set_rate(rate)
 
     @contextlib.contextmanager
     def _borrowed(self) -> Iterator[cffi.Session]:
-        if self._pool_size == 1:
-            # One session: requests take turns (the web UI and the download
-            # workers share one client per source).
-            with self._single.hold():
-                yield self.session
-            return
         session = self._borrow()
         try:
             yield session
         finally:
-            self._pool.put(session)
+            self._give_back(session)
 
     def _borrow(self) -> cffi.Session:
-        try:
-            return self._pool.get_nowait()
-        except queue.Empty:
-            pass
-        with self._pool_lock:
-            if len(self._sessions) < self._pool_size:
-                session = self._new_session()
-                session.headers.update(self.session.headers)
-                session.cookies.update(self.session.cookies)
-                self._sessions.append(session)
-                return session
-        return self._pool.get()
+        urgent = _is_urgent()
+        with self._cond:
+            if urgent:
+                self._urgent += 1
+            try:
+                while True:
+                    if self._idle and (urgent or not self._urgent):
+                        return self._idle.pop()
+                    if len(self._sessions) < self._pool_size:
+                        session = self._new_session()
+                        session.headers.update(self.session.headers)
+                        session.cookies.update(self.session.cookies)
+                        self._sessions.append(session)
+                        return session
+                    self._cond.wait()
+            finally:
+                if urgent:
+                    self._urgent -= 1
+
+    def _give_back(self, session: cffi.Session) -> None:
+        with self._cond:
+            extra = session is not self.session and len(self._sessions) > self._pool_size
+            if self._closed or extra:  # closed meanwhile, or the pool got smaller
+                if extra:
+                    self._sessions.remove(session)
+                session.close()
+            else:
+                self._idle.append(session)
+            self._cond.notify_all()
 
     def request(self, method: str, url: str, *, check: bool = True, **kwargs: Any) -> cffi.Response:
         last_exc: Exception | None = None
@@ -248,5 +252,9 @@ class HttpClient:
             session.cookies.set(name, value, domain=domain)
 
     def close(self) -> None:
-        for session in list(self._sessions):
+        """Close the idle sessions now and the busy ones when their request ends."""
+        with self._cond:
+            self._closed = True
+            idle, self._idle = self._idle, []
+        for session in idle:
             session.close()
