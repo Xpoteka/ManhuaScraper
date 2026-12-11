@@ -103,12 +103,14 @@ def chapter_title(c: Chapter, names: dict | None) -> str | None:
     return chapter_name(c.title, c.number) or ((names or {}).get(number_key(c.number)) or {}).get("title")
 
 
-def folder_of(library_dir: Path, series: Series, latest_dir: Path | None = None) -> Path:
-    return stored_path(library_dir, latest_dir, series.folder or safe_name(series.title))
+def folder_of(library_dir: Path, series: Series, latest_dir: Path | None = None,
+              extra_roots: dict[int, Path] | None = None) -> Path:
+    return stored_path(library_dir, latest_dir, series.folder or safe_name(series.title), extra_roots)
 
 
 def build(series: Series, extra: SeriesExtra | None, chapters: list[Chapter], folder: Path,
-          library_dir: Path, latest_dir: Path | None = None) -> dict[str, Any]:
+          library_dir: Path, latest_dir: Path | None = None,
+          extra_roots: dict[int, Path] | None = None) -> dict[str, Any]:
     """The file's content for ``series`` (without ``updated_at``)."""
     names = (extra.chapter_names if extra else None) or {}
     out_chapters = []
@@ -116,7 +118,7 @@ def build(series: Series, extra: SeriesExtra | None, chapters: list[Chapter], fo
         if c.state != DownloadState.DOWNLOADED or not c.file_path:
             continue
         try:
-            rel = stored_path(library_dir, latest_dir, c.file_path).relative_to(folder)
+            rel = stored_path(library_dir, latest_dir, c.file_path, extra_roots).relative_to(folder)
         except ValueError:
             continue  # a file outside the series folder (never written so, but be safe)
         out_chapters.append({
@@ -194,19 +196,20 @@ class Sidecars:
     def write(self, series_ids: list[int] | None = None) -> int:
         """Write the files of these series (None: every series). Returns how many changed."""
         library_dir, latest_dir = self.lib.settings.library_dir, self.lib.settings.latest_dir
+        roots = self.lib.settings.extra_roots
         changed = 0
         with self.lib.Session() as session:
             q = select(Series)
             if series_ids is not None:
                 q = q.where(Series.id.in_(series_ids))
             for s in session.scalars(q):
-                folder = folder_of(library_dir, s, latest_dir)
+                folder = folder_of(library_dir, s, latest_dir, roots)
                 if not folder.is_dir():
                     continue
                 extra = session.get(SeriesExtra, s.id)
                 chapters = list(session.scalars(select(Chapter).where(Chapter.series_id == s.id)))
                 try:
-                    if write_if_changed(folder, build(s, extra, chapters, folder, library_dir, latest_dir)):
+                    if write_if_changed(folder, build(s, extra, chapters, folder, library_dir, latest_dir, roots)):
                         changed += 1
                 except OSError as exc:
                     log.warning("Could not write %s in %s: %s", NAME, folder, exc)

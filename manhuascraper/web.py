@@ -17,6 +17,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import __version__, auth as authmod, filters, forecast, indexers, latest, lists, extras, sources, stats, thumbs, webhook
 from .auth import Auth, AuthError
+from .config import root_of
 from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, LatestState, Series, SeriesExtra, SeriesSource, queue_order
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .librarylist import LibraryList, Payload, series_item
@@ -180,6 +181,16 @@ class AddSeries(BaseModel):
     source: str | None = None
     series_id: str | None = None
     monitor: str = MonitorMode.ALL
+    #: The root folder it goes to (4.8.0): 0 the library, else a root folder's id. Default: Settings' default.
+    root_folder: int | None = None
+
+
+class RootFolderIn(BaseModel):
+    path: str
+
+
+class RootFolderPick(BaseModel):
+    root_folder: int
 
 
 class CustomFilterBody(BaseModel):
@@ -763,7 +774,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         if not body.indexer_id and not (body.source and body.series_id):
             raise HTTPException(400, "Give indexer_id, or source and series_id")
         sid = _run(lib.add_series, body.indexer_id, body.monitor, body.source, body.series_id,
-                   _check_indexer(body.indexer))
+                   _check_indexer(body.indexer), root=body.root_folder)
         return {"id": sid}
 
     @app.get("/api/series/{series_id}")
@@ -776,6 +787,8 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             _hidden_404(s)
             counts = filters.chapter_counts(session, series_id).get(series_id, filters.EMPTY_COUNTS)
             out = {**series_json(s, counts), "extras": extras_json(session.get(SeriesExtra, series_id)),
+                   "root_folder": None if s.in_latest else root_of(s.folder),
+                   "path": str(lib.downloader.series_dir(s)),
                    "chapters": [chapter_json(c, releases=True) for c in reversed(s.chapters)]}
         out["forecast"] = forecast.series_forecast(lib, series_id)
         return out
@@ -787,6 +800,17 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         if body.adult and _hide_adult():  # just marked 18+ while those are hidden
             return {"id": series_id, "adult": True, "hidden": True}
         return get_series(series_id)
+
+    @app.put("/api/series/{series_id}/root-folder")
+    def move_series_root(series_id: int, body: RootFolderPick):
+        """Move the series' folder into another root folder (4.8.0); its files move with it."""
+        with lib.Session() as session:
+            s = session.get(Series, series_id)
+            if s is None:
+                raise HTTPException(404, "Series not found")
+            _hidden_404(s)
+        moved = _run(lib.move_series_to_root, series_id, body.root_folder)
+        return {**get_series(series_id), "moved_files": moved}
 
     @app.delete("/api/series/{series_id}", status_code=204)
     def delete_series(series_id: int, delete_files: bool = False):
@@ -998,6 +1022,29 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 hidden = _hidden_ids(session)
         return [p.__dict__ for p in sorted(list(lib.active.values()), key=lambda p: p.started_at)
                 if p.series_id not in hidden]
+
+    # ---------------------------------------------------------------- root folders (4.8.0)
+
+    @app.get("/api/rootfolders")
+    def get_root_folders():
+        return lib.root_folders()
+
+    @app.post("/api/rootfolders", status_code=201)
+    def add_root_folder(body: RootFolderIn):
+        return _run(lib.add_root_folder, body.path)
+
+    @app.delete("/api/rootfolders/{root_id}", status_code=204)
+    def remove_root_folder(root_id: int):
+        _run(lib.remove_root_folder, root_id)
+
+    @app.put("/api/rootfolders/default")
+    def default_root_folder(body: RootFolderPick):
+        _run(lib.set_default_root, body.root_folder)
+        return lib.root_folders()
+
+    @app.get("/api/rootfolders/browse")
+    def browse_root_folders(path: str | None = None):
+        return _run(lib.browse_folders, path)
 
     @app.get("/api/settings")
     def get_settings():
