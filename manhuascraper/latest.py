@@ -521,30 +521,39 @@ class LatestReleases:
         return {"moved": moved, "files": files, "failed": failed}
 
     def _move_series(self, series_id: int) -> int:
+        """Move one series. The files are copied with no database transaction open (a move across
+        datasets copies, which takes a while), so downloads and checks are never locked out."""
         lib = self.lib
         n = 0
-        with lib._series_lock(series_id), lib.Session.begin() as session:
-            s = session.get(Series, series_id)
-            if s is None:
-                return 0
-            old_dir = lib.settings.path(s.folder) if s.folder else None
-            if s.folder and s.folder.startswith(LATEST_PREFIX):
-                s.folder = lib._unique_folder(session, s.file_title, False)
-            new_dir = lib.settings.path(s.folder) if s.folder else lib.downloader.series_dir(s)
+        with lib._series_lock(series_id):
+            with lib.Session.begin() as session:  # short: pick the new folder, so new downloads go there
+                s = session.get(Series, series_id)
+                if s is None:
+                    return 0
+                old_dir = lib.settings.path(s.folder) if s.folder else None
+                if s.folder and s.folder.startswith(LATEST_PREFIX):
+                    s.folder = lib._unique_folder(session, s.file_title, False)
+                new_dir = lib.settings.path(s.folder) if s.folder else lib.downloader.series_dir(s)
+                files = [(ch.id, ch.file_path) for ch in s.chapters
+                         if (ch.file_path or "").startswith(LATEST_PREFIX)]
             new_dir.mkdir(parents=True, exist_ok=True)
-            for ch in s.chapters:
-                if not (ch.file_path or "").startswith(LATEST_PREFIX):
-                    continue
-                src = lib.settings.path(ch.file_path)
+            paths: dict[int, str] = {}
+            for cid, rel in files:
+                src = lib.settings.path(rel)
                 dst = new_dir / src.name
                 if src.is_file():
                     if dst.exists() and dst != src:
-                        dst = new_dir / f"{src.stem} ({ch.id}){src.suffix}"
+                        dst = new_dir / f"{src.stem} ({cid}){src.suffix}"
                     shutil.move(str(src), str(dst))
                     n += 1
                 elif not dst.is_file():
                     continue  # gone: leave the path, the normal file check deals with it
-                ch.file_path = lib.settings.rel(dst)
+                paths[cid] = lib.settings.rel(dst)
+            if paths:
+                with lib.Session.begin() as session:
+                    for ch in session.scalars(select(Chapter).where(Chapter.id.in_(list(paths)))):
+                        if ch.file_path and ch.file_path.startswith(LATEST_PREFIX):
+                            ch.file_path = paths[ch.id]
             if old_dir is not None and old_dir != new_dir and old_dir.is_dir():
                 for cover in old_dir.glob("cover.*"):
                     if not (new_dir / cover.name).exists():
