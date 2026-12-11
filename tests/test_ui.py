@@ -444,14 +444,15 @@ def test_browser_download_speed(live_server, ui_lib, viewport):
             page.goto(live_server + "/#/settings")
             row = page.locator('[data-limits="uifake"]')
             row.wait_for()
-            assert row.locator('[data-limit="chapters"]').input_value() == "3"
+            assert row.locator('[data-limit="chapters"]').input_value() == "5"  # 4.9.0 default
             row.locator('[data-limit="images_per_second"]').fill("15")
-            row.locator('[data-limit="pages"]').fill("6")
+            row.locator('[data-limit="pages"]').fill("8")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
             shot(page, viewport, "settings-speed")
             page.click("#save")
             page.wait_for_selector(".toast")
-            assert ui_lib.download_limits()["uifake"] == {"chapters": 3, "pages": 6, "images_per_second": 15.0}
+            assert ui_lib.download_limits()["uifake"] == {"chapters": 5, "pages": 8, "images_per_second": 15.0}
+            assert ui_lib.app_settings.download_limits["uifake"] == {"pages": 8, "images_per_second": 15.0}
             assert not errors, errors
             browser.close()
     finally:
