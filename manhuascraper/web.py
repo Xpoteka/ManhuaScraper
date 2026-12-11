@@ -17,7 +17,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import __version__, auth as authmod, filters, forecast, indexers, latest, lists, extras, sources, stats, thumbs, webhook
 from .auth import Auth, AuthError
-from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, LatestState, Series, SeriesExtra, SeriesSource
+from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, LatestState, Series, SeriesExtra, SeriesSource, queue_order
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .librarylist import LibraryList, Payload, series_item
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
@@ -928,7 +928,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             rows = session.execute(
                 select(Chapter, Series.title).join(Series)
                 .where(Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING]), *_visible())
-                .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number).limit(500)
+                .order_by(*queue_order()).limit(500)
             ).all()
             total = session.scalar(select(func.count()).select_from(Chapter).join(Series).where(
                 Chapter.state.in_([DownloadState.QUEUED, DownloadState.DOWNLOADING]), *_visible()))

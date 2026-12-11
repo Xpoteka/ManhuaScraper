@@ -39,6 +39,7 @@ from .adult import is_adult
 from . import chaptercheck, indexers, sidecar, sources, stats, webhook
 from .config import LATEST_PREFIX, Settings
 from .db import (
+    queue_order,
     Chapter,
     ChapterRelease,
     DownloadState,
@@ -1378,7 +1379,7 @@ class Library:
     def _claim(self, ready_only: bool = True, respect_limits: bool = True):
         """Mark the next queued chapter as downloading and return it.
 
-        Picks the oldest queued chapter whose first site has a free download
+        Picks the newest released queued chapter whose first site has a free download
         slot, so one busy site never holds up the others.
         """
         with self._claim_lock:
@@ -1386,7 +1387,7 @@ class Library:
             with self.Session() as session:
                 q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source).join(Series)
                      .where(Chapter.state == DownloadState.QUEUED)
-                     .order_by(Chapter.queued_at, Chapter.series_id, Chapter.number).limit(2000))
+                     .order_by(*queue_order()).limit(2000))
                 if ready_only:
                     q = q.where(or_(Chapter.retry_at.is_(None), Chapter.retry_at <= utcnow()))
                 rows = session.execute(q).all()
