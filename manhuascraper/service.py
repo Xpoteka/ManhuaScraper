@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .adult import is_adult
 from . import chaptercheck, indexers, sidecar, sources, stats, webhook
-from .config import Settings
+from .config import LATEST_PREFIX, Settings
 from .db import (
     Chapter,
     ChapterRelease,
@@ -54,10 +54,11 @@ from .db import (
 from .downloader import Downloader, chapter_filename, safe_name
 from .extras import Extras
 from .importlists import ImportLists
+from .latest import LatestReleases
 from .sidecar import Sidecars
 from .indexers.base import Indexer, IndexerSeries, IndexerSummary
 from .matching import AUTO_LINK, best_score, chapter_name, raw_score, search_terms
-from .sources.base import ChapterInfo, SeriesDetails, SeriesSummary, Source, SourceError
+from .sources.base import ChapterInfo, LatestUpdate, SeriesDetails, SeriesSummary, Source, SourceError
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +112,21 @@ class AppSettings:
     webhook_url: str = ""
     #: Sent as ``Authorization: Bearer <secret>`` when set.
     webhook_secret: str = ""
+    #: Latest releases (4.4.0, see manhuascraper.latest): add every new series the sites' latest-updates
+    #: feeds show to the latest releases folder and download its new chapters.
+    latest_enabled: bool = False
+    #: How often each feed is read.
+    latest_interval_minutes: int = 60
+    #: Sites whose feed is not read (every enabled site with a feed is, by default).
+    latest_skip_sources: list[str] = field(default_factory=list)
+    #: Also 18+ series and the 18+ sites' feeds.
+    latest_include_adult: bool = True
+    #: Types to add (manga, manhwa, manhua, one-shot, other); empty = all of them.
+    latest_kinds: list[str] = field(default_factory=list)
+    #: More new chapters than this in one read is a site uploading a whole series: not added then.
+    latest_bulk_limit: int = 5
+    #: Add nothing while the latest folder's disk has less free space than this.
+    latest_min_free_gb: int = 2000
 
     @classmethod
     def load(cls, path: Path) -> "AppSettings":
@@ -138,6 +154,8 @@ class Progress:
 
 #: Limits a user can set per site: (smallest, largest).
 LIMIT_RANGES = {"chapters": (1, 10), "pages": (1, 16), "images_per_second": (0.5, 50.0)}
+#: Series of the latest releases folder are checked by the normal monitor only this often (feeds do the rest).
+LATEST_RECHECK_DAYS = 7
 #: Never run more download threads than this, whatever the settings add up to.
 MAX_WORKERS = 32
 
@@ -162,7 +180,7 @@ class Library:
         self.settings = settings or Settings.from_env()
         self.settings.library_dir.mkdir(parents=True, exist_ok=True)
         self.Session = make_sessionmaker(str(self.settings.db_path))
-        self.downloader = Downloader(self.settings.library_dir)
+        self.downloader = Downloader(self.settings.library_dir, self.settings.latest_dir)
         self.app_settings_path = self.settings.data_dir / "settings.json"
         self.app_settings = AppSettings.load(self.app_settings_path)
         self.indexer_key = indexer_key or self.settings.indexer
@@ -189,6 +207,7 @@ class Library:
         self.monitor_progress: tuple[int, int] | None = None
         self._retries: dict[int, int] = {}
         self.import_lists = ImportLists(self)
+        self.latest = LatestReleases(self)
         self.extras = Extras(self)
         self.sidecars = Sidecars(self)
 
@@ -335,12 +354,15 @@ class Library:
 
     def add_series(self, indexer_id: str | None = None, monitor: str = MonitorMode.ALL,
                    source: str | None = None, series_id: str | None = None,
-                   indexer_key: str | None = None) -> int:
+                   indexer_key: str | None = None, latest_site: LatestUpdate | None = None) -> int:
         """Add a series by its indexer id, or by a site entry (``source`` + ``series_id``).
 
         Returns the library id. Adding something that is already in the
-        library returns the existing id.
+        library returns the existing id. With ``latest_site`` (a series from a site's
+        latest-updates feed, see :mod:`manhuascraper.latest`) it goes to the latest releases
+        folder, linked to that site.
         """
+        latest = latest_site is not None
         if indexer_id:
             ikey = indexer_key or self.indexer_key
             with self.Session() as session:
@@ -352,8 +374,12 @@ class Library:
             with self.Session.begin() as session:
                 series = Series(title=meta.title, library_title=meta.title, index_state=IndexState.LINKED)
                 self._apply_metadata(series, meta)
-                series.folder = self._unique_folder(session, meta.title)
+                series.folder = self._unique_folder(session, meta.title, latest)
                 series.monitored = monitor != MonitorMode.NONE
+                if latest_site is not None:
+                    series.links.append(SeriesSource(
+                        source=latest_site.source, source_series_id=latest_site.series_id, title=latest_site.title,
+                        url=latest_site.url, cover_url=latest_site.cover_url, score=1.0, last_searched_at=utcnow()))
                 session.add(series)
                 session.flush()
                 sid = series.id
@@ -367,7 +393,7 @@ class Library:
             with self.Session.begin() as session:
                 series = Series(title=details.title, library_title=details.title, index_state=IndexState.PENDING)
                 self._apply_site_metadata(series, details)
-                series.folder = self._unique_folder(session, details.title)
+                series.folder = self._unique_folder(session, details.title, latest)
                 series.monitored = monitor != MonitorMode.NONE
                 series.links.append(SeriesSource(
                     source=source, source_series_id=series_id, title=details.title, url=details.url,
@@ -385,20 +411,23 @@ class Library:
             queued = sum(1 for c in series.chapters if c.state == DownloadState.QUEUED)
             sites = ", ".join(sorted(sources.available()[lk.source].name for lk in series.links
                                      if lk.source_series_id and lk.source in sources.available())) or "no site yet"
-            self._event(session, "added", f"Added {series.title}: {n} chapters on {sites}, {queued} queued",
+            where = " to the latest releases" if latest else ""
+            self._event(session, "added", f"Added {series.title}{where}: {n} chapters on {sites}, {queued} queued",
                         "success", series)
         self._save_cover_async(sid)
         self._wake_worker.set()
         return sid
 
-    def _unique_folder(self, session: Session, title: str) -> str:
+    def _unique_folder(self, session: Session, title: str, latest: bool = False) -> str:
+        """A free folder name in the library (or, with ``latest``, the latest releases folder)."""
+        prefix = LATEST_PREFIX if latest else ""
         base = safe_name(title)
-        name, n = base, 2
+        name, n = prefix + base, 2
         # Skip names used by another series, or folders already on disk
         # (another tool's files must never mix with ours).
         while (session.scalar(select(Series.id).where(Series.folder == name))
-               or (self.settings.library_dir / name).exists()):
-            name = f"{base} ({n})"
+               or self.settings.path(name).exists()):
+            name = f"{prefix}{base} ({n})"
             n += 1
         return name
 
@@ -1044,12 +1073,12 @@ class Library:
         The folder itself goes only if that leaves it empty, and the library
         root is never touched, so other tools' files are safe.
         """
-        library = self.settings.library_dir.resolve()
         folder = folder.resolve()
-        if folder == library or not folder.is_relative_to(library) or not folder.is_dir():
+        roots = [r.resolve() for r in self.settings.roots()]
+        if folder in roots or not any(folder.is_relative_to(r) for r in roots) or not folder.is_dir():
             return
         for rel in files:
-            path = (library / rel).resolve()
+            path = self.settings.path(rel).resolve()
             if path.parent == folder and path.is_file():
                 path.unlink()
         for cover in folder.glob("cover.*"):
@@ -1064,10 +1093,11 @@ class Library:
         """A file in the library we may touch, or None."""
         if not rel:
             return None
-        library = self.settings.library_dir.resolve()
-        path = (library / rel).resolve()
-        if path.is_relative_to(library) and path.parent != library and path.is_file():
-            return path
+        path = self.settings.path(rel).resolve()
+        for root in self.settings.roots():
+            root = root.resolve()
+            if path.is_relative_to(root) and path.parent != root and path.is_file():
+                return path
         return None
 
     def merge_series(self, source_id: int, target_id: int) -> None:
@@ -1118,7 +1148,7 @@ class Library:
                     new = dst_folder / chapter_filename(dst.file_title, ch.number)
                     if not new.exists() or new == file:
                         moves.append((file, new))
-                        target.file_path = str(new.relative_to(self.settings.library_dir))
+                        target.file_path = self.settings.rel(new)
             session.flush()
             order = self.source_order(dst.preferred_source)
             for ch in dst.chapters:
@@ -1318,6 +1348,7 @@ class Library:
         self._apply_download_limits()
         self._wake_monitor.set()
         self.import_lists.wake()
+        self.latest.wake()
         self.sidecars.wake()
         return self.app_settings
 
@@ -1474,7 +1505,7 @@ class Library:
 
     def _download_done(self, ch: Chapter, series: Series, name: str, path: Path, pages: int, used: str) -> None:
         self._retries.pop(ch.id, None)
-        rel_path = str(path.relative_to(self.settings.library_dir))
+        rel_path = self.settings.rel(path)
         old = self._library_file(ch.file_path) if ch.file_path and ch.file_path != rel_path else None
         if old:
             old.unlink()  # re-downloaded under the current naming
@@ -1501,7 +1532,7 @@ class Library:
         webhook.send_async(self.app_settings.webhook_url, self.app_settings.webhook_secret, {
             "event": "chapter.downloaded",
             "series": {"id": series.id, "title": series.title,
-                       "folder": str(path.parent.relative_to(self.settings.library_dir))},
+                       "folder": self.settings.rel(path.parent)},
             "chapter": {"id": ch.id, "number": ch.number, "file": rel_path},
         })
 
@@ -1545,6 +1576,11 @@ class Library:
             q = select(Series.id).order_by(Series.id)
             if series_ids is None:
                 q = q.where((Series.monitored.is_(True)) | (Series.index_state == IndexState.PENDING))
+                # Series of the latest releases folder are checked when a site's feed shows them,
+                # and otherwise once a week (4.4.0).
+                week_ago = utcnow() - timedelta(days=LATEST_RECHECK_DAYS)
+                q = q.where(Series.folder.is_(None) | ~Series.folder.like(LATEST_PREFIX + "%")
+                            | Series.last_checked_at.is_(None) | (Series.last_checked_at < week_ago))
             else:
                 q = q.where(Series.id.in_(series_ids))
             ids = session.scalars(q).all()
@@ -1604,6 +1640,7 @@ class Library:
             session.execute(update(Chapter).where(Chapter.state == DownloadState.DOWNLOADING)
                             .values(state=DownloadState.QUEUED))
         for target, name in ((self._monitor_loop, "monitor"), (self.import_lists.loop, "import-lists"),
+                             (self.latest.loop, "latest-releases"),
                              (lambda: self.sidecars.loop(self._stop), "sidecars")):
             t = threading.Thread(target=target, name=name, daemon=True)
             t.start()
@@ -1615,6 +1652,7 @@ class Library:
         self._wake_worker.set()
         self._wake_monitor.set()
         self.import_lists.wake()
+        self.latest.wake()
         self.sidecars.wake()
         for t in self._threads:
             t.join(timeout=10)

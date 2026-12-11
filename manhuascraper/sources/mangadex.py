@@ -31,7 +31,7 @@ from typing import Any
 
 from .. import __version__
 from . import register
-from .base import ChapterInfo, PageInfo, SeriesDetails, SeriesSummary, Source, SourceError
+from .base import ChapterInfo, LatestUpdate, PageInfo, SeriesDetails, SeriesSummary, Source, SourceError
 from .http import HttpClient, HttpError
 
 API_URL = "https://api.mangadex.org"
@@ -41,6 +41,8 @@ FEED_PAGE = 500
 #: The API refuses offset + limit above 10,000.
 _FEED_MAX = 10_000
 _RATINGS = ["safe", "suggestive", "erotica"]
+#: Chapters per request when reading the latest uploads.
+_LATEST_PAGE = 100
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -225,6 +227,66 @@ class MangaDex(Source):
         return [PageInfo(index=i, url=f"{base}/data/{digest}/{name}") for i, name in enumerate(files)]
 
     # -- links -------------------------------------------------------------
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        """English chapters uploaded since ``since`` (``/chapter``), grouped by series."""
+        stamp = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        ratings = [*_RATINGS, "pornographic"] if self.include_adult else _RATINGS
+        items: list[dict[str, Any]] = []
+        for page in range(max_pages):
+            offset = page * _LATEST_PAGE
+            if offset + _LATEST_PAGE > _FEED_MAX:
+                break
+            body = self._json("/chapter", [
+                ("translatedLanguage[]", "en"), ("createdAtSince", stamp), ("order[createdAt]", "desc"),
+                ("limit", str(_LATEST_PAGE)), ("offset", str(offset)), ("includes[]", "manga"),
+                ("includeExternalUrl", "0"), *[("contentRating[]", r) for r in ratings]])
+            items.extend(body.get("data") or [])
+            if offset + _LATEST_PAGE >= int(body.get("total") or 0):
+                break
+        return self.parse_latest(items)
+
+    def parse_latest(self, items: list[dict[str, Any]], now: datetime | None = None) -> list[LatestUpdate]:
+        now = now or datetime.now(timezone.utc)
+        out: dict[str, LatestUpdate] = {}
+        for item in items:
+            a = item.get("attributes") or {}
+            number = _float(a.get("chapter"))
+            published = _date(a.get("readableAt")) or _date(a.get("publishAt")) or _date(a.get("createdAt"))
+            future = _date(a.get("publishAt"))
+            if number is None or a.get("externalUrl") or (future is not None and future > now):
+                continue  # announcements, links to other sites, chapters not out yet
+            manga = next((r for r in item.get("relationships") or [] if r.get("type") == "manga"), None)
+            if not manga or not manga.get("id"):
+                continue
+            m = manga.get("attributes") or {}
+            up = out.get(manga["id"])
+            if up is None:
+                titles = m.get("title") or {}
+                title = titles.get("en") or next(iter(titles.values()), None)
+                alts = [v for t in m.get("altTitles") or [] for v in t.values() if isinstance(v, str)]
+                if not title:
+                    continue
+                links = m.get("links") or {}
+                ids = {"mangadex": manga["id"]}
+                if links.get("mu"):
+                    ids["mangaupdates"] = str(links["mu"])
+                up = out[manga["id"]] = LatestUpdate(
+                    source=self.key, series_id=manga["id"], title=title, alt_titles=alts,
+                    url=f"https://mangadex.org/title/{manga['id']}", adult=m.get("contentRating") in ("erotica", "pornographic"),
+                    kind={"ja": "manga", "ko": "manhwa", "zh": "manhua", "zh-hk": "manhua"}.get(m.get("originalLanguage") or ""),
+                    ids=ids)
+            if number not in up.numbers:
+                up.numbers.append(number)
+            if published and (up.updated_at is None or published > up.updated_at):
+                up.updated_at = published
+        for up in out.values():
+            up.numbers.sort()
+        return list(out.values())
 
     def series_id_from_url(self, url: str) -> str | None:
         return self._meta.id_from_url(url)

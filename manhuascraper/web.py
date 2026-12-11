@@ -15,9 +15,9 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.orm import selectinload
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import __version__, auth as authmod, filters, forecast, indexers, lists, extras, sources, stats, thumbs, webhook
+from . import __version__, auth as authmod, filters, forecast, indexers, latest, lists, extras, sources, stats, thumbs, webhook
 from .auth import Auth, AuthError
-from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, Series, SeriesExtra, SeriesSource
+from .db import Chapter, ChapterRelease, CustomFilter, DownloadState, Event, ImportItemState, ImportList, ImportListItem, IndexState, LatestState, Series, SeriesExtra, SeriesSource
 from .importlists import KINDS, MIN_INTERVAL_HOURS
 from .librarylist import LibraryList, Payload, series_item
 from .service import LIMIT_RANGES, Conflict, Library, MonitorMode
@@ -270,6 +270,18 @@ class SettingsIn(BaseModel):
     webhook_secret: str | None = None
     #: API keys by indexer, e.g. ``{"pornhwadb": "pwdb_..."}``. An empty value forgets the key.
     indexer_api_keys: dict[str, str] | None = None
+    latest_enabled: bool | None = None
+    latest_interval_minutes: int | None = None
+    latest_skip_sources: list[str] | None = None
+    latest_include_adult: bool | None = None
+    latest_kinds: list[str] | None = None
+    latest_bulk_limit: int | None = None
+    latest_min_free_gb: int | None = None
+
+
+class LatestRun(BaseModel):
+    #: Read only these sites' feeds; empty: every followed site.
+    sites: list[str] | None = None
 
 
 class IndexerKeyTest(BaseModel):
@@ -1029,6 +1041,20 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                                                  f"between {lo:g} and {hi:g}")
             body.download_limits = {site: {k: (int(v) if k != "images_per_second" else float(v))
                                            for k, v in lim.items()} for site, lim in body.download_limits.items()}
+        if body.latest_interval_minutes is not None and body.latest_interval_minutes < latest.MIN_INTERVAL_MINUTES:
+            raise HTTPException(400, f"Latest releases are read at most every {latest.MIN_INTERVAL_MINUTES} minutes")
+        if body.latest_bulk_limit is not None and not 1 <= body.latest_bulk_limit <= 100:
+            raise HTTPException(400, "The bulk upload limit must be between 1 and 100 chapters")
+        if body.latest_min_free_gb is not None and body.latest_min_free_gb < 0:
+            raise HTTPException(400, "Free space can't be negative")
+        unknown = [k for k in body.latest_skip_sources or [] if k not in sources.available()]
+        if unknown:
+            raise HTTPException(400, f"Unknown site(s): {', '.join(unknown)}")
+        bad = [k for k in body.latest_kinds or [] if k not in KINDS]
+        if bad:
+            raise HTTPException(400, f"Unknown type(s): {', '.join(bad)}")
+        if body.latest_enabled and lib.settings.latest_dir is None:
+            raise HTTPException(400, "Set a latest releases folder first (MANHUASCRAPER_LATEST, see the docs)")
         if body.webhook_url is not None:
             try:
                 body.webhook_url = webhook.check_url(body.webhook_url)
@@ -1221,6 +1247,32 @@ def create_app(library: Library | None = None, start_background: bool = True, au
             raise HTTPException(400, "Give an indexer id or a link to the series page")
         _run(lib.import_lists.match_item, item_id, iid, key)
         return _item_json(item_id)
+
+    # ---------------------------------------------------------------- latest releases (4.4.0)
+
+    @app.get("/api/latest")
+    def latest_status():
+        st = lib.latest.status()
+        if _hide_adult():
+            st["sites"] = [x for x in st["sites"] if not x["adult"]]
+        return st
+
+    @app.get("/api/latest/items")
+    def latest_items(state: str | None = Query(None), limit: int = Query(100, ge=1, le=500),
+                     offset: int = Query(0, ge=0)):
+        if state and state not in {s.value for s in LatestState}:
+            raise HTTPException(400, f"Unknown state: {state}")
+        data = lib.latest.items(state, limit, offset)
+        if _hide_adult():
+            data["items"] = [x for x in data["items"] if not x["adult"]]
+        return data
+
+    @app.post("/api/latest/run")
+    def latest_run(body: LatestRun | None = None):
+        if lib.settings.latest_dir is None:
+            raise HTTPException(400, "Set a latest releases folder first (MANHUASCRAPER_LATEST, see the docs)")
+        sites = (body.sites if body else None) or None
+        return {"started": lib.latest.run_in_background(sites)}
 
     @app.post("/api/system/check-now")
     def check_now():

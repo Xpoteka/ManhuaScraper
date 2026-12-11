@@ -11,9 +11,11 @@ services:
     user: "568:568"            # TrueNAS "apps" user; it must own both datasets
     environment:
       TZ: Europe/Zurich
+      # MANHUASCRAPER_LATEST: /latest             # optional: folder for Library > Latest Releases
     ports:
       - "8787:8787"            # web UI: http://<truenas-ip>:8787
     volumes:
       - /mnt/tank/apps/manhuascraper/config:/config   # database + settings
       - /mnt/tank/media/manhua:/library                 # CBZ files (point Komga / Kavita here)
+      # - /mnt/tank/media/manhua-latest:/latest         # optional: latest releases (docs/latest-releases.md)
     restart: unless-stopped

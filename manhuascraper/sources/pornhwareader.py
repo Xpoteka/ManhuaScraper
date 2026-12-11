@@ -32,6 +32,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 from .. import __version__
 from . import register
 from .base import (
+    LatestUpdate,
     ChapterInfo,
     PageInfo,
     SeriesDetails,
@@ -266,6 +267,55 @@ class PornhwaReader(Source):
         return [PageInfo(index=i, url=u, headers=headers) for i, u in enumerate(dict.fromkeys(urls))]
 
     # -- links -------------------------------------------------------------
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        """``/latest?page=N``: series with their newest chapters and upload times."""
+        out: dict[str, LatestUpdate] = {}
+        quiet = 0
+        for page in range(1, max_pages + 1):
+            found, newest = self.parse_latest(self._get("/latest", **({"page": page} if page > 1 else {})), since)
+            for up in found:
+                kept = out.setdefault(up.series_id, up)
+                if kept is not up:
+                    kept.numbers = sorted(set(kept.numbers) | set(up.numbers))
+            # The list is only roughly in date order: stop after two pages with nothing new.
+            quiet = 0 if newest is not None and newest >= since else quiet + 1
+            if quiet >= 2 or not found and newest is None:
+                break
+        return list(out.values())
+
+    def parse_latest(self, html: str, since: datetime) -> tuple[list[LatestUpdate], datetime | None]:
+        """(series with a chapter since ``since``, newest chapter time on the page)."""
+        out: list[LatestUpdate] = []
+        newest: datetime | None = None
+        for card in HTMLParser(html).css("main article"):
+            link = card.css_first("h3 a[href]")
+            m = _SERIES_PATH.match((link.attrs.get("href") or "").split("?")[0]) if link is not None else None
+            if not m or m.group(3):
+                continue
+            numbers, last = set(), None
+            for li in card.css("li"):
+                a, t = li.css_first("a[href]"), li.css_first("time[datetime]")
+                cm = _SERIES_PATH.match((a.attrs.get("href") or "").split("?")[0]) if a is not None else None
+                ref = _CHAPTER_REF.match(cm.group(3)) if cm and cm.group(3) else None
+                when = parse_date(t.attrs.get("datetime")) if t is not None else None
+                if when is not None and (newest is None or when > newest):
+                    newest = when
+                if ref and when is not None and when >= since:
+                    numbers.add(float(ref.group(1)))
+                    last = max(last, when) if last else when
+            if not numbers:
+                continue
+            img = card.css_first("img")
+            out.append(LatestUpdate(
+                source=self.key, series_id=m.group(1), title=_text(link), numbers=sorted(numbers), updated_at=last,
+                url=f"{BASE_URL}/series/{m.group(1)}" + (f"/{m.group(2)}" if m.group(2) else ""),
+                cover_url=img.attrs.get("src") if img is not None else None, adult=True, kind="manhwa"))
+        return out, newest
 
     def series_id_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlparse(url)

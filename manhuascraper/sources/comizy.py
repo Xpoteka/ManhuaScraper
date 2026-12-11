@@ -31,6 +31,7 @@ from typing import Any
 from . import register
 from .asurascans import _parse_date, html_to_text
 from .base import (
+    LatestUpdate,
     ChapterInfo,
     PageInfo,
     SeriesDetails,
@@ -255,6 +256,50 @@ class Comizy(Source):
         return [PageInfo(index=i, url=u, headers=headers) for i, u in enumerate(urls)]
 
     # -- links -------------------------------------------------------------
+
+    # -- latest updates (4.4.0) ----------------------------------------------
+
+    has_latest = True
+
+    def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
+        """``/latest``: 24 series a page, newest update first, each with its three newest chapters."""
+        out: list[LatestUpdate] = []
+        for page in range(1, max_pages + 1):
+            props = self._page("/latest", **({"page": page} if page > 1 else {}))
+            found, older = self.parse_latest(props, since)
+            out.extend(found)
+            if older or not (props.get("pagination") or {}).get("has_next", bool(props.get("items"))):
+                break
+        return out
+
+    def parse_latest(self, props: dict[str, Any], since: datetime) -> tuple[list[LatestUpdate], bool]:
+        """(updates, reached series older than ``since``)."""
+        out: list[LatestUpdate] = []
+        for item in props.get("items") or []:
+            updated = _parse_date(item.get("updatedAt"))
+            if updated is not None and updated < since:
+                return out, True
+            slug = self._slug(item)
+            if not slug or not item.get("name") or item.get("isDeleted"):
+                continue
+            chapters = item.get("latestChapters") or []
+            if isinstance(chapters, str):
+                try:
+                    chapters = json.loads(chapters)
+                except ValueError:
+                    chapters = []
+            numbers = set()
+            for ch in chapters if isinstance(chapters, list) else []:
+                when = _parse_date(ch.get("date"))
+                n = chapter_number(ch.get("name"), ch.get("slug"))
+                if n is not None and (when is None or when >= since):
+                    numbers.add(n)
+            out.append(LatestUpdate(
+                source=self.key, series_id=slug, title=item["name"].strip(), numbers=sorted(numbers),
+                updated_at=updated, alt_titles=_names(item.get("altNames")), url=f"{BASE_URL}/{slug}",
+                cover_url=item.get("cover"), adult=bool(item.get("isAdult")), raw=bool(item.get("isRaw")),
+                machine_translated=bool(item.get("isMtl"))))
+        return out, False
 
     def series_id_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlparse(url)

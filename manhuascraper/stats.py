@@ -244,7 +244,7 @@ class _Measurer:
         for rel_dir, items in by_dir.items():
             if stopped():
                 break
-            folder = os.path.join(root, rel_dir) if rel_dir else root
+            folder = str(lib.settings.path(rel_dir)) if rel_dir else root
             wanted = {name for _, name, _, _ in items}
             found: dict[str, int] = {}
             dir_missing = False
@@ -263,7 +263,7 @@ class _Measurer:
                 size = found.get(name)
                 if size is None and not dir_missing:
                     try:
-                        size = os.stat(os.path.join(root, rel)).st_size
+                        size = os.stat(lib.settings.path(rel)).st_size
                     except OSError:
                         size = MISSING_FILE_SIZE
                 elif size is None:
