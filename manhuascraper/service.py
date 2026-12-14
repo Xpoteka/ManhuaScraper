@@ -106,6 +106,9 @@ class AppSettings:
     #: Show 18+ series, covers, search results and sites (see manhuascraper.adult).
     #: On by default, so nothing disappears after an update; hiding is one click.
     show_adult: bool = True
+    #: Show the 18+ button in the header (4.10.0). Off: the switch stays out of sight,
+    #: and three quick taps on the logo still switch 18+ content.
+    adult_button: bool = True
     #: Look up artwork, characters, staff, tags and chapter names on AniList and MangaDex (2.2.0).
     extra_metadata: bool = True
     #: Keep a ``manhua.json`` in every series folder for reader apps (4.0.0, see manhuascraper.sidecar).

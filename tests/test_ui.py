@@ -973,6 +973,45 @@ def test_browser_adult_toggle(live_server, ui_lib, viewport):
         browser.close()
 
 
+@pytest.mark.parametrize("viewport", [{"width": 1366, "height": 850}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
+def test_browser_logo_taps_switch_adult_content_with_the_button_hidden(live_server, ui_lib, viewport):
+    """With the 18+ button off in Settings it is gone from the header; three quick taps on the logo still switch."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    ui_lib.save_app_settings(adult_button=False)
+    with sync_api.sync_playwright() as p:
+        browser = _chromium(p)
+        page = browser.new_page(viewport=viewport)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(live_server + "/#/calendar")
+        page.wait_for_function("document.querySelector('#sidebarFoot').textContent.startsWith('v')")
+        assert not page.locator("#adultToggle").is_visible()
+
+        page.click(".logo")  # one tap is just the way home
+        page.wait_for_selector(".poster")
+        page.wait_for_timeout(800)
+        assert ui_lib.app_settings.show_adult is True
+
+        page.click(".logo", click_count=3, delay=60)
+        page.wait_for_selector(".toast")
+        assert ui_lib.app_settings.show_adult is False
+        page.wait_for_timeout(800)
+        page.click(".logo", click_count=3, delay=60)
+        page.wait_for_function("document.querySelectorAll('.toast').length && [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('shown'))")
+        assert ui_lib.app_settings.show_adult is True
+        assert not page.locator("#adultToggle").is_visible()
+
+        page.goto(live_server + "/#/settings")
+        page.wait_for_selector('input[name="adult_button"]', state="attached")
+        assert not page.locator('input[name="adult_button"]').is_checked()
+        page.locator('input[name="adult_button"] + span').click()
+        page.click("#save")
+        page.wait_for_selector("#adultToggle:not([hidden])")
+        assert ui_lib.app_settings.adult_button is True
+        assert not errors, errors
+        browser.close()
+
+
 def test_browser_deleting_the_filter_in_use_takes_it_off_the_menu_at_once(live_server, ui_lib):
     """The library went back to All before the new list of filters was in: opened right then (a slow answer, a
     busy machine: seen in CI), the Filter menu still offered the deleted filter until it was closed."""

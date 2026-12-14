@@ -46,6 +46,7 @@ API: `GET/POST /api/rootfolders`, `DELETE /api/rootfolders/{id}`, `PUT /api/root
 | `latest_enabled`, `latest_interval_minutes`, `latest_skip_sources`, `latest_include_adult`, `latest_kinds`, `latest_bulk_limit`, `latest_backfill`, `latest_into_library`, `latest_min_free_gb` | off, `60`, `[]`, on, `[]` (all), `5`, off, off, `2000` | Latest releases; see [Latest releases](latest-releases.md). |
 | `import_lists_interval_hours` | `6` | How often every import list is read again for new series. Minimum 1. See [Import lists](import-lists.md). |
 | `show_adult` | `true` | Show 18+ series, covers, search results and the 18+ sites. `false` hides them everywhere (downloads keep running). See [18+ content](adult-content.md). |
+| `adult_button` | `true` | Show the 18+ button in the header. `false` hides it; three quick taps on the logo still switch `show_adult` (4.10.0). |
 
 `settings.json` looks like this, and you may edit it while the app is stopped:
 
