@@ -11,7 +11,7 @@ The web UI runs at `http://<host>:8787`. It works the same on a desktop browser 
 
 - **Search** (press <kbd>/</kbd> anywhere) finds series in your library as you type. Use the arrow keys and <kbd>Enter</kbd> to jump to one. On the Library page it also filters the grid. If nothing matches, it offers to search the sites instead.
 - **Activity chip**: while a chapter downloads, the header shows which one and its page progress. Click it to open the queue.
-- **18+** button shows or hides 18+ series and sites everywhere (red: shown, struck through: hidden). It is the same switch as Settings, *Show 18+ content*. See [18+ content](adult-content.md).
+- **18+** button shows or hides 18+ series and sites everywhere (red: shown, struck through: hidden). It is the same switch as Settings, *Show 18+ content*. To keep it out of sight, turn off Settings, *18+ button in the header*: tapping or clicking the **logo three times quickly** switches 18+ content then (the first tap still goes to the library). See [18+ content](adult-content.md).
 - **Theme** button switches between dark and light. Settings > Interface also has a *System* option that follows your device.
 - **Log out** (the door icon) ends the session. It is hidden when no password was needed (`MANHUASCRAPER_AUTH=external`).
 

@@ -2005,7 +2005,9 @@ async function settingsPage() {
       </div></div>
       <div class="card"><div class="card-head"><h3>18+ content</h3></div><div class="card-body">
         ${row("Show 18+ content", `<label class="switch"><input type="checkbox" name="show_adult" ${s.show_adult ? "checked" : ""}><span></span></label>`,
-          `Series marked 18+ (an Adult, Hentai or Smut genre, the erotica or pornographic rating on MangaDex, or marked by you on the series page) and the 18+ download sites. When off they are hidden everywhere: library, search, calendar, activity and wanted. Their downloads keep running. The <b>18+</b> button at the top switches this too.`)}
+          `Series marked 18+ (an Adult, Hentai or Smut genre, the erotica or pornographic rating on MangaDex, or marked by you on the series page) and the 18+ download sites. When off they are hidden everywhere: library, search, calendar, activity and wanted. Their downloads keep running. The <b>18+</b> button at the top and three quick taps on the logo switch this too.`)}
+        ${row("18+ button in the header", `<label class="switch"><input type="checkbox" name="adult_button" ${s.adult_button !== false ? "checked" : ""}><span></span></label>`,
+          "Off: the button is gone from the header, so nobody sees the switch. Tap or click the ManhuaScraper logo three times quickly to show or hide 18+ content.")}
       </div></div>
       <div class="card"><div class="card-head"><h3>Downloads</h3></div><div class="card-body">
         ${row("Retry failed downloads", `<label class="switch"><input type="checkbox" name="retry_failed" ${s.retry_failed ? "checked" : ""}><span></span></label>`, "Put a chapter back in the queue when a page fails to download.")}
@@ -2078,7 +2080,7 @@ async function settingsPage() {
       await api("/settings", { method: "PUT", body: {
         check_interval_minutes: +form.check_interval_minutes.value, retry_failed: form.retry_failed.checked, max_retries: +form.max_retries.value, use_free_sites: form.use_free_sites.checked, one_site_per_series: form.one_site_per_series.checked,
         metadata_refresh_hours: +form.metadata_refresh_hours.value, source_order: order, disabled_sources: [...disabled],
-        show_adult: form.show_adult.checked, extra_metadata: form.extra_metadata.checked,
+        show_adult: form.show_adult.checked, adult_button: form.adult_button.checked, extra_metadata: form.extra_metadata.checked,
         write_sidecars: form.write_sidecars.checked, webhook_url: form.webhook_url.value, webhook_secret: form.webhook_secret.value,
         download_limits: Object.fromEntries($$("[data-limits]").map(tr => [tr.dataset.limits,
           Object.fromEntries($$("[data-limit]", tr).map(i => [i.dataset.limit, +i.value]))])),
@@ -2087,6 +2089,7 @@ async function settingsPage() {
       const redraw = ixKeys().length || useIx().some(i => i.checked !== i.defaultChecked);
       sourcesCache = null;
       indexerCache = null;
+      setAdultButtonShown(form.adult_button.checked);
       if (form.show_adult.checked !== showAdult) { adultChanged(form.show_adult.checked); settingsPage(); }
       else if (redraw) settingsPage();
       toast("Settings saved", "success");
@@ -3236,10 +3239,15 @@ $("#themeToggle").onclick = () => {
 };
 // 18+ quick toggle: shows or hides 18+ series and sites everywhere (the "Show 18+ content" setting).
 let showAdult = null;
+let adultButtonShown = null;  // the "18+ button in the header" setting; null until the first status
+function setAdultButtonShown(shown) {
+  adultButtonShown = shown;
+  $("#adultToggle").hidden = !shown || showAdult === null;
+}
 function setAdultButton(on) {
   showAdult = on;
   const b = $("#adultToggle");
-  b.hidden = false;
+  b.hidden = adultButtonShown === false;
   b.classList.toggle("on", on);
   b.setAttribute("aria-pressed", String(on));
   b.title = on ? "18+ content is shown. Click to hide it." : "18+ content is hidden. Click to show it.";
@@ -3254,7 +3262,8 @@ function adultChanged(on) {
   sourcesCache = null;
   addState.results = null;
 }
-$("#adultToggle").onclick = async () => {
+async function toggleAdultContent() {
+  if (showAdult === null) return;  // not known yet: the first status answer says
   const on = !showAdult;
   try {
     await api("/settings", { method: "PUT", body: { show_adult: on } });
@@ -3262,7 +3271,16 @@ $("#adultToggle").onclick = async () => {
     toast(on ? "18+ content shown" : "18+ content hidden", "success");
     route();
   } catch (e) { toast(e.message, "error"); }
-};
+}
+$("#adultToggle").onclick = toggleAdultContent;
+// Three quick taps (or clicks) on the logo: the same switch, for when the button is hidden from the header.
+// The first tap still goes to the library as usual; taps are counted by time, since touch screens don't count them.
+let logoTaps = [];
+$(".logo").addEventListener("click", () => {
+  const now = Date.now();
+  logoTaps = [...logoTaps.filter(t => now - t < 700), now];
+  if (logoTaps.length >= 3) { logoTaps = []; toggleAdultContent(); }
+});
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => ui.theme === "auto" && applyTheme());
 
 // Header search: jumps to a series in the library, and filters the library page while typing.
@@ -3335,6 +3353,7 @@ async function pollStatus() {
       if (showAdult === null) setAdultButton(st.show_adult);
       else { adultChanged(st.show_adult); route(); }  // switched in another browser
     }
+    if (typeof st.adult_button === "boolean" && st.adult_button !== adultButtonShown) setAdultButtonShown(st.adult_button);
     $("#sidebarFoot").textContent = `v${st.version}${st.next_check ? ` · next check ${ago(st.next_check)}` : ""}`;
   } catch { /* server restarting */ }
 }

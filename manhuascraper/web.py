@@ -275,6 +275,7 @@ class SettingsIn(BaseModel):
     download_limits: dict[str, dict[str, float]] | None = None
     import_lists_interval_hours: int | None = None
     show_adult: bool | None = None
+    adult_button: bool | None = None
     extra_metadata: bool | None = None
     write_sidecars: bool | None = None
     webhook_url: str | None = None
@@ -1394,6 +1395,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                                  "next_run": lib.import_lists.next_run},
                 "downloading": (downloads[0] if downloads else None), "downloads": downloads,
                 "speed": lib.download_speed(), "show_adult": lib.app_settings.show_adult,
+                "adult_button": lib.app_settings.adult_button,
                 "slowed_down": {k: sum(getattr(h, "throttled", 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
                                 for k, src in list(lib._sources.items())}}
 

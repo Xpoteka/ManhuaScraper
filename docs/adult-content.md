@@ -17,7 +17,7 @@ Updating to 2.0.0 tags the series already in the library by their genres. Series
 
 ## Showing and hiding
 
-**Show 18+ content** (Settings, or the **18+** button in the header) is on by default, so nothing disappears after the update. Turned off, 18+ series are hidden everywhere:
+**Show 18+ content** (Settings, the **18+** button in the header, or three quick taps on the logo) is on by default, so nothing disappears after the update. Turned off, 18+ series are hidden everywhere:
 
 - the library and the header search, series pages and covers,
 - MangaUpdates and MangaDex search results on *Add New*, and PornhwaDB altogether (its switch and key in Settings too),
@@ -26,6 +26,10 @@ Updating to 2.0.0 tags the series already in the library by their genres. Series
 - the 18+ download sites in Settings, on series pages and in site search.
 
 Hiding only changes what is shown. 18+ series stay monitored and keep downloading, and the settings of hidden sites (order, download speed) are kept when you save Settings. The switch applies to every browser and the API at once, since it is one server setting (`show_adult`).
+
+### A switch nobody sees (4.10.0)
+
+Turn off **18+ button in the header** in Settings and the button is gone, so the header no longer hints that there is 18+ content. To show or hide it then, tap or click the **ManhuaScraper logo three times quickly** (within about a second, on a phone too). A short message says which way it went. The first tap still takes you to the library, as always.
 
 ## 18+ download sites
 
