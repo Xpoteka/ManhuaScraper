@@ -110,7 +110,7 @@ class Hentara(Source):
         try:
             data = self._json(f"/comics/{urllib.parse.quote(series_id)}.json")
         except HttpError as exc:
-            if exc.status in (403, 404):
+            if exc.status == 404 or (exc.status == 403 and not exc.blocked):
                 raise SourceError(f"Series not found on Hentara: {series_id}") from exc
             raise
         return self.parse_series(series_id, data)
@@ -159,7 +159,7 @@ class Hentara(Source):
         try:
             data = self._json(path)
         except HttpError as exc:
-            if exc.status in (403, 404):
+            if exc.status == 404 or (exc.status == 403 and not exc.blocked):
                 raise SourceError(f"Chapter {chapter.number_str} is gone from Hentara") from exc
             raise
         pages = self.parse_pages(data)

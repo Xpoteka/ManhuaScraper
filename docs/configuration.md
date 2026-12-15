@@ -94,6 +94,8 @@ When a chapter's first site has no free slot, it starts from the next site that 
 
 When a site answers *429 Too Many Requests* or *503*, every request to that site pauses (for the time the site asks, or 1, 2, 4 s), and **System** shows how often it happened. If you see that often, lower *Images per second*.
 
+When a site's bot protection (Cloudflare, DDoS-Guard) turns a request away with *403*, the site is **blocking** us, which is not the same as a missing series (4.11.0). Every request to that site pauses for 30 s, then 1, 2, 4 … up to 10 minutes if it keeps blocking, and the site runs at half its speed for each block (down to an eighth) until 50 requests in a row go through, then speeds up again step by step. **System** shows how often each site blocked us, and the error reads *Blocked by &lt;site&gt; (HTTP 403, bot protection)*. Chapters that site can't give come from the other sites in your download order meanwhile. A 403 without those signs (a file store answering *Access Denied* for a missing file) stays an ordinary error.
+
 The download threads are the sum of every enabled site's *Chapters at once* (at most 32). A chapter is downloaded from its first site in the preferred order; when that site is busy, chapters for other sites go first, so one site never holds up another. The **Queue** page shows every chapter downloading, the chapters per hour and MB/s of the last 10 minutes, and how long the queue will take at that speed.
 
 Changes apply right away, without a restart.

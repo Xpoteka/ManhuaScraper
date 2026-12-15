@@ -257,3 +257,95 @@ def test_closing_waits_for_a_busy_session():
         c.close()
         assert closed == []
     assert closed == [s]
+
+
+# -- blocks (403 from bot protection), 4.11.0 ------------------------------
+
+CF_CHALLENGE = "<html><head><title>Just a moment...</title></head><body>challenge-platform</body></html>"
+
+
+def test_plain_403_is_not_a_block(sleeps):
+    # A file store's "access denied" for a missing file (Hentara) stays an ordinary error.
+    c = client([Resp(403, "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>")])
+    with pytest.raises(HttpError) as e:
+        c.get("https://x.example/a.json")
+    assert e.value.status == 403 and not e.value.blocked
+    assert c.blocked == 0 and c.limiter.slow_factor == 1
+    assert len(c.session.calls) == 1
+
+
+@pytest.mark.parametrize("resp", [
+    Resp(403, CF_CHALLENGE),
+    Resp(403, "<title>Attention Required! | Cloudflare</title> Sorry, you have been blocked"),
+    Resp(403, "error code: 1020"),
+    Resp(403, "", headers={"cf-mitigated": "challenge"}),
+    Resp(403, "<title>DDoS-Guard</title>"),
+])
+def test_bot_wall_is_a_block(resp):
+    assert http_mod.looks_blocked(resp)
+
+
+def test_block_pauses_retries_and_slows_down(monkeypatch):
+    now = [100.0]
+    slept = []
+    monkeypatch.setattr(http_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(http_mod.time, "sleep", slept.append)
+    c = client([Resp(403, CF_CHALLENGE), Resp(200, "ok")])
+    assert c.get("https://x.example/series").text == "ok"
+    assert slept == [30]  # the retry waited for the pause
+    assert c.blocked == 1 and c.limiter.slow_factor == 2
+
+
+def test_blocks_in_a_row_pause_longer_and_then_give_up(sleeps):
+    c = client([Resp(403, CF_CHALLENGE)] * 3)
+    with pytest.raises(HttpError) as e:
+        c.get("https://x.example/series")
+    assert e.value.blocked and e.value.status == 403
+    assert "Blocked by x.example" in str(e.value)
+    assert c.blocked == 3 and c.limiter.slow_factor == 8
+    # 30 s, then 60 s (doubling); the clock barely moves, so each wait is about the full pause.
+    assert sleeps[:2] == [pytest.approx(30, abs=0.1), pytest.approx(60, abs=0.1)]
+
+
+def test_slowed_site_recovers_after_requests_go_through(sleeps):
+    c = client([Resp(403, CF_CHALLENGE)] + [Resp(200)] * RateLimiter.RECOVER_AFTER)
+    for _ in range(RateLimiter.RECOVER_AFTER):
+        c.get("https://x.example")
+    assert c.limiter.slow_factor == 1
+    assert c._block_streak == 0
+
+
+def test_slowed_limiter_spaces_requests(monkeypatch):
+    now = [100.0]
+    slept = []
+    monkeypatch.setattr(http_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(http_mod.time, "sleep", slept.append)
+    limiter = RateLimiter(4)  # 0.25 s apart
+    limiter.slow_down()  # 0.5 s apart
+    limiter.wait()
+    limiter.wait()
+    assert slept == [pytest.approx(0.5)]
+    unlimited = RateLimiter(0)
+    unlimited.slow_down()  # no limit still gets one: 1 s, slowed to 2 s
+    assert unlimited._interval() == 2.0
+
+
+def test_hentara_block_is_not_series_not_found():
+    from manhuascraper.sources.base import SourceError
+    from manhuascraper.sources.hentara import Hentara
+
+    src = Hentara()
+
+    def blocked(*a, **kw):
+        raise HttpError(403, "https://hentara.example/x.json", blocked=True)
+
+    src._json = blocked
+    with pytest.raises(HttpError):
+        src.get_series("some-series")
+
+    def missing(*a, **kw):
+        raise HttpError(403, "https://hentara.example/x.json")
+
+    src._json = missing
+    with pytest.raises(SourceError):
+        src.get_series("some-series")

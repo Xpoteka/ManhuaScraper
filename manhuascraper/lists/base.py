@@ -114,6 +114,8 @@ class ListProvider(abc.ABC):
         except HttpError as exc:
             if exc.status == 404:
                 raise ListError(f"{self.name} does not know {what}") from exc
+            if exc.blocked:
+                raise ListError(f"{self.name} is blocking us for now (bot protection); try again later") from exc
             if exc.status in (401, 403):
                 raise ListError(f"{self.name} refused to show {what} (is it private?)") from exc
             raise ListError(f"{self.name} could not be reached: {exc}") from exc
