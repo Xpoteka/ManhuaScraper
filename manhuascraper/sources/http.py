@@ -8,6 +8,11 @@ A client can keep a small pool of sessions (``pool_size``) so several
 requests run at the same time, each over its own kept-alive connection.
 The rate limit is shared by the whole pool, and a 429 or 503 answer slows
 down every request of that client, not just the one that got it.
+
+A 403 from a bot wall (Cloudflare, DDoS-Guard) is a block, not a missing page
+(4.11.0): the whole client pauses, longer each time the site blocks again, and
+runs at a fraction of its rate until requests go through again for a while.
+A 403 without those signs (a file store's "access denied") stays an error.
 """
 
 from __future__ import annotations
@@ -28,11 +33,53 @@ DEFAULT_HEADERS = {
 
 
 class HttpError(Exception):
-    def __init__(self, status: int, url: str, body: str = "") -> None:
-        super().__init__(f"HTTP {status} for {url}")
+    def __init__(self, status: int, url: str, body: str = "", blocked: bool = False) -> None:
+        if blocked:
+            super().__init__(f"Blocked by {_host(url)} (HTTP {status}, bot protection) for {url}")
+        else:
+            super().__init__(f"HTTP {status} for {url}")
         self.status = status
         self.url = url
         self.body = body
+        #: The site's bot protection turned the request away (see :func:`looks_blocked`).
+        self.blocked = blocked
+
+
+def _host(url: str) -> str:
+    parts = url.split("/")
+    return parts[2] if len(parts) > 2 else url
+
+
+#: Text only bot walls put in a 403 page: Cloudflare's challenge ("Just a moment..."), its block
+#: pages ("Attention Required!", "Sorry, you have been blocked", "Access denied | ... used
+#: Cloudflare", "error code: 1020"), and DDoS-Guard. Not a plain "Access Denied", which file stores
+#: such as S3 answer for a missing file.
+BLOCK_MARKERS = (
+    "just a moment...", "cf-chl", "challenge-platform", "cf-error-details", "attention required!",
+    "sorry, you have been blocked", "used cloudflare to restrict access", "error code: 10",
+    "ddos-guard", "cf-turnstile",
+)
+
+#: First pause after a block, and the longest one (seconds). Each block in a row doubles it.
+BLOCK_PAUSE = 30.0
+BLOCK_PAUSE_MAX = 600.0
+
+
+def looks_blocked(resp: Any) -> bool:
+    """Whether a response is a bot wall turning us away, not the site's own answer."""
+    if resp.status_code != 403:
+        return False
+    try:
+        headers = {str(k).lower(): v for k, v in resp.headers.items()}
+    except Exception:
+        headers = {}
+    if headers.get("cf-mitigated"):
+        return True
+    try:
+        text = (resp.text or "")[:20000].lower()
+    except Exception:
+        return False
+    return any(m in text for m in BLOCK_MARKERS)
 
 
 _local = threading.local()
@@ -70,10 +117,40 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._urgent = 0
+        #: The interval is multiplied by this while a site blocks us (1, 2, 4 or 8).
+        self.slow_factor = 1
+        self._ok = 0
+
+    #: The slowest a blocked site gets, and how many requests in a row must go through
+    #: before the rate doubles again.
+    MAX_SLOW_FACTOR = 8
+    RECOVER_AFTER = 50
 
     def set_rate(self, rate: float) -> None:
         with self._lock:
             self.interval = 1.0 / rate if rate > 0 else 0.0
+
+    def slow_down(self) -> None:
+        """Halve the rate (down to 1/8), until enough requests go through again."""
+        with self._lock:
+            self.slow_factor = min(self.slow_factor * 2, self.MAX_SLOW_FACTOR)
+            self._ok = 0
+
+    def went_through(self) -> None:
+        """A request was answered: after enough in a row, double the rate again."""
+        if self.slow_factor == 1:
+            return
+        with self._lock:
+            self._ok += 1
+            if self._ok >= self.RECOVER_AFTER:
+                self.slow_factor = max(1, self.slow_factor // 2)
+                self._ok = 0
+
+    def _interval(self) -> float:
+        if self.slow_factor == 1:
+            return self.interval
+        # A site without a limit still gets one while it blocks us: one request a second, slowed.
+        return (self.interval or 1.0) * self.slow_factor
 
     def cool_down(self, seconds: float) -> None:
         """Hold back every caller for ``seconds`` (the site asked us to slow down)."""
@@ -90,8 +167,9 @@ class RateLimiter:
                     self._cond.wait(1.0)
             now = time.monotonic()
             delay = self._next - now
-            if self.interval or delay > 0:
-                self._next = max(now, self._next) + self.interval
+            interval = self._interval()
+            if interval or delay > 0:
+                self._next = max(now, self._next) + interval
         try:
             if delay > 0:
                 time.sleep(delay)
@@ -118,6 +196,10 @@ class HttpClient:
         self.retries = retries
         #: How many times a site told us to slow down (429/503); shown in the UI.
         self.throttled = 0
+        #: How many times the site's bot protection turned us away (403); shown in the UI.
+        self.blocked = 0
+        self._block_streak = 0
+        self._block_lock = threading.Lock()
         # curl_cffi sessions are not thread-safe, so each request borrows one
         # session from the pool. The first one is ``self.session`` (it holds
         # the cookies sources set); more are made when they are needed.
@@ -226,11 +308,37 @@ class HttpClient:
                     else:
                         time.sleep(wait)
                     continue
+                if resp.status_code == 403 and looks_blocked(resp):
+                    self._was_blocked(url)
+                    if attempt < self.retries - 1:
+                        continue  # waits for the pause in limiter.wait()
+                    if check:
+                        raise HttpError(403, url, resp.text[:500], blocked=True)
+                    return resp
+                if resp.status_code < 400:
+                    self._went_through()
                 if check and resp.status_code >= 400:
                     raise HttpError(resp.status_code, url, resp.text[:500])
                 return resp
             time.sleep(2 ** attempt)
         raise HttpError(0, url, str(last_exc))
+
+    def _was_blocked(self, url: str) -> None:
+        """The site's bot protection said no: pause every request to it, longer each time, and slow down."""
+        with self._block_lock:
+            self.blocked += 1
+            self._block_streak += 1
+            pause = min(BLOCK_PAUSE * 2 ** (self._block_streak - 1), BLOCK_PAUSE_MAX)
+        self.limiter.cool_down(pause)
+        self.limiter.slow_down()
+        log.warning("%s blocked us (HTTP 403, bot protection); pausing %gs and running at 1/%d speed",
+                    _host(url), pause, self.limiter.slow_factor)
+
+    def _went_through(self) -> None:
+        if self._block_streak:
+            with self._block_lock:
+                self._block_streak = 0
+        self.limiter.went_through()
 
     def get(self, url: str, **kwargs: Any) -> cffi.Response:
         return self.request("GET", url, **kwargs)

@@ -167,6 +167,7 @@ Requests carry Chrome's TLS fingerprint by default, which most sites expect. A f
 - `self.http.get(url, params=..., headers=...)` and `self.http.post(url, json=...)` return a response with `.json()`, `.text`, `.content` and `.status_code`.
 - Requests carry a real Chrome TLS fingerprint (curl_cffi), which gets past most Cloudflare "bot fight" checks. It does **not** solve interactive challenges; look for an API instead.
 - Status 429 and 5xx are retried with backoff (respecting `Retry-After`); other 4xx raise `HttpError` at once. Pass `check=False` to get the response anyway.
+- A 403 from a bot wall (Cloudflare's challenge or block page, `cf-mitigated`, DDoS-Guard) pauses and slows down the whole client, is retried, and then raises `HttpError` with `blocked=True`. When your site answers 403 for a missing item, check `exc.status == 403 and not exc.blocked`, so a block is never taken for "not found".
 - Cookies persist for the life of the source: `self.http.cookie(name)` and `self.http.set_cookie(name, value, domain)`.
 - One instance of your source is shared by the web UI, the monitor and the download worker, and its requests take turns. Keep per-instance state (tokens, keys) thread-safe or cheap to recreate.
 

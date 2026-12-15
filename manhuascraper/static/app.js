@@ -2650,6 +2650,7 @@ async function systemPage() {
         ${st.checking ? `<dt>Checking</dt><dd>Series ${st.checking.done + 1} of ${st.checking.total}</dd>` : ""}
         <dt>Downloading</dt><dd>${d ? ((st.downloads || []).length > 1 ? `${st.downloads.length} chapters at once` : `${esc(d.series_title)} · ${esc(d.chapter_name)} (${d.done}/${d.total || "?"})`) : `<span class="muted">Idle</span>`}${st.speed && st.speed.chapters_per_hour ? ` · ${fmtNum(Math.round(st.speed.chapters_per_hour))} chapters/hour, ${fmtBytes(st.speed.bytes_per_second)}/s` : ""}</dd>
         ${Object.values(st.slowed_down || {}).some(Boolean) ? `<dt>Slowed down</dt><dd>${Object.entries(st.slowed_down).filter(([, v]) => v).map(([k, v]) => `${esc(sourceName(k))} asked us to slow down ${plural(v, "time")}`).join(", ")} since the app started</dd>` : ""}
+        ${Object.values(st.blocked || {}).some(Boolean) ? `<dt>Blocked</dt><dd>${Object.entries(st.blocked).filter(([, v]) => v).map(([k, v]) => `${esc(sourceName(k))} blocked us ${plural(v, "time")}`).join(", ")} since the app started (bot protection; the site is paused and slowed down)</dd>` : ""}
       </dl></div></div>
       <div class="card"><div class="card-head"><h3>Scheduled tasks</h3></div>
         <div class="table-wrap" style="border:0;border-radius:0"><table class="list">

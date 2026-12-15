@@ -1370,6 +1370,11 @@ def create_app(library: Library | None = None, start_background: bool = True, au
         return Response(ical(entries), media_type="text/calendar; charset=utf-8",
                         headers={"Content-Disposition": 'inline; filename="manhuascraper.ics"'})
 
+    def _per_site(counter: str) -> dict[str, int]:
+        """A counter of every site's HTTP clients (pages and images), by site."""
+        return {k: sum(getattr(h, counter, 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
+                for k, src in list(lib._sources.items())}
+
     @app.get("/api/status")
     def status():
         with lib.Session() as session:
@@ -1396,8 +1401,7 @@ def create_app(library: Library | None = None, start_background: bool = True, au
                 "downloading": (downloads[0] if downloads else None), "downloads": downloads,
                 "speed": lib.download_speed(), "show_adult": lib.app_settings.show_adult,
                 "adult_button": lib.app_settings.adult_button,
-                "slowed_down": {k: sum(getattr(h, "throttled", 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
-                                for k, src in list(lib._sources.items())}}
+                "slowed_down": _per_site("throttled"), "blocked": _per_site("blocked")}
 
     # ---------------------------------------------------------------- UI
 
