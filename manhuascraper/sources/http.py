@@ -328,7 +328,8 @@ class HttpClient:
         with self._block_lock:
             self.blocked += 1
             self._block_streak += 1
-            pause = min(BLOCK_PAUSE * 2 ** (self._block_streak - 1), BLOCK_PAUSE_MAX)
+            # Cap the exponent: after ~1000 blocks in a row 2 ** n no longer fits in a float.
+            pause = min(BLOCK_PAUSE * 2 ** min(self._block_streak - 1, 16), BLOCK_PAUSE_MAX)
         self.limiter.cool_down(pause)
         self.limiter.slow_down()
         log.warning("%s blocked us (HTTP 403, bot protection); pausing %gs and running at 1/%d speed",

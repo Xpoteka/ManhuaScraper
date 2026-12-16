@@ -307,6 +307,16 @@ def test_blocks_in_a_row_pause_longer_and_then_give_up(sleeps):
     assert sleeps[:2] == [pytest.approx(30, abs=0.1), pytest.approx(60, abs=0.1)]
 
 
+def test_a_long_block_streak_keeps_the_longest_pause(sleeps):
+    # 4.11.0 computed 30 * 2 ** streak before the cap: past ~1025 blocks in a row that is too
+    # large for a float, and every request failed with "int too large to convert to float".
+    c = client([Resp(403, CF_CHALLENGE)])
+    c._block_streak = 5000
+    c._was_blocked("https://x.example/a.webp")
+    assert c._block_streak == 5001
+    assert c.limiter._next - http_mod.time.monotonic() == pytest.approx(http_mod.BLOCK_PAUSE_MAX, abs=1)
+
+
 def test_slowed_site_recovers_after_requests_go_through(sleeps):
     c = client([Resp(403, CF_CHALLENGE)] + [Resp(200)] * RateLimiter.RECOVER_AFTER)
     for _ in range(RateLimiter.RECOVER_AFTER):

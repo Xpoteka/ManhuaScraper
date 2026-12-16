@@ -223,7 +223,9 @@ def test_get_pages():
     assert http.calls == ["https://comizy.io/solo-leveling/chapter-202"]
     assert [p.index for p in pages] == [0, 1, 2]
     assert all(p.url.startswith("https://x") and ".cmzcdn.org/" in p.url for p in pages)
-    assert pages[0].headers == {"Referer": "https://comizy.io/"}
+    # The image CDN turns away a browser-like request that does not say it is for an image.
+    assert pages[0].headers == {"Referer": "https://comizy.io/", "Sec-Fetch-Dest": "image",
+                                "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Site": "cross-site"}
 
 
 def test_get_pages_from_page_list_when_images_missing():
