@@ -92,6 +92,10 @@ def test_registered():
     ("Chapter side-story-1", "chapter-side-story-1", None),
     ("Notice.", "notice", None),
     ("Hitaus.156", "hitaus-156", None),
+    ("Vol.2 Chapter 132", "vol-2-chapter-132", 132.0),
+    ("Vol.2 Chapter 129.1", "vol-2-chapter-129-1", 129.1),
+    ("Volume 3 - Chapter 4: Home", "", 4.0),
+    ("Something", "vol-2-chapter-15-2", 15.2),
     (None, None, None),
 ])
 def test_chapter_number(name, slug, expected):
@@ -197,6 +201,19 @@ def test_duplicate_numbers_keep_first_upload():
     chapters = src.parse_chapters("x", items)
     assert [(c.number, c.chapter_id) for c in chapters] == [(5.0, "chapter-5"), (7.0, "chapter-7")]
     assert chapters[1].published_at is None
+
+
+def test_volume_chapters_count_but_never_replace_a_plain_one():
+    src = Comizy(http=FakeHttp({}))
+    items = [
+        {"name": "Vol.2 Chapter 5", "slug": "vol-2-chapter-5", "updated_at": "2024-01-01T00:00:00Z"},
+        {"name": "Chapter 5", "slug": "chapter-5", "updated_at": "2025-01-01T00:00:00Z"},
+        {"name": "Vol.2 Chapter 6 : The Gate", "slug": "vol-2-chapter-6", "updated_at": "2024-01-02T00:00:00Z"},
+    ]
+    chapters = src.parse_chapters("x", items)
+    assert [(c.number, c.chapter_id, c.title) for c in chapters] == [
+        (5.0, "chapter-5", None), (6.0, "vol-2-chapter-6", "The Gate")]
+    assert src.chapter_from_url("https://comizy.io/x/vol-2-chapter-6") == ("x", 6.0)
 
 
 def test_get_pages():

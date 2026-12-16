@@ -53,8 +53,12 @@ _RESERVED = {
 }
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
-_NAME_NUMBER = re.compile(r"^\s*(?:chapter|ch\.?|episode|ep\.?)\s*[:.#-]?\s*(\d+(?:[.,]\d+)?)\b", re.I)
-_SLUG_NUMBER = re.compile(r"^(?:chapter|ch|episode|ep)-(\d+)(?:-(\d+))?$", re.I)
+#: An optional volume ("Vol.2 Chapter 132", ``vol-2-chapter-132``) comes before the chapter.
+_VOLUME = r"(?:vol(?:ume)?\.?\s*\d+\s*[,:-]?\s*)?"
+_NAME_NUMBER = re.compile(
+    r"^\s*" + _VOLUME + r"(?:chapter|ch\.?|episode|ep\.?)\s*[:.#-]?\s*(\d+(?:[.,]\d+)?)\b", re.I)
+_SLUG_NUMBER = re.compile(r"^(?:vol(?:ume)?-\d+-)?(?:chapter|ch|episode|ep)-(\d+)(?:-(\d+))?$", re.I)
+_HAS_VOLUME = re.compile(r"^\s*vol(?:ume)?\b", re.I)
 
 
 def chapter_number(name: str | None, slug: str | None = None) -> float | None:
@@ -206,9 +210,13 @@ class Comizy(Source):
 
     def parse_chapters(self, series_id: str, items: list[dict[str, Any]]) -> list[ChapterInfo]:
         # Oldest upload first, so it keeps its number when a second copy turns
-        # up later; chapter ids must not change between checks.
+        # up later; chapter ids must not change between checks. Entries named
+        # "Vol.2 Chapter 132" were left out before 4.11.1, so they only fill a
+        # number no plain "Chapter 132" has, and a chapter already in the
+        # library keeps its id.
         def order(item: dict[str, Any]) -> tuple:
-            return (_parse_date(item.get("updated_at") or item.get("updatedAt")) or _EPOCH,
+            return (bool(_HAS_VOLUME.match(item.get("name") or item.get("slug") or "")),
+                    _parse_date(item.get("updated_at") or item.get("updatedAt")) or _EPOCH,
                     item.get("number") or 0)
 
         by_number: dict[float, ChapterInfo] = {}
