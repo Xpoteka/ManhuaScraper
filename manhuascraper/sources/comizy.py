@@ -11,7 +11,10 @@ A Next.js site: every page carries its data as JSON in
   ``api.comizy.io/titles/<id>/chapters``.
 * Pages: ``/<slug>/<chapter-slug>`` -> ``pageProps.initialChapter.images``.
   (The API's own image list is cut short, the reader page is not.) The image
-  CDN (``xN.cmzcdn.org``) answers 403 without a ``Referer`` from comizy.io.
+  CDN (``xN.cmzcdna.site``, ``xN.cmzcdnb.site``; ``xN.cmzcdn.org`` before
+  December 2026) answers a Cloudflare 403 without a ``Referer`` from comizy.io,
+  and, since 15 December 2026, to a browser-like client whose request does not
+  say it is for an image (``Sec-Fetch-Dest: image``), as a page's ``<img>`` would.
 
 The series id is the slug and the chapter id is the chapter's slug, both as in
 the site's links. Chapter numbers come from the chapter name ("Chapter 12.5");
@@ -50,6 +53,13 @@ _RESERVED = {
     "search", "home", "latest", "genres", "genre", "tags", "authors", "lists", "ranking", "filters",
     "auth", "about", "contact", "dmca", "terms", "privacy-policy", "user", "users", "bookmarks",
     "history", "api", "static", "_next",
+}
+#: What a browser sends for an ``<img>`` on comizy.io; the image CDN turns other requests away.
+IMAGE_HEADERS = {
+    "Referer": f"{BASE_URL}/",
+    "Sec-Fetch-Dest": "image",
+    "Sec-Fetch-Mode": "no-cors",
+    "Sec-Fetch-Site": "cross-site",
 }
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
@@ -260,8 +270,7 @@ class Comizy(Source):
         urls = [u for u in chapter.get("images") or [] if isinstance(u, str) and u.startswith("http")]
         if not urls:
             urls = [p.get("url") for p in chapter.get("pages") or [] if isinstance(p, dict) and p.get("url")]
-        headers = {"Referer": f"{BASE_URL}/"}
-        return [PageInfo(index=i, url=u, headers=headers) for i, u in enumerate(urls)]
+        return [PageInfo(index=i, url=u, headers=dict(IMAGE_HEADERS)) for i, u in enumerate(urls)]
 
     # -- links -------------------------------------------------------------
 
