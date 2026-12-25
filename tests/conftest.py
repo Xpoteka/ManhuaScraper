@@ -92,7 +92,9 @@ class DemoSite(Source):
         return [SeriesSummary(self.key, "tower", DemoSite.state.title, f"{self.base_url}/c.png", f"{self.base_url}/series/tower")]
 
     def get_series(self, series_id):
-        st = DemoSite.state
+        return self._details(series_id, DemoSite.state)
+
+    def _details(self, series_id, st):
         if st.broken:
             raise SourceError("site is down")
         numbers = sorted(set(st.chapters))
@@ -129,13 +131,7 @@ class DemoSite2(DemoSite):
         return [SeriesSummary(self.key, "tower-two", st.title, f"{self.base_url}/c.png", f"{self.base_url}/series/tower-two")]
 
     def get_series(self, series_id):
-        saved = DemoSite.state
-        DemoSite.state = DemoSite2.state2
-        try:
-            d = super().get_series(series_id)
-        finally:
-            DemoSite.state = saved
-        return d
+        return self._details(series_id, DemoSite2.state2)
 
 
 @dataclass

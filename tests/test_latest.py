@@ -379,3 +379,42 @@ def test_hentai20_latest():
     ups = Hentai20(http=object()).parse_latest(html)
     assert [(u.series_id, u.numbers) for u in ups] == [("mind-control", [56.0])]
     assert ups[0].cover_url.endswith("mind-control.jpg")
+
+
+def test_fast_feed_runs_again_while_other_feed_is_busy(library, feed, second_site, monkeypatch):
+    import threading
+    from manhuascraper.latest import Counts, LatestReleases
+
+    finished = threading.Event()
+    calls = []
+    monkeypatch.setattr(LatestReleases, "interval", property(lambda self: timedelta(milliseconds=50)))
+
+    def read(key):
+        calls.append(key)
+        if key == "demo":
+            assert finished.wait(3)
+        elif calls.count("demo2") == 2:
+            finished.set()
+        return Counts(seen=1)
+
+    monkeypatch.setattr(library.latest, "read_site", read)
+    assert library.latest.run(scheduled=True)["seen"] == 3
+    assert calls.count("demo") == 1 and calls.count("demo2") == 2
+
+
+def test_two_feeds_discover_same_title_once(library, feed, second_site, monkeypatch):
+    import threading
+
+    barrier = threading.Barrier(2, timeout=3)
+
+    def find(up):
+        barrier.wait()
+        return "demoidx", "1", "Manhwa"
+
+    monkeypatch.setattr(library.latest, "_find", find)
+    monkeypatch.setattr(second_site, "latest", lambda self, since: [update(source="demo2", series_id="tower-two")])
+    feed.append(update())
+    counts = library.latest.run()
+    assert counts["added"] == counts["existing"] == 1
+    assert counts["failed"] == 0
+    assert len({r.series_id for r in rows(library).values()}) == 1

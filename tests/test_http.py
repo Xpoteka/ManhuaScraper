@@ -359,3 +359,30 @@ def test_hentara_block_is_not_series_not_found():
     src._json = missing
     with pytest.raises(SourceError):
         src.get_series("some-series")
+
+
+def test_discovery_defers_a_block_without_sleeping_or_retrying(sleeps, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(http_mod.time, "monotonic", lambda: now[0])
+    c = client([Resp(403, CF_CHALLENGE), Resp(200, "ok")])
+    with http_mod.discovery():
+        for path in ("search", "series", "latest"):
+            with pytest.raises(HttpError) as exc:
+                c.get(f"https://x.example/{path}")
+            assert exc.value.blocked
+        assert len(c.session.calls) == 1
+        assert sleeps == []
+        now[0] += http_mod.BLOCK_PAUSE
+        assert c.get("https://x.example/series").text == "ok"
+    assert c._block_streak == 0
+
+
+def test_discovery_respects_retry_after_without_holding_other_sites_up(sleeps):
+    c = client([Resp(429, headers={"Retry-After": "90"})])
+    with http_mod.discovery():
+        for _ in range(2):
+            with pytest.raises(HttpError) as exc:
+                c.get("https://x.example/search")
+            assert exc.value.status == 429
+    assert sleeps == []
+    assert len(c.session.calls) == 1

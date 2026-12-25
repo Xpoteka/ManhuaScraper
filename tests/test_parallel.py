@@ -331,3 +331,17 @@ def test_fetch_uses_the_image_client(library):
     finally:
         src._own_http, src._image_http = False, None
     assert calls == ["https://cdn.example/1.png"]
+
+
+def test_refresh_searches_sites_concurrently(library, second_site, monkeypatch):
+    barrier = threading.Barrier(2, timeout=3)
+    searched = set()
+
+    def search(src, title, alts):
+        barrier.wait()
+        searched.add(src.key)
+        return None, 0.0
+
+    monkeypatch.setattr(library, "match_source", search)
+    library.add_series("1")
+    assert searched == {"demo", "demo2"}

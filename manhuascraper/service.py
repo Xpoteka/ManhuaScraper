@@ -29,6 +29,7 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,7 @@ from typing import Any
 from sqlalchemy import exists, false, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
+from .sources.http import discovery
 from .adult import is_adult
 from . import chaptercheck, indexers, memory, sidecar, sources, stats, webhook
 from . import folders as folder_picker
@@ -255,6 +257,8 @@ class Library:
         self._sources: dict[str, Source] = {}
         self._indexers: dict[str, Indexer] = {}
         self._registry_lock = threading.Lock()
+        self._add_lock = threading.Lock()
+        self._lookups: dict[str, ThreadPoolExecutor] = {}
         self._series_locks: dict[int, threading.Lock] = {}
         self._stop = threading.Event()
         self._wake_worker = _WorkerWake()
@@ -478,7 +482,12 @@ class Library:
             if existing:
                 return existing
             meta = self.indexer_for(ikey).get_series(str(indexer_id))
-            with self.Session.begin() as session:
+            # Two feeds can discover the same title while metadata is in flight.
+            with self._add_lock, self.Session.begin() as session:
+                existing = session.scalar(select(Series.id).where(
+                    Series.indexer == meta.indexer, Series.indexer_id == meta.indexer_id))
+                if existing:
+                    return existing
                 series = Series(title=meta.title, library_title=meta.title, index_state=IndexState.LINKED)
                 self._apply_metadata(series, meta)
                 series.folder = self._unique_folder(session, meta.title, latest and self.latest.separate, root)
@@ -497,7 +506,7 @@ class Library:
             if existing:
                 return existing
             details = self.source(source).get_series(series_id)
-            with self.Session.begin() as session:
+            with self._add_lock, self.Session.begin() as session:
                 series = Series(title=details.title, library_title=details.title, index_state=IndexState.PENDING)
                 self._apply_site_metadata(series, details)
                 series.folder = self._unique_folder(session, details.title, latest and self.latest.separate, root)
@@ -650,6 +659,13 @@ class Library:
             if len(comics) == 1:
                 best, confident = comics[0], True
         return best, score, confident
+
+    def _lookup_pool(self, key: str) -> ThreadPoolExecutor:
+        """One worker per site, shared by all feeds and the library monitor."""
+        with self._registry_lock:
+            if key not in self._lookups:
+                self._lookups[key] = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"lookup-{key}")
+            return self._lookups[key]
 
     def match_source(self, src: Source, title: str, alt_titles: list[str]) -> tuple[SeriesSummary | None, float]:
         """Best search hit on a site for a series. Returns (summary or None, score)."""
@@ -809,16 +825,33 @@ class Library:
             title, alts, adult = s.title, list(s.alt_titles or []), bool(s.adult)
             links = {lk.source: (lk.source_series_id, lk.manual, lk.last_searched_at) for lk in s.links}
         available = sources.available()
+
+        @discovery()
+        def search(key):
+            return self.match_source(self.source(key), title, alts)
+
+        @discovery()
+        def chapters(key, ssid):
+            return self.source(key).get_series(ssid)
+
+        searches = {}
+        reads = {}
         for key in self.enabled_sources():
             sid_, manual, searched = links.get(key, (None, False, None))
-            if sid_ or manual:
+            if sid_:
+                reads[key] = (sid_, self._lookup_pool(key).submit(chapters, key, sid_))
+                continue
+            if manual:
                 continue
             if available[key].adult and not adult:
                 continue  # 18+ sites are only searched for 18+ series (a link can still be set by hand)
             if not (search_sources or force_metadata or _older_than(searched, hours)):
                 continue
+            searches[key] = self._lookup_pool(key).submit(search, key)
+
+        for key, future in searches.items():
             try:
-                hit, score = self.match_source(self.source(key), title, alts)
+                hit, score = future.result()
             except Exception as exc:
                 log.warning("Searching %s for %s failed: %s", key, title, exc)
                 continue
@@ -845,8 +878,11 @@ class Library:
         fetched: dict[str, SeriesDetails] = {}
         errors: dict[str, str] = {}
         for key, ssid in linked:
+            if key not in reads or reads[key][0] != ssid:
+                reads[key] = (ssid, self._lookup_pool(key).submit(chapters, key, ssid))
+        for key, ssid in linked:
             try:
-                fetched[key] = self.source(key).get_series(ssid)
+                fetched[key] = reads[key][1].result()
             except Exception as exc:
                 log.warning("%s: could not read %s: %s", key, ssid, exc)
                 errors[key] = str(exc)[:500]
@@ -2080,6 +2116,8 @@ class Library:
         self.sidecars.wake()
         for t in self._threads:
             t.join(timeout=10)
+        for pool in list(self._lookups.values()):
+            pool.shutdown(wait=True, cancel_futures=True)
         for src in self._sources.values():
             src.close()
         for idx in self._indexers.values():

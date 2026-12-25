@@ -96,6 +96,17 @@ _local = threading.local()
 
 
 @contextlib.contextmanager
+def discovery() -> Iterator[None]:
+    """Background lookups can try next scan instead of sleeping through a site's cooldown."""
+    before = getattr(_local, "discovery", False)
+    _local.discovery = True
+    try:
+        yield
+    finally:
+        _local.discovery = before
+
+
+@contextlib.contextmanager
 def first_in_line() -> Iterator[None]:
     """Requests made by this thread inside the block go ahead of other waiting ones (4.9.0).
 
@@ -124,6 +135,7 @@ class RateLimiter:
     def __init__(self, rate: float) -> None:
         self.interval = 1.0 / rate if rate > 0 else 0.0
         self._next = 0.0
+        self._cooldown = (0.0, 0)
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._urgent = 0
@@ -162,18 +174,26 @@ class RateLimiter:
         # A site without a limit still gets one while it blocks us: one request a second, slowed.
         return (self.interval or 1.0) * self.slow_factor
 
-    def cool_down(self, seconds: float) -> None:
+    def cool_down(self, seconds: float, status: int = 429) -> None:
         """Hold back every caller for ``seconds`` (the site asked us to slow down)."""
         with self._lock:
-            self._next = max(self._next, time.monotonic() + seconds)
+            until = time.monotonic() + seconds
+            if until > self._cooldown[0]:
+                self._cooldown = (until, status)
+            self._next = max(self._next, until)
 
-    def wait(self) -> None:
-        urgent = _is_urgent()
+    def wait(self, discovery_url: str | None = None) -> None:
+        urgent = _is_urgent() and discovery_url is None
         with self._cond:
             if urgent:
                 self._urgent += 1
             else:
-                while self._urgent:
+                while True:
+                    until, status = self._cooldown
+                    if discovery_url is not None and time.monotonic() < until:
+                        raise HttpError(status, discovery_url, blocked=status == 403)
+                    if not self._urgent:
+                        break
                     self._cond.wait(1.0)
             now = time.monotonic()
             delay = self._next - now
@@ -342,8 +362,9 @@ class HttpClient:
 
     def request(self, method: str, url: str, *, check: bool = True, **kwargs: Any) -> cffi.Response:
         last_exc: Exception | None = None
+        scanning = getattr(_local, "discovery", False)
         for attempt in range(self.retries):
-            self.limiter.wait()
+            self.limiter.wait(url if scanning else None)
             try:
                 with self._borrowed() as session:
                     resp = session.request(method, url, **kwargs)
@@ -359,13 +380,17 @@ class HttpClient:
                         self.throttled += 1
                         log.warning("%s asked us to slow down (HTTP %s); pausing %gs", url.split("/")[2],
                                     resp.status_code, wait)
-                        self.limiter.cool_down(min(wait, 120))
+                        self.limiter.cool_down(min(wait, 120), resp.status_code)
+                        if scanning:
+                            if check:
+                                raise HttpError(resp.status_code, url, resp.text[:500])
+                            return resp
                     else:
                         time.sleep(wait)
                     continue
                 if resp.status_code == 403 and looks_blocked(resp):
                     self._was_blocked(url)
-                    if attempt < self.retries - 1:
+                    if not scanning and attempt < self.retries - 1:
                         continue  # waits for the pause in limiter.wait()
                     if check:
                         raise HttpError(403, url, resp.text[:500], blocked=True)
@@ -385,7 +410,7 @@ class HttpClient:
             self._block_streak += 1
             # Cap the exponent: after ~1000 blocks in a row 2 ** n no longer fits in a float.
             pause = min(BLOCK_PAUSE * 2 ** min(self._block_streak - 1, 16), BLOCK_PAUSE_MAX)
-        self.limiter.cool_down(pause)
+        self.limiter.cool_down(pause, 403)
         self.limiter.slow_down()
         log.warning("%s blocked us (HTTP 403, bot protection); pausing %gs and running at 1/%d speed",
                     _host(url), pause, self.limiter.slow_factor)

@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import shutil
 import threading
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -33,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, select
 
 from . import sources
+from .sources.http import discovery
 from .config import LATEST_PREFIX
 from .db import (
     Chapter,
@@ -118,8 +120,10 @@ class LatestReleases:
         self._wake = threading.Event()
         self.last_run: datetime | None = None
         self.next_run: datetime | None = None
-        #: The site being read right now.
-        self.current: str | None = None
+        self._active: tuple[str, ...] = ()
+        self._finished: dict[str, datetime] = {}
+        self._matching = threading.Condition()
+        self._adding: set[tuple[str, str]] = set()
         #: Why the last run stopped early (low space, folder missing ...), shown in the UI.
         self.paused: str | None = None
         self.last_counts: dict[str, int] = {}
@@ -200,6 +204,7 @@ class LatestReleases:
                 "last_count": f.last_count if f else None, "last_error": f.last_error if f else None,
             })
         free = self.free_bytes()
+        active = self._active
         return {
             "enabled": self.settings.latest_enabled,
             "folder": str(self.folder),
@@ -209,7 +214,8 @@ class LatestReleases:
             "moving": self.moving,
             "free_bytes": free,
             "running": self._lock.locked(),
-            "current": self.current,
+            "current": active[0] if active else None,
+            "active": list(active),
             "paused": self.paused,
             "last_run": self.last_run.isoformat() if self.last_run else None,
             "next_run": self.next_run.isoformat() if self.next_run and self.settings.latest_enabled else None,
@@ -242,29 +248,53 @@ class LatestReleases:
 
     # ------------------------------------------------------------ running
 
-    def run(self, only: list[str] | None = None) -> dict[str, int]:
-        """Read every followed site's feed once (or only the given sites). Returns what happened."""
+    def _due(self, key: str) -> datetime:
+        finished = self._finished.get(key)
+        return finished + self.interval if finished else utcnow()
+
+    def run(self, only: list[str] | None = None, *, scheduled: bool = False) -> dict[str, int]:
+        """Manual runs read each requested feed once. Scheduled feeds have independent clocks."""
         with self._lock:
             total = Counts()
             self.paused = None
+            keys = [k for k in self.sites() if only is None or k in only]
+            pending = {}
             try:
-                for key in self.sites():
-                    if only is not None and key not in only:
-                        continue
-                    if self.lib._stop.is_set():
-                        break
-                    if self.low_space():
-                        raise LowSpace()
-                    self.current = key
-                    try:
-                        c = self.read_site(key)
-                    except LowSpace:
-                        raise
-                    except Exception as exc:
-                        log.warning("Latest releases: reading %s failed: %s", key, exc)
-                        continue
-                    for k, v in c.as_dict().items():
-                        setattr(total, k, getattr(total, k) + v)
+                if self.low_space():
+                    raise LowSpace()
+                with ThreadPoolExecutor(max_workers=max(1, len(keys)), thread_name_prefix="feed") as pool:
+                    while True:
+                        if self.lib._stop.is_set() or (scheduled and (not self.settings.latest_enabled or self.moving)):
+                            keys = []
+                        if keys:
+                            for key in keys:
+                                if key in pending.values() or (scheduled and self._due(key) > utcnow()):
+                                    continue
+                                pending[pool.submit(self.read_site, key)] = key
+                        self._active = tuple(pending.values())
+                        if not pending:
+                            break
+                        # A long feed must not delay the next check of a faster one.
+                        due = [self._due(k) for k in keys if k not in self._active] if scheduled else []
+                        self.next_run = min(due, default=None)
+                        timeout = max(0, (self.next_run - utcnow()).total_seconds()) if due else None
+                        completed, _ = wait(pending, timeout=timeout, return_when=FIRST_COMPLETED)
+                        if not completed:
+                            keys = self.sites() if self.moving is None else []
+                            continue
+                        done = completed.pop()
+                        key = pending.pop(done)
+                        self._finished[key] = utcnow()
+                        try:
+                            counts = done.result()
+                        except LowSpace:
+                            raise
+                        except Exception as exc:
+                            log.warning("Latest releases: reading %s failed: %s", key, exc)
+                        else:
+                            for k, v in counts.as_dict().items():
+                                setattr(total, k, getattr(total, k) + v)
+                        keys = self.sites() if scheduled else []
             except LowSpace:
                 free = self.free_bytes() or 0
                 self.paused = (f"Paused: {free / GB:,.0f} GB free, below the {self.settings.latest_min_free_gb:,} GB "
@@ -272,7 +302,7 @@ class LatestReleases:
                 with self.lib.Session.begin() as session:
                     self.lib._event(session, "latest", self.paused, "warning")
             finally:
-                self.current = None
+                self._active = ()
                 self.last_run = utcnow()
                 self.last_counts = total.as_dict()
             if total.added or total.queued:
@@ -292,7 +322,8 @@ class LatestReleases:
         src = self.lib.source(key)
         counts = Counts()
         try:
-            updates = src.latest(since)
+            with discovery():
+                updates = src.latest(since)
         except Exception as exc:
             self._save_feed(key, now, until, error=str(exc)[:500])
             raise
@@ -400,6 +431,22 @@ class LatestReleases:
         kinds = self.settings.latest_kinds
         if kinds and kind_bucket(kind or up.kind) not in kinds:
             return self._skip(key, up, f"{kind or up.kind} is not followed"), 0
+        # Serialize only competing additions of the same title. The second feed
+        # must see the first feed's finished chapter list and ADDED record.
+        identity = (ikey, str(indexer_id))
+        with self._matching:
+            self._matching.wait_for(lambda: identity not in self._adding)
+            self._adding.add(identity)
+        try:
+            return self._add_match(key, up, since, new_numbers, *identity)
+        finally:
+            with self._matching:
+                self._adding.remove(identity)
+                self._matching.notify_all()
+
+    def _add_match(self, key: str, up: LatestUpdate, since: datetime, new_numbers: list[float],
+                   ikey: str, indexer_id: str) -> tuple[LatestState, int]:
+        lib = self.lib
         with lib.Session() as session:
             existing = session.scalar(select(Series.id).where(Series.indexer == ikey,
                                                               Series.indexer_id == str(indexer_id)))
@@ -597,7 +644,8 @@ class LatestReleases:
                 if self._wake.wait(timeout=600):
                     self._wake.clear()
                 continue
-            self.next_run = (self.last_run + self.interval) if self.last_run else utcnow()
+            fallback = (self.last_run or utcnow()) + self.interval
+            self.next_run = fallback if self.paused else min((self._due(k) for k in self.sites()), default=fallback)
             wait = (self.next_run - utcnow()).total_seconds()
             if wait > 0:
                 if self._wake.wait(timeout=min(wait, 600)):
@@ -606,6 +654,7 @@ class LatestReleases:
             if stop.is_set():
                 break
             try:
-                self.run()
+                self.run(scheduled=True)
             except Exception:
                 log.exception("Latest releases error")
+                self._wake.wait(timeout=60)

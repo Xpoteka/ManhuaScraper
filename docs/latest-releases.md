@@ -4,7 +4,11 @@ Latest releases downloads every new chapter your download sites publish, not onl
 
 ## How it works
 
-Every hour (you can change this) ManhuaScraper reads each site's latest-updates page or API:
+Each site runs on its own schedule. By default the next check starts an hour after that site's previous check finishes. A busy feed can keep processing titles while other feeds start their next checks.
+
+During library and feed checks, ManhuaScraper searches sites in parallel and keeps each site's rate limit. When bot protection blocks a request, discovery skips that site until its cooldown expires. The next lookup can try it again. Downloads keep their usual retry policy and source order.
+
+The feeds use these pages and APIs.
 
 | Site | Feed | Gives |
 | --- | --- | --- |

@@ -2278,7 +2278,7 @@ async function latestPage() {
     if (location.hash !== hash) return;
     const c = st.counts || {}, kinds = new Set(s.latest_kinds || []), skip = new Set(s.latest_skip_sources || []);
     const free = st.free_bytes != null ? `${fmtBytes(st.free_bytes)} free` : "";
-    const reading = st.running ? (st.sites.find(x => x.key === st.current) || {}).name : null;
+    const reading = st.sites.filter(x => (st.active || [st.current]).includes(x.key)).map(x => x.name).join(", ");
     const scroll = window.scrollY;
     $("#lr").innerHTML = `
       <p class="muted" style="margin-top:0">Downloads every new chapter your sites publish, not only those of your library. Each site's latest-updates page is read on a schedule;
