@@ -264,7 +264,9 @@ class Extras:
             session.headers["User-Agent"] = f"ManhuaScraper/{__version__}"
         self.images = image_http or HttpClient(rate_limit=8.0)
         self._busy: set[int] = set()
+        self._queued: set[int] = set()
         self._lock = threading.Lock()
+        self._sem = threading.Semaphore(2)
 
     @property
     def art_dir(self) -> Path:
@@ -323,11 +325,20 @@ class Extras:
             return details, missing
 
     def refresh_async(self, series_id: int, force: bool = False) -> None:
+        with self._lock:
+            if series_id in self._busy or series_id in self._queued:
+                return
+            self._queued.add(series_id)
+
         def run() -> None:
             try:
-                self.refresh(series_id, force)
+                with self._sem:
+                    self.refresh(series_id, force)
             except Exception:
                 log.exception("Extra metadata lookup failed for series %s", series_id)
+            finally:
+                with self._lock:
+                    self._queued.discard(series_id)
 
         threading.Thread(target=run, daemon=True, name=f"extras-{series_id}").start()
 
@@ -465,6 +476,7 @@ class Extras:
                 extra.poster_url = poster
             extra.checked_at = utcnow()
             extra.error = "; ".join(errors)[:1000] or None
+        self.lib.sidecars.mark(series_id)
         if errors:
             log.warning("Extra metadata for series %s: %s", series_id, "; ".join(errors))
 
@@ -497,6 +509,7 @@ class Extras:
                 return
             extra.chapter_names = parse_feed(items)
             extra.chapters_checked_at = utcnow()
+        self.lib.sidecars.mark(series_id)
 
     # ------------------------------------------------------------------ the user picks
 
@@ -566,6 +579,13 @@ class Extras:
         tmp.write_bytes(data)
         tmp.replace(path)
         return path
+
+    def prune_idle(self, max_idle: float | None = None) -> int:
+        closed = 0
+        for http in (self.anilist, self.mangadex, self.images):
+            if hasattr(http, "prune_idle"):
+                closed += http.prune_idle(max_idle)
+        return closed
 
     def close(self) -> None:
         for http in (self.anilist, self.mangadex, self.images):

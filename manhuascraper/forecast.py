@@ -210,7 +210,7 @@ def _next_number(last: float | None) -> float:
 
 def build_forecast(series_id: int, title: str, monitored: bool, status: SeriesStatus | None,
                    chapters: list[tuple[float, datetime | None]], known: list[dict],
-                   now: datetime | None = None) -> Forecast:
+                   now: datetime | None = None, *, last_chapter: float | None = None) -> Forecast:
     """Work out one series' forecast from its chapters.
 
     ``chapters``: (number, published_at) of every chapter the sites list.
@@ -225,10 +225,13 @@ def build_forecast(series_id: int, title: str, monitored: bool, status: SeriesSt
     releases = group_releases(past)
     last = releases[-1] if releases else None
     numbers = [n for n, _ in chapters]
+    highest = max(numbers) if numbers else None
+    if last_chapter is not None:
+        highest = max(highest, last_chapter) if highest is not None else last_chapter
     f = Forecast(series_id=series_id, title=title, monitored=monitored, status=UNKNOWN,
                  indexer_status=status.value if status else None,
                  last_release_at=last.at if last else None,
-                 last_chapter=max(numbers) if numbers else None, releases=len(releases))
+                 last_chapter=highest, releases=len(releases))
     f.known = sorted([k for k in known if _aware(k["at"]) > now] + future, key=lambda k: _aware(k["at"]))
     if f.known:
         first = f.known[0]
@@ -350,45 +353,124 @@ def _span(first: float, count: int) -> list[float]:
 # ---------------------------------------------------------------- database
 
 
-def _load(lib, series_id: int | None = None):
+def _load_one(lib, series_id: int):
     with lib.Session() as session:
-        q = select(Series.id, Series.title, Series.monitored, Series.status)
-        if series_id is not None:
-            q = q.where(Series.id == series_id)
-        series = session.execute(q).all()
-        cq = select(Chapter.series_id, Chapter.number, Chapter.published_at, Chapter.state, Chapter.locked,
-                    Chapter.ignored)
-        if series_id is not None:
-            cq = cq.where(Chapter.series_id == series_id)
-        chapters = session.execute(cq).all()
+        series = session.execute(
+            select(Series.id, Series.title, Series.monitored, Series.status).where(Series.id == series_id)
+        ).all()
+        chapters = session.execute(
+            select(Chapter.number, Chapter.published_at).where(Chapter.series_id == series_id)
+        ).all()
+        known_rows = session.execute(
+            select(Chapter.number, ChapterRelease.free_at, ChapterRelease.source)
+            .join(ChapterRelease, ChapterRelease.chapter_id == Chapter.id)
+            .where(Chapter.series_id == series_id, ChapterRelease.free_at.is_not(None),
+                   ChapterRelease.blocked.is_(False), Chapter.locked.is_(True))
+        ).all()
+    known: dict[float, dict] = {}
+    for number, at, source in known_rows:
+        at = _aware(at)
+        cur = known.get(number)
+        if cur is None or at < cur["at"]:
+            known[number] = {"number": number, "at": at, "source": source}
+    return series, chapters, known
+
+
+def _load_window(lib, now: datetime, start: datetime | None = None, end: datetime | None = None,
+                 hidden: Collection[int] = ()):
+    """Load only the chapters needed for forecasts and (optionally) a calendar range.
+
+    Avoids loading the entire ``chapters`` table into RAM: ``estimate_cadence`` only
+    inspects releases within ``HISTORY`` (400 days), and ``calendar`` only needs
+    chapters inside ``[start - BATCH_GAP, end)``. Per-series highest chapter numbers
+    and long-quiet series' last dates come from covering indexes.
+    """
+    from sqlalchemy import func
+
+    hidden_set = set(hidden) if hidden else set()
+    # Extra 3-day margin covers BATCH_GAP grouping at boundaries and ISO string/TZ edges.
+    cadence_cutoff = now - HISTORY - timedelta(days=3)
+    window_cutoff = (start - timedelta(days=3)) if start is not None else cadence_cutoff
+    sql_cutoff = min(cadence_cutoff, window_cutoff)
+    range_lo = (start - BATCH_GAP) if start is not None else None
+    all_states = list(DownloadState)
+
+    cadence_chapters: dict[int, list[tuple[float, datetime]]] = defaultdict(list)
+    range_rows: dict[int, list[tuple[float, datetime, DownloadState, bool, bool]]] = defaultdict(list)
+    known: dict[int, dict[float, dict]] = defaultdict(dict)
+
+    with lib.Session() as session:
+        series = [row for row in session.execute(
+            select(Series.id, Series.title, Series.monitored, Series.status)
+        ) if row.id not in hidden_set]
+        if not series:
+            return [], {}, cadence_chapters, range_rows, known
+
+        wanted_ids = {row.id for row in series}
+        ended_ids = {row.id for row in series if row.status in (SeriesStatus.COMPLETED, SeriesStatus.CANCELLED)}
+
+        # Covering index scan on (series_id, number) -> 1 row per series.
+        max_num = {sid: num for sid, num in session.execute(
+            select(Chapter.series_id, func.max(Chapter.number)).group_by(Chapter.series_id)
+        ) if sid in wanted_ids and num is not None}
+
+        # Index range scan on ix_chapters_newest(state, published_at, number), streamed without .all().
+        cq = (select(Chapter.series_id, Chapter.number, Chapter.published_at, Chapter.state, Chapter.locked,
+                     Chapter.ignored)
+              .where(Chapter.state.in_(all_states), Chapter.published_at >= sql_cutoff))
+        for sid, number, pub, state, locked, ignored in session.execute(cq):
+            if sid not in wanted_ids or pub is None:
+                continue
+            at = _aware(pub)
+            if sid not in ended_ids and at >= cadence_cutoff:
+                cadence_chapters[sid].append((number, at))
+            elif sid in ended_ids and at > now:
+                cadence_chapters[sid].append((number, at))
+            if range_lo is not None and end is not None and range_lo <= at < end and at <= now:
+                range_rows[sid].append((number, at, state, bool(locked), bool(ignored)))
+
+        # Active series with no chapters in the last ~403 days only need their single most recent
+        # past release date to tell detected hiatus from unknown (covering index on series_id, published_at).
+        quiet_ids = [row.id for row in series if row.id not in ended_ids and row.id not in cadence_chapters]
+        for i in range(0, len(quiet_ids), 500):
+            batch = quiet_ids[i:i + 500]
+            for sid, last_pub in session.execute(
+                select(Chapter.series_id, func.max(Chapter.published_at))
+                .where(Chapter.series_id.in_(batch), Chapter.published_at.is_not(None))
+                .group_by(Chapter.series_id)
+            ):
+                if last_pub is not None:
+                    cadence_chapters[sid].append((max_num.get(sid, 0.0), _aware(last_pub)))
+
         kq = (select(Chapter.series_id, Chapter.number, ChapterRelease.free_at, ChapterRelease.source)
               .join(ChapterRelease, ChapterRelease.chapter_id == Chapter.id)
               .where(ChapterRelease.free_at.is_not(None), ChapterRelease.blocked.is_(False),
                      Chapter.locked.is_(True)))
-        if series_id is not None:
-            kq = kq.where(Chapter.series_id == series_id)
-        known_rows = session.execute(kq).all()
-    by_series: dict[int, list] = defaultdict(list)
-    for row in chapters:
-        by_series[row.series_id].append(row)
-    known: dict[int, dict[float, dict]] = defaultdict(dict)
-    for sid, number, at, source in known_rows:
-        at = _aware(at)
-        cur = known[sid].get(number)
-        if cur is None or at < cur["at"]:
-            known[sid][number] = {"number": number, "at": at, "source": source}
-    return series, by_series, known
+        for sid, number, at, source in session.execute(kq):
+            if sid not in wanted_ids:
+                continue
+            at = _aware(at)
+            cur = known[sid].get(number)
+            if cur is None or at < cur["at"]:
+                known[sid][number] = {"number": number, "at": at, "source": source}
+
+    return series, max_num, cadence_chapters, range_rows, known
 
 
 def forecasts(lib, now: datetime | None = None, series_id: int | None = None) -> tuple[list[Forecast], dict]:
     now = now or datetime.now(timezone.utc)
-    series, by_series, known = _load(lib, series_id)
+    if series_id is not None:
+        series, chapters, known = _load_one(lib, series_id)
+        out = [build_forecast(sid, title, monitored, status, [(n, pub) for n, pub in chapters],
+                              list(known.values()), now)
+               for sid, title, monitored, status in series]
+        return out, {series_id: chapters} if series else {}
+    series, max_num, cadence_chapters, _range_rows, known = _load_window(lib, now)
     out = []
     for sid, title, monitored, status in series:
-        rows = by_series.get(sid, [])
-        out.append(build_forecast(sid, title, monitored, status, [(r.number, r.published_at) for r in rows],
-                                  list(known.get(sid, {}).values()), now))
-    return out, by_series
+        out.append(build_forecast(sid, title, monitored, status, cadence_chapters.get(sid, []),
+                                  list(known.get(sid, {}).values()), now, last_chapter=max_num.get(sid)))
+    return out, cadence_chapters
 
 
 def series_forecast(lib, series_id: int, now: datetime | None = None) -> dict | None:
@@ -400,34 +482,37 @@ def calendar(lib, start: datetime, end: datetime, now: datetime | None = None,
              hidden: Collection[int] = ()) -> dict:
     """Everything the Calendar page shows between start and end, leaving out the ``hidden`` series."""
     now = now or datetime.now(timezone.utc)
-    all_forecasts, by_series = forecasts(lib, now)
-    all_forecasts = [f for f in all_forecasts if f.series_id not in hidden]
+    series, max_num, cadence_chapters, range_rows, known = _load_window(lib, now, start, end, hidden)
     entries: list[dict] = []
-    for f in all_forecasts:
+    watch: list[dict] = []
+    counts: dict[str, int] = defaultdict(int)
+    for sid, title, monitored, status in series:
+        ch_dates = cadence_chapters.pop(sid, [])
+        f = build_forecast(sid, title, monitored, status, ch_dates,
+                           list(known.pop(sid, {}).values()), now, last_chapter=max_num.get(sid))
+        counts[f.status] += 1
+        if f.status in (DELAYED, HIATUS):
+            watch.append(f.json())
         base = {"series_id": f.series_id, "title": f.title, "monitored": f.monitored, "status": f.status}
         # What came out: one entry per release, with how much of it is downloaded.
-        rows = [r for r in by_series.get(f.series_id, []) if r.published_at is not None]
-        in_range = [(r.number, _aware(r.published_at)) for r in rows
-                    if start - BATCH_GAP <= _aware(r.published_at) < end and _aware(r.published_at) <= now]
-        state = {r.number: r for r in rows}
-        for rel in group_releases(in_range):
-            if not start <= rel.at < end:
-                continue
-            got = [state[n] for n in rel.numbers]
-            entries.append({**base, "kind": "released", "at": rel.at, "numbers": sorted(rel.numbers),
-                            "downloaded": sum(1 for r in got if r.state == DownloadState.DOWNLOADED),
-                            "locked": sum(1 for r in got if r.locked),
-                            "ignored": sum(1 for r in got if r.ignored)})
+        rows = range_rows.pop(sid, [])
+        if rows:
+            in_range = [(n, at) for n, at, _st, _lk, _ig in rows]
+            state = {n: (st, lk, ig) for n, _at, st, lk, ig in rows}
+            for rel in group_releases(in_range):
+                if not start <= rel.at < end:
+                    continue
+                got = [state[n] for n in rel.numbers]
+                entries.append({**base, "kind": "released", "at": rel.at, "numbers": sorted(rel.numbers),
+                                "downloaded": sum(1 for st, _lk, _ig in got if st == DownloadState.DOWNLOADED),
+                                "locked": sum(1 for _st, lk, _ig in got if lk),
+                                "ignored": sum(1 for _st, _lk, ig in got if ig)})
         for p in projections(f, start, end, now):
             entries.append({**base, **p})
     entries.sort(key=lambda e: (e["at"], e["title"].lower()))
     for e in entries:
         e["at"] = _iso(e["at"])
-    watch = [f.json() for f in all_forecasts if f.status in (DELAYED, HIATUS)]
     watch.sort(key=lambda f: (f["status"] != DELAYED, -(f["overdue_days"] or 0), f["title"].lower()))
-    counts: dict[str, int] = defaultdict(int)
-    for f in all_forecasts:
-        counts[f.status] += 1
     return {
         "start": _iso(start), "end": _iso(end), "now": _iso(now),
         "entries": entries,

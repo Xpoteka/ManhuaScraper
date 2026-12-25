@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from . import __version__
+from . import __version__, memory
 from .config import stored_path
 from .db import Chapter, DownloadState, Series, SeriesExtra
 from .downloader import safe_name
@@ -54,8 +54,23 @@ log = logging.getLogger(__name__)
 
 NAME = "manhua.json"
 FORMAT = "manhua-series/1"
-#: How often every folder is checked (metadata changes, a missed write).
-SWEEP_SECONDS = 15 * 60
+#: How often every folder is checked (safety sweep for missed writes; active changes mark series directly).
+SWEEP_SECONDS = 6 * 3600
+#: Series processed per batch during a sweep so memory stays flat on large libraries.
+_WRITE_BATCH = 100
+
+_SERIES_COLS = (
+    Series.id, Series.title, Series.alt_titles, Series.indexer, Series.indexer_id,
+    Series.adult, Series.status, Series.series_type, Series.year, Series.latest_chapter, Series.folder,
+)
+_EXTRA_COLS = (
+    SeriesExtra.series_id, SeriesExtra.anilist_id, SeriesExtra.mal_id,
+    SeriesExtra.mangadex_id, SeriesExtra.chapter_names,
+)
+_CHAPTER_COLS = (
+    Chapter.series_id, Chapter.id, Chapter.number, Chapter.title,
+    Chapter.published_at, Chapter.state, Chapter.file_path,
+)
 
 
 def _int_id(value: Any) -> int | None:
@@ -195,21 +210,54 @@ class Sidecars:
 
     def write(self, series_ids: list[int] | None = None) -> int:
         """Write the files of these series (None: every series). Returns how many changed."""
+        with self._lock:
+            if series_ids is None:
+                self._dirty.clear()
+            else:
+                self._dirty.difference_update(series_ids)
         library_dir, latest_dir = self.lib.settings.library_dir, self.lib.settings.latest_dir
         roots = self.lib.settings.extra_roots
-        changed = 0
+        # First pass: only 3 columns to find which series actually have a folder on disk.
         with self.lib.Session() as session:
-            q = select(Series)
+            q = select(Series.id, Series.folder, Series.title)
             if series_ids is not None:
                 q = q.where(Series.id.in_(series_ids))
-            for s in session.scalars(q):
-                folder = folder_of(library_dir, s, latest_dir, roots)
-                if not folder.is_dir():
-                    continue
-                extra = session.get(SeriesExtra, s.id)
-                chapters = list(session.scalars(select(Chapter).where(Chapter.series_id == s.id)))
+            targets: list[tuple[int, Path]] = []
+            for sid, folder_rel, title in session.execute(q):
+                folder = stored_path(library_dir, latest_dir, folder_rel or safe_name(title), roots)
+                if folder.is_dir():
+                    targets.append((sid, folder))
+
+        changed = 0
+        for i in range(0, len(targets), _WRITE_BATCH):
+            batch = targets[i:i + _WRITE_BATCH]
+            batch_ids = [sid for sid, _ in batch]
+            folders = dict(batch)
+            with self.lib.Session() as session:
+                series_rows = session.execute(
+                    select(*_SERIES_COLS).where(Series.id.in_(batch_ids))
+                ).all()
+                extras_by_id = {
+                    row.series_id: row
+                    for row in session.execute(select(*_EXTRA_COLS).where(SeriesExtra.series_id.in_(batch_ids)))
+                }
+                chapters_by_id: dict[int, list] = {}
+                for ch in session.execute(
+                    select(*_CHAPTER_COLS)
+                    .where(Chapter.series_id.in_(batch_ids),
+                           Chapter.state == DownloadState.DOWNLOADED,
+                           Chapter.file_path.is_not(None))
+                    .order_by(Chapter.series_id, Chapter.number)
+                ):
+                    chapters_by_id.setdefault(ch.series_id, []).append(ch)
+            for s in series_rows:
+                folder = folders[s.id]
                 try:
-                    if write_if_changed(folder, build(s, extra, chapters, folder, library_dir, latest_dir, roots)):
+                    if write_if_changed(
+                        folder,
+                        build(s, extras_by_id.get(s.id), chapters_by_id.get(s.id, []), folder,
+                              library_dir, latest_dir, roots),
+                    ):
                         changed += 1
                 except OSError as exc:
                     log.warning("Could not write %s in %s: %s", NAME, folder, exc)
@@ -217,7 +265,7 @@ class Sidecars:
         return changed
 
     def loop(self, stop: threading.Event) -> None:
-        """Sweep every folder at start and every few minutes; write marked series right away."""
+        """Sweep every folder at start and every few hours; write marked series right away."""
         next_sweep = 0.0
         while not stop.is_set():
             now = datetime.now(timezone.utc).timestamp()
@@ -231,6 +279,7 @@ class Sidecars:
                             log.info("Wrote %d %s file(s)", n, NAME)
                         self.last_sweep = datetime.now(timezone.utc)
                         next_sweep = now + SWEEP_SECONDS
+                        memory.trim()
                     else:
                         with self._lock:
                             ids, self._dirty = list(self._dirty), set()

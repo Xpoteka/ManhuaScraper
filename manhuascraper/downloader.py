@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
 import shutil
 import tempfile
 import threading
 import zipfile
-from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -31,6 +32,9 @@ from .sources.base import ChapterInfo, PageInfo, Source, SourceError, TileLayout
 from .sources.http import first_in_line
 
 log = logging.getLogger(__name__)
+
+#: Soft RAM cap for out-of-order pages buffered in memory per chapter while streaming to CBZ.
+MAX_CHAPTER_BUFFER_BYTES = 8 * 1024 * 1024
 
 _IMAGE_TYPES = {
     b"\xff\xd8\xff": "jpg",
@@ -69,17 +73,19 @@ def unscramble(data: bytes, layout: TileLayout) -> bytes:
 
     Source tile ``i`` (row-major) belongs at position ``layout.order[i]``.
     """
-    img = Image.open(io.BytesIO(data))
-    img.load()
-    tw, th = img.width // layout.cols, img.height // layout.rows
-    out = Image.new(img.mode if img.mode in ("RGB", "RGBA", "L") else "RGB", (tw * layout.cols, th * layout.rows))
-    for src, dst in enumerate(layout.order):
-        sx, sy = (src % layout.cols) * tw, (src // layout.cols) * th
-        dx, dy = (dst % layout.cols) * tw, (dst // layout.cols) * th
-        out.paste(img.crop((sx, sy, sx + tw, sy + th)), (dx, dy))
-    buf = io.BytesIO()
-    out.save(buf, "WEBP", quality=95)
-    return buf.getvalue()
+    with io.BytesIO(data) as src_buf, Image.open(src_buf) as img:
+        img.load()
+        tw, th = img.width // layout.cols, img.height // layout.rows
+        mode = img.mode if img.mode in ("RGB", "RGBA", "L") else "RGB"
+        with Image.new(mode, (tw * layout.cols, th * layout.rows)) as out:
+            for src, dst in enumerate(layout.order):
+                sx, sy = (src % layout.cols) * tw, (src // layout.cols) * th
+                dx, dy = (dst % layout.cols) * tw, (dst // layout.cols) * th
+                with img.crop((sx, sy, sx + tw, sy + th)) as tile:
+                    out.paste(tile, (dx, dy))
+            with io.BytesIO() as buf:
+                out.save(buf, "WEBP", quality=95)
+                return buf.getvalue()
 
 
 def comic_info_xml(series: Series, chapter: Chapter, page_count: int, web: str | None = None,
@@ -132,6 +138,7 @@ class Downloader:
         http = getattr(source, "image_http", None) or source.http
         resp = http.get(page.url, headers={"Accept": "image/avif,image/webp,image/*,*/*;q=0.8", **page.headers})
         data = resp.content
+        del resp
         image_ext(data)  # raises if we got an HTML error page instead
         if page.tiles:
             data = unscramble(data, page.tiles)
@@ -168,55 +175,133 @@ class Downloader:
         """Download ``chapter`` from ``source``, using that site's release ``info``.
 
         Up to ``workers`` page images (default: the source's setting) are
-        fetched at the same time; the source's image rate limit still applies.
+        fetched at the same time; pages are streamed straight into the CBZ in
+        reading order so a chapter never holds all of its images in RAM at once.
         """
         with first_in_line():  # ahead of the library check and the feeds on this site
             pages = source.get_pages(info)
         if not pages:
             raise SourceError("Chapter has no pages")
 
+        ordered = sorted(pages, key=lambda p: p.index)
         folder = self.series_dir(series)
         folder.mkdir(parents=True, exist_ok=True)
 
-        results = self._fetch_pages(source, pages, workers or getattr(source, "download_pages", 1), progress)
-
         target = folder / chapter_filename(series.file_title, chapter.number)
-        width = max(3, len(str(len(pages))))
-        # Write to a temp file first so a crash never leaves a half-written CBZ.
-        with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as tmp:
-            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as zf:
-                for n, idx in enumerate(sorted(results), start=1):
-                    data = results[idx]
-                    zf.writestr(f"{n:0{width}d}.{image_ext(data)}", data)
-                zf.writestr("ComicInfo.xml", comic_info_xml(series, chapter, len(results), info.url, name, volume))
-        shutil.move(tmp.name, target)
-        return target, len(results)
+        width = max(3, len(str(len(ordered))))
+        page_workers = max(1, min(workers or getattr(source, "download_pages", 1), len(ordered)))
 
-    def _fetch_pages(self, source: Source, pages: list[PageInfo], workers: int, progress) -> dict[int, bytes]:
-        results: dict[int, bytes] = {}
-        lock = threading.Lock()
-        size = [0]
+        # Write to a temp file first so a crash or failed page never leaves a half-written CBZ.
+        tmp_name: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as tmp:
+                tmp_name = tmp.name
+                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as zf:
+                    self._stream_pages(source, ordered, page_workers, zf, width, progress)
+                    zf.writestr("ComicInfo.xml", comic_info_xml(series, chapter, len(ordered), info.url, name, volume))
+            shutil.move(tmp_name, target)
+            tmp_name = None
+        finally:
+            if tmp_name is not None:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+        return target, len(ordered)
 
-        def one(page: PageInfo) -> None:
-            data = self.fetch_image(source, page)
-            with lock:
-                results[page.index] = data
-                size[0] += len(data)
-                if progress:
-                    progress(len(results), len(pages), size[0])
-
-        workers = max(1, min(workers, len(pages)))
+    def _stream_pages(
+        self,
+        source: Source,
+        ordered: list[PageInfo],
+        workers: int,
+        zf: zipfile.ZipFile,
+        width: int,
+        progress,
+    ) -> None:
+        total = len(ordered)
         if workers == 1:
-            for page in pages:
-                one(page)
-            return results
+            total_bytes = 0
+            for n, page in enumerate(ordered, start=1):
+                data = self.fetch_image(source, page)
+                total_bytes += len(data)
+                zf.writestr(f"{n:0{width}d}.{image_ext(data)}", data)
+                del data
+                if progress:
+                    progress(n, total, total_bytes)
+            return
+
+        max_ahead = workers
+        cond = threading.Condition()
+        ready: dict[int, bytes] = {}
+        buffered_bytes = 0
+        done_count = 0
+        total_bytes = 0
+        error: BaseException | None = None
+        abort = threading.Event()
+
+        def one(pos: int, page: PageInfo) -> None:
+            nonlocal buffered_bytes, done_count, total_bytes, error
+            if abort.is_set():
+                return
+            try:
+                data = self.fetch_image(source, page)
+            except BaseException as exc:
+                abort.set()
+                with cond:
+                    if error is None:
+                        error = exc
+                    cond.notify_all()
+                return
+            if abort.is_set():
+                return
+            with cond:
+                if error is not None:
+                    return
+                ready[pos] = data
+                buffered_bytes += len(data)
+                done_count += 1
+                total_bytes += len(data)
+                if progress:
+                    progress(done_count, total, total_bytes)
+                cond.notify_all()
+
+        next_submit = 0
+        next_write = 0
         pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pages")
         try:
-            futures = [pool.submit(one, p) for p in pages]
-            finished, _ = wait(futures, return_when=FIRST_EXCEPTION)
-            for f in finished:
-                if f.exception():
-                    raise f.exception()  # one bad page fails the chapter; the rest are cancelled
+            while next_write < total:
+                with cond:
+                    while (
+                        error is None
+                        and next_submit < total
+                        and (
+                            next_submit == next_write
+                            or (next_submit - next_write < max_ahead and buffered_bytes < MAX_CHAPTER_BUFFER_BYTES)
+                        )
+                    ):
+                        pos = next_submit
+                        next_submit += 1
+                        pool.submit(one, pos, ordered[pos])
+                    while error is None and next_write not in ready:
+                        cond.wait()
+                    if error is not None:
+                        abort.set()
+                        ready.clear()
+                        raise error
+                    batch: list[tuple[int, bytes]] = []
+                    while next_write in ready:
+                        data = ready.pop(next_write)
+                        buffered_bytes -= len(data)
+                        batch.append((next_write + 1, data))
+                        next_write += 1
+                while batch:
+                    n, data = batch.pop(0)
+                    zf.writestr(f"{n:0{width}d}.{image_ext(data)}", data)
+                    del data
+        except BaseException:
+            abort.set()
+            with cond:
+                ready.clear()
+            raise
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
-        return results
