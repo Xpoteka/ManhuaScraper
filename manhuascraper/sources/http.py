@@ -360,11 +360,14 @@ class HttpClient:
                 pass
         return len(to_close)
 
-    def request(self, method: str, url: str, *, check: bool = True, **kwargs: Any) -> cffi.Response:
+    def request(self, method: str, url: str, *, check: bool = True,
+                wait_for_cooldown: bool = False, **kwargs: Any) -> cffi.Response:
         last_exc: Exception | None = None
         scanning = getattr(_local, "discovery", False)
         for attempt in range(self.retries):
-            self.limiter.wait(url if scanning else None)
+            # A dedicated feed worker may reserve the first slot after a cooldown.
+            # Ordinary library checks still skip this site immediately.
+            self.limiter.wait(url if scanning and not wait_for_cooldown else None)
             try:
                 with self._borrowed() as session:
                     resp = session.request(method, url, **kwargs)

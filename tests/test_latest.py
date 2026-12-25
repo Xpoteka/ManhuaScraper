@@ -418,3 +418,15 @@ def test_two_feeds_discover_same_title_once(library, feed, second_site, monkeypa
     assert counts["added"] == counts["existing"] == 1
     assert counts["failed"] == 0
     assert len({r.series_id for r in rows(library).values()}) == 1
+
+
+def test_failed_feed_match_retries_when_chapter_number_is_unchanged(library, feed, monkeypatch):
+    feed.append(update())
+    with monkeypatch.context() as patch:
+        def fail(up):
+            raise RuntimeError("temporary outage")
+        patch.setattr(library.latest, "_find", fail)
+        assert library.latest.run()["failed"] == 1
+    result = library.latest.run()
+    assert result["added"] == result["queued"] == 1
+    assert library.latest.run()["added"] == 0

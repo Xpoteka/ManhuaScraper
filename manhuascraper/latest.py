@@ -395,7 +395,7 @@ class LatestReleases:
             if up.adult is not None:
                 row.adult = up.adult
             state, series_id, checked = row.state, row.series_id, _aware(row.checked_at)
-        if not fresh and up.numbers and not new_numbers:
+        if not fresh and up.numbers and not new_numbers and state != LatestState.FAILED:
             return None, 0  # feeds without dates repeat what they showed before
 
         # Already handled: in the library, or in the latest folder.
@@ -404,6 +404,8 @@ class LatestReleases:
         if state == LatestState.UNMATCHED and checked and checked > now - UNMATCHED_RETRY:
             return None, 0
 
+        if state == LatestState.FAILED and not new_numbers:
+            new_numbers = sorted(up.numbers)
         if up.raw:
             return self._skip(key, up, "untranslated (raw) upload"), 0
         if up.machine_translated:

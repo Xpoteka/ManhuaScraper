@@ -6,7 +6,7 @@ Latest releases downloads every new chapter your download sites publish, not onl
 
 Each site runs on its own schedule. By default the next check starts an hour after that site's previous check finishes. A busy feed can keep processing titles while other feeds start their next checks.
 
-During library and feed checks, ManhuaScraper searches sites in parallel and keeps each site's rate limit. When bot protection blocks a request, discovery skips that site until its cooldown expires. The next lookup can try it again. Downloads keep their usual retry policy and source order.
+During library and feed checks, ManhuaScraper searches sites in parallel and keeps each site's rate limit. When bot protection blocks a request, discovery skips that site until its cooldown expires. The next lookup can try it again. When a chapter has several sources, the downloader can try the next one immediately if the first blocks its page list. The last available source keeps its usual retry policy.
 
 The feeds use these pages and APIs.
 
@@ -17,7 +17,7 @@ The feeds use these pages and APIs.
 | MangaDex | API `/chapter?createdAtSince=` | every English chapter, the series' MangaUpdates id |
 | Asura Scans | API `/series?order=update` | series with a new chapter and when (no chapter numbers) |
 | WEBTOON | the Originals schedule of today and yesterday | series marked UP (no chapter numbers) |
-| PornhwaDB Reader | `/latest` pages | series, their newest chapters and dates |
+| PornhwaDB Reader | Homepage, Latest updates | recent chapters and dates, limited to the visible shelf |
 | Hentara | its series list | each series' latest episode and date |
 | Hentai20 | `/manga/?order=update` | series and their newest chapter, no dates (the first 2 pages) |
 

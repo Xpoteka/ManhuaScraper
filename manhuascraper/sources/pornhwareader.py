@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
+from datetime import datetime
 from typing import Any
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
@@ -66,8 +67,7 @@ class PornhwaReader(Source):
     name = "PornhwaDB Reader"
     base_url = BASE_URL
     adult = True
-    # Requests that look like Chrome without being one get Cloudflare's browser
-    # check here; a plain client that says who it is does not.
+    # Identify the scraper on the public site.
     impersonate = None
     user_agent = f"ManhuaScraper/{__version__}"
     rate_limit = 2.0
@@ -273,26 +273,20 @@ class PornhwaReader(Source):
     has_latest = True
 
     def latest(self, since: datetime, max_pages: int = 20) -> list[LatestUpdate]:
-        """``/latest?page=N``: series with their newest chapters and upload times."""
-        out: dict[str, LatestUpdate] = {}
-        quiet = 0
-        for page in range(1, max_pages + 1):
-            found, newest = self.parse_latest(self._get("/latest", **({"page": page} if page > 1 else {})), since)
-            for up in found:
-                kept = out.setdefault(up.series_id, up)
-                if kept is not up:
-                    kept.numbers = sorted(set(kept.numbers) | set(up.numbers))
-            # The list is only roughly in date order: stop after two pages with nothing new.
-            quiet = 0 if newest is not None and newest >= since else quiet + 1
-            if quiet >= 2 or not found and newest is None:
-                break
-        return list(out.values())
+        """Use the public homepage's Latest updates shelf. The paginated feed can return a 403."""
+        html = self.http.get(BASE_URL + "/", wait_for_cooldown=True).text
+        updates, newest = self.parse_latest(html, since)
+        if newest is None:
+            raise SourceError("PornhwaDB Reader homepage has no dated latest updates")
+        return updates
 
     def parse_latest(self, html: str, since: datetime) -> tuple[list[LatestUpdate], datetime | None]:
         """(series with a chapter since ``since``, newest chapter time on the page)."""
         out: list[LatestUpdate] = []
         newest: datetime | None = None
-        for card in HTMLParser(html).css("main article"):
+        doc = HTMLParser(html)
+        shelf = doc.css("section.latest article")
+        for card in shelf or doc.css("main article"):
             link = card.css_first("h3 a[href]")
             m = _SERIES_PATH.match((link.attrs.get("href") or "").split("?")[0]) if link is not None else None
             if not m or m.group(3):

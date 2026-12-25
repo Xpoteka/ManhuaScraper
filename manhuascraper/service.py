@@ -29,7 +29,8 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -263,6 +264,8 @@ class Library:
         self._stop = threading.Event()
         self._wake_worker = _WorkerWake()
         self._wake_monitor = threading.Event()
+        self._maintenance = threading.Condition()
+        self._maintenance_ids: dict[int, None] = {}
         self._cover_sem = threading.Semaphore(2)
         self._cover_pending: set[tuple[int, bool]] = set()
         self._idle_hooks: list[Callable[[], Any]] = []
@@ -783,7 +786,7 @@ class Library:
             return self._refresh_series(series_id, queue_new, search_sources, force_metadata)
 
     def _refresh_series(self, series_id: int, queue_new: bool | None, search_sources: bool,
-                        force_metadata: bool) -> int:
+                        force_metadata: bool, *, linked_only: bool = False, maintenance: bool = False) -> int:
         hours = self.app_settings.metadata_refresh_hours
         with self.Session() as session:
             s = session.get(Series, series_id)
@@ -794,12 +797,13 @@ class Library:
         # 1. Metadata from the indexer. Series waiting for a hand-picked match
         # are looked up again now and then, a fallback indexer may know them.
         metadata_updated = False
-        if state == IndexState.PENDING or (state == IndexState.REVIEW and (force_metadata or _older_than(meta_at, hours))):
+        due = not maintenance and (force_metadata or _older_than(meta_at, hours))
+        if (state == IndexState.PENDING and not maintenance) or (state == IndexState.REVIEW and due):
             try:
                 self._try_link_indexer(series_id)
             except Exception as exc:
                 log.warning("Indexer match failed for series %s: %s", series_id, exc)
-        elif state == IndexState.LINKED and (force_metadata or _older_than(meta_at, hours)):
+        elif state == IndexState.LINKED and due:
             try:
                 meta = self.indexer_for(ikey).get_series(iid)
                 with self.Session.begin() as session:
@@ -810,7 +814,7 @@ class Library:
 
         # 1b. Artwork, cast, tags and chapter names (AniList, MangaDex), when due. In the
         # background when someone waits for this refresh (adding a series, Refresh in the UI).
-        if self.app_settings.extra_metadata:
+        if not linked_only and self.app_settings.extra_metadata:
             if search_sources or force_metadata:
                 self.extras.refresh_async(series_id, force=force_metadata)
             else:
@@ -836,12 +840,14 @@ class Library:
 
         searches = {}
         reads = {}
+        new_link = False
         for key in self.enabled_sources():
             sid_, manual, searched = links.get(key, (None, False, None))
             if sid_:
-                reads[key] = (sid_, self._lookup_pool(key).submit(chapters, key, sid_))
+                if not maintenance:
+                    reads[key] = (sid_, self._lookup_pool(key).submit(chapters, key, sid_))
                 continue
-            if manual:
+            if manual or linked_only:
                 continue
             if available[key].adult and not adult:
                 continue  # 18+ sites are only searched for 18+ series (a link can still be set by hand)
@@ -868,6 +874,10 @@ class Library:
                 if hit is not None and score >= AUTO_LINK:
                     link.source_series_id, link.title = hit.series_id, hit.title
                     link.url, link.cover_url = hit.url, hit.cover_url
+                    new_link = True
+
+        if maintenance and not new_link:
+            return 0
 
         # 3. Chapter lists from every linked site.
         with self.Session() as session:
@@ -1860,14 +1870,16 @@ class Library:
         errors: list[str] = []
         result = None
         try:
-            for rel in candidates:
+            for index, rel in enumerate(candidates):
                 src = self.source(rel.source)
                 prog.source = src.name
                 if rel.source != primary:
                     self._adjust_busy(rel.source, 1)  # a fallback site: count it while we use it
                 try:
-                    result = (*self.downloader.download_chapter(
-                        src, series, ch, rel.info(), progress, name=md_name, volume=md_volume), rel.source)
+                    # A blocked page list should yield to another available release immediately.
+                    with discovery() if index + 1 < len(candidates) else nullcontext():
+                        result = (*self.downloader.download_chapter(
+                            src, series, ch, rel.info(), progress, name=md_name, volume=md_volume), rel.source)
                     break
                 except Exception as exc:
                     log.warning("Download failed: %s %s from %s: %s", series.title, name, src.name, exc)
@@ -1988,11 +2000,46 @@ class Library:
 
     # ------------------------------------------------------------ monitor
 
-    def refresh_all(self, series_ids: list[int] | None = None) -> int:
+    def _maintenance_loop(self) -> None:
+        """Search for additional links and artwork off the chapter monitor's critical path."""
+        while not self._stop.is_set():
+            with self._maintenance:
+                self._maintenance.wait_for(lambda: self._maintenance_ids or self._stop.is_set())
+                if self._stop.is_set():
+                    return
+                sid = next(iter(self._maintenance_ids))
+                del self._maintenance_ids[sid]
+            try:
+                with self._series_lock(sid):
+                    self._refresh_series(sid, None, False, False, maintenance=True)
+            except KeyError:
+                continue  # removed since the scan
+            except Exception as exc:
+                log.warning("Additional sources for series %s failed: %s", sid, exc)
+
+    def _monitor_series(self, sid: int) -> int:
+        with self._series_lock(sid):
+            with self.Session() as session:
+                linked = session.scalar(select(SeriesSource.id).where(
+                    SeriesSource.series_id == sid, SeriesSource.source.in_(self.enabled_sources()),
+                    SeriesSource.source_series_id.is_not(None)).limit(1))
+            if not linked:
+                return self._refresh_series(sid, None, False, False)
+            try:
+                return self._refresh_series(sid, None, False, False, linked_only=True)
+            finally:
+                # A failed source is a particularly good reason to look for alternatives.
+                with self._maintenance:
+                    self._maintenance_ids[sid] = None
+                    self._maintenance.notify()
+
+    def refresh_all(self, series_ids: list[int] | None = None, *, scheduled: bool = False) -> int:
         """Check series for new chapters: the given ones, or every monitored (or not yet matched) one."""
         with self.Session() as session:
-            q = select(Series.id).order_by(Series.id)
+            q = select(Series.id)
             if series_ids is None:
+                # Resume at the oldest checks after a restart, never at the same first title.
+                q = q.order_by(Series.last_checked_at.asc().nulls_first(), Series.id)
                 q = q.where((Series.monitored.is_(True)) | (Series.index_state == IndexState.PENDING))
                 # Series added from the sites' latest releases are checked when a site's feed shows them,
                 # and otherwise once a week (4.4.0), wherever their folder is.
@@ -2000,22 +2047,49 @@ class Library:
                 q = q.where(Series.id.not_in(feed_series_ids())
                             | Series.last_checked_at.is_(None) | (Series.last_checked_at < week_ago))
             else:
-                q = q.where(Series.id.in_(series_ids))
+                q = q.where(Series.id.in_(series_ids)).order_by(Series.id)
             ids = session.scalars(q).all()
-        total = 0
-        for i, sid in enumerate(ids):
-            if self._stop.is_set():
-                break
-            self.monitor_progress = (i, len(ids))
+
+        def check(sid: int) -> int:
             try:
-                total += self.refresh_series(sid)
+                return self._monitor_series(sid) if scheduled else self.refresh_series(sid)
             except Exception as exc:
                 log.warning("Refresh failed for series %s: %s", sid, exc)
                 with self.Session.begin() as session:
                     s = session.get(Series, sid)
                     self._event(session, "failed", f"Could not check {s.title if s else sid} for new chapters: {exc}",
                                 "warning", s)
-        self.monitor_progress = None
+                return 0
+
+        total = 0
+        self.monitor_progress = (0, len(ids))
+        try:
+            if scheduled:
+                # Keep just three series in flight. Per-site workers still serialize requests.
+                remaining = iter(ids)
+                pending = set()
+                completed = 0
+                with ThreadPoolExecutor(max_workers=3, thread_name_prefix="monitor") as pool:
+                    while True:
+                        while len(pending) < 3 and not self._stop.is_set():
+                            sid = next(remaining, None)
+                            if sid is None:
+                                break
+                            pending.add(pool.submit(check, sid))
+                        if not pending:
+                            break
+                        done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                        total += sum(job.result() for job in done)
+                        completed += len(done)
+                        self.monitor_progress = (completed, len(ids))
+            else:
+                for i, sid in enumerate(ids):
+                    if self._stop.is_set():
+                        break
+                    total += check(sid)
+                    self.monitor_progress = (i + 1, len(ids))
+        finally:
+            self.monitor_progress = None
         # A check of a few series (Update Filtered) does not push back the next check of the whole library.
         self.last_monitor_run = datetime.now(timezone.utc) if series_ids is None else self._last_full_run
         return total
@@ -2034,7 +2108,7 @@ class Library:
                 break
             only, self._monitor_only = self._monitor_only, None
             try:
-                self.refresh_all(only)
+                self.refresh_all(only, scheduled=only is None)
             except Exception:
                 log.exception("Monitor error")
 
@@ -2098,7 +2172,7 @@ class Library:
         with self.Session.begin() as session:
             session.execute(update(Chapter).where(Chapter.state == DownloadState.DOWNLOADING)
                             .values(state=DownloadState.QUEUED))
-        for target, name in ((self._monitor_loop, "monitor"), (self.import_lists.loop, "import-lists"),
+        for target, name in ((self._maintenance_loop, "maintenance"), (self._monitor_loop, "monitor"), (self.import_lists.loop, "import-lists"),
                              (self.latest.loop, "latest-releases"),
                              (lambda: self.sidecars.loop(self._stop), "sidecars"),
                              (self._housekeep_loop, "housekeep")):
@@ -2109,6 +2183,8 @@ class Library:
 
     def stop(self) -> None:
         self._stop.set()
+        with self._maintenance:
+            self._maintenance.notify_all()
         self._wake_worker.set()
         self._wake_monitor.set()
         self.import_lists.wake()

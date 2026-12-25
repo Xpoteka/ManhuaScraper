@@ -288,3 +288,16 @@ def test_exact_name_with_tag_breaks_a_tie(library, demo_indexer):
     demo_indexer.state.results = demo_indexer.state.results[:1] + [IndexerSummary("demoidx", "23", "Overgeared", type="Manhwa")]
     best, score, confident = library.match_indexer("Overgeared (Team Argo)", [])
     assert not confident  # two entries both called just "Overgeared": ask
+
+
+def test_blocked_page_list_falls_back_without_waiting(library, second_site, monkeypatch):
+    from manhuascraper.sources.http import HttpClient
+    sid = library.add_series("1", MonitorMode.NONE)
+    ch = chapters(library, sid)[2.0]
+    client = HttpClient()
+    client.limiter.cool_down(600, 403)
+    monkeypatch.setattr(library.source("demo"), "get_pages", lambda chapter: client.get("https://demo.example/2"))
+    library.set_chapters_state([ch.id], True)
+    drain(library)
+    assert chapters(library, sid)[2.0].downloaded_from == "demo2"
+    client.close()

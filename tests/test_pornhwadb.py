@@ -595,3 +595,19 @@ def test_reader_links():
     found = sources.find_for_url(f"{SITE}/series/777/12-years-apart")
     assert found[0].key == "pornhwareader" and found[1] == "777"
     found[0].close()
+
+
+def test_homepage_feed_uses_populated_shelf_after_loading_placeholder():
+    src, http = reader({SITE + "/": """<section class="latest"></section>
+        <section class="latest"><article><h3><a href="/series/1/example">Example</a></h3>
+        <ul><li><a href="/series/1/example/chapter-4">4</a>
+        <time datetime="2026-12-25T13:53:53.958Z"></time></li></ul></article></section>"""})
+    updates = src.latest(datetime(2026, 12, 24, tzinfo=timezone.utc))
+    assert [(u.series_id, u.numbers) for u in updates] == [("1", [4.0])]
+    assert len(http.calls) == 1
+
+
+def test_missing_homepage_shelf_does_not_advance_feed():
+    src, _ = reader({SITE + "/": "<html>unavailable</html>"})
+    with pytest.raises(SourceError, match="no dated"):
+        src.latest(datetime.now(timezone.utc))

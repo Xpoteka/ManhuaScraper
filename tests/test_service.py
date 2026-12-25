@@ -398,3 +398,28 @@ def test_delete_files_when_folder_is_already_gone(library):
         p.unlink()
     folder.rmdir()
     library.delete_series(sid, delete_files=True)  # must not raise
+
+
+def test_monitor_resumes_oldest_first(library, monkeypatch):
+    with library.Session.begin() as session:
+        for days in (1, 7, 4):
+            session.add(Series(title=str(days), folder=str(days), monitored=True,
+                               last_checked_at=utcnow() - timedelta(days=days)))
+    seen = []
+    monkeypatch.setattr(library, "refresh_series", lambda sid: seen.append(sid) or 0)
+    library.refresh_all()
+    assert seen == [2, 3, 1]
+
+
+def test_scheduled_monitor_checks_known_chapters_before_secondary_search(library, demo_site, second_site, monkeypatch):
+    sid = library.add_series("1", MonitorMode.FUTURE)
+    demo_site.state.chapters.append(5.0)
+    library.app_settings.extra_metadata = True
+    extras = []
+    monkeypatch.setattr(library.extras, "refresh", extras.append)
+    assert library.refresh_all(scheduled=True) == 1
+    assert states(library, sid)[5.0] == DownloadState.QUEUED
+    assert not extras
+    assert list(library._maintenance_ids) == [sid]
+    library._refresh_series(sid, None, False, False, maintenance=True)
+    assert extras == [sid]
