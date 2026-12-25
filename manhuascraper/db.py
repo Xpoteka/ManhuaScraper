@@ -196,6 +196,8 @@ class Chapter(Base):
         Index("ix_chapters_queue", "state", "queued_at", "series_id", "number"),
         # The download queue goes newest release first (4.7.0).
         Index("ix_chapters_newest", "state", "published_at", "number"),
+        # Calendar/forecast queries: per-series latest release date without full table scan.
+        Index("ix_chapters_series_published", "series_id", "published_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

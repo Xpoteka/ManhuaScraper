@@ -52,6 +52,8 @@ MEASURE_FLUSH_INTERVAL = 1.0
 
 #: Missing-file sentinel stored in ``Chapter.file_size`` after a disk check fails.
 MISSING_FILE_SIZE = -1
+#: Drop the cached stats snapshot from RAM after this many seconds without a request.
+IDLE_EVICT = 300.0
 
 
 @dataclass
@@ -96,6 +98,7 @@ class _StatsCache:
         self._lock = threading.Lock()
         self._watch: sqlite3.Connection | None = None
         self._snap: _Snapshot | None = None
+        self._last_access = 0.0
         self.builds = 0
 
     def _data_version(self) -> int:
@@ -106,12 +109,21 @@ class _StatsCache:
 
     def get(self, lib, today: date) -> _Snapshot:
         with self._lock:
+            self._last_access = time.monotonic()
             version = self._data_version()
             if self._snap is not None and self._snap.version == version and self._snap.today == today:
                 return self._snap
+            self._snap = None  # drop old snapshot before building a new one
             self._snap = _build_snapshot(lib, version, today)
             self.builds += 1
             return self._snap
+
+    def evict_idle(self, max_idle: float = IDLE_EVICT) -> bool:
+        with self._lock:
+            if self._snap is not None and time.monotonic() - self._last_access >= max_idle:
+                self._snap = None
+                return True
+            return False
 
     def close(self) -> None:
         with self._lock:
@@ -241,9 +253,10 @@ class _Measurer:
                 session.execute(stmt, batch)
             last_flush = time.monotonic()
 
-        for rel_dir, items in by_dir.items():
+        while by_dir:
             if stopped():
                 break
+            rel_dir, items = by_dir.popitem()
             folder = str(lib.settings.path(rel_dir)) if rel_dir else root
             wanted = {name for _, name, _, _ in items}
             found: dict[str, int] = {}
@@ -301,6 +314,13 @@ def _measurer_for(lib) -> _Measurer:
         if m is None:
             m = _measurers[key] = _Measurer()
         return m
+
+
+def evict_idle(max_idle: float = IDLE_EVICT) -> int:
+    """Drop cached stats snapshots that have not been read recently."""
+    with _registry_lock:
+        caches = list(_caches.values())
+    return sum(1 for c in caches if c.evict_idle(max_idle))
 
 
 def close(lib) -> None:

@@ -28,15 +28,17 @@ import shutil
 import threading
 import time
 from collections import Counter, deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import exists, false, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from .adult import is_adult
-from . import chaptercheck, indexers, sidecar, sources, stats, webhook
+from . import chaptercheck, indexers, memory, sidecar, sources, stats, webhook
 from . import folders as folder_picker
 from .config import LATEST_PREFIX, Settings, root_of, root_prefix
 from .db import (
@@ -182,7 +184,43 @@ LATEST_RECHECK_DAYS = 7
 #: Queued chapters looked at to find one a site with a free slot can start (was 2,000 before 4.9.0).
 CLAIM_WINDOW = 5000
 #: Never run more download threads than this, whatever the settings add up to.
-MAX_WORKERS = 48
+MAX_WORKERS = 24
+#: How often idle sessions, caches, and freed C heap pages are reclaimed (seconds).
+HOUSEKEEP_SECONDS = 60.0
+
+
+class _WorkerWake:
+    """Wake one idle download worker when a slot frees up, or all of them when work is queued."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._pending = 0
+        self._broadcast = 0
+
+    def epoch(self) -> int:
+        with self._cond:
+            return self._broadcast
+
+    def set(self) -> None:
+        with self._cond:
+            self._broadcast += 1
+            self._cond.notify_all()
+
+    def wake_one(self) -> None:
+        with self._cond:
+            self._pending += 1
+            self._cond.notify(1)
+
+    def wait(self, seen_epoch: int, timeout: float | None = None) -> None:
+        with self._cond:
+            if self._broadcast != seen_epoch:
+                return
+            if self._pending > 0:
+                self._pending -= 1
+                return
+            self._cond.wait(timeout=timeout)
+            if self._broadcast == seen_epoch and self._pending > 0:
+                self._pending -= 1
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -219,8 +257,11 @@ class Library:
         self._registry_lock = threading.Lock()
         self._series_locks: dict[int, threading.Lock] = {}
         self._stop = threading.Event()
-        self._wake_worker = threading.Event()
+        self._wake_worker = _WorkerWake()
         self._wake_monitor = threading.Event()
+        self._cover_sem = threading.Semaphore(2)
+        self._cover_pending: set[tuple[int, bool]] = set()
+        self._idle_hooks: list[Callable[[], Any]] = []
         self._monitor_only: list[int] | None = None  # Update Filtered: check just these series once
         self._last_full_run: datetime | None = None
         self._threads: list[threading.Thread] = []
@@ -537,13 +578,23 @@ class Library:
     # ------------------------------------------------------------ covers
 
     def _save_cover_async(self, series_id: int, replace: bool = False) -> None:
+        key = (series_id, replace)
+        with self._registry_lock:
+            if key in self._cover_pending:
+                return
+            self._cover_pending.add(key)
+
         def run() -> None:
             try:
-                self.save_cover(series_id, replace)
+                with self._cover_sem:
+                    self.save_cover(series_id, replace)
             except Exception:
                 log.exception("Cover download failed")
+            finally:
+                with self._registry_lock:
+                    self._cover_pending.discard(key)
 
-        threading.Thread(target=run, daemon=True).start()
+        threading.Thread(target=run, name=f"cover-{series_id}", daemon=True).start()
 
     def save_cover(self, series_id: int, replace: bool = True) -> Path | None:
         with self.Session() as session:
@@ -685,6 +736,7 @@ class Library:
                         + (f" ({event_note})" if event_note else ""), "info", s)
         # A hand-picked entry brings its cover; an automatic match keeps a cover already on disk.
         self._save_cover_async(series_id, replace=not event_note.startswith("matched automatically"))
+        self.sidecars.mark(series_id)
 
     def unlink_indexer(self, series_id: int) -> None:
         """Use no indexer for this series: its details come from its download site from now on."""
@@ -696,6 +748,7 @@ class Library:
             s.latest_chapter = None
             s.index_state = IndexState.NONE
             self._event(session, "linked", f"{s.title}: details now come from its download site", "info", s)
+        self.sidecars.mark(series_id)
         try:
             self.refresh_series(series_id, force_metadata=True)
         except Exception as exc:
@@ -724,6 +777,7 @@ class Library:
 
         # 1. Metadata from the indexer. Series waiting for a hand-picked match
         # are looked up again now and then, a fallback indexer may know them.
+        metadata_updated = False
         if state == IndexState.PENDING or (state == IndexState.REVIEW and (force_metadata or _older_than(meta_at, hours))):
             try:
                 self._try_link_indexer(series_id)
@@ -734,6 +788,7 @@ class Library:
                 meta = self.indexer_for(ikey).get_series(iid)
                 with self.Session.begin() as session:
                     self._apply_metadata(session.get(Series, series_id), meta)
+                metadata_updated = True
             except Exception as exc:
                 log.warning("Metadata refresh failed for series %s: %s", series_id, exc)
 
@@ -798,7 +853,10 @@ class Library:
 
         # 4. Merge them into one chapter list.
         with self.Session.begin() as session:
-            s = session.get(Series, series_id)
+            s = session.scalar(select(Series).where(Series.id == series_id).options(
+                selectinload(Series.links),
+                selectinload(Series.chapters).selectinload(Chapter.releases),
+            ))
             for lk in s.links:
                 if lk.source in fetched:
                     lk.last_checked_at, lk.error = utcnow(), None
@@ -809,6 +867,7 @@ class Library:
             if s.index_state != IndexState.LINKED and fetched:
                 first = next(k for k in self.source_order(s.preferred_source) + list(fetched) if k in fetched)
                 self._apply_site_metadata(s, fetched[first])
+                metadata_updated = True
             new, unlocked = self._merge_chapters(session, s, fetched)
             s.last_checked_at = utcnow()
             if queue_new if queue_new is not None else s.monitored:
@@ -820,6 +879,8 @@ class Library:
                 self._event(session, "refreshed", f"{s.title}: {len(new)} new chapter(s) ({nums})", "info", s)
             count = len(new)
             wake = any(c.state == DownloadState.QUEUED for c in new + unlocked)
+        if metadata_updated:
+            self.sidecars.mark(series_id)
         if wake:
             self._wake_worker.set()
         if linked and not fetched:
@@ -1046,6 +1107,7 @@ class Library:
     def update_series(self, series_id: int, monitored: bool | None = None,
                       preferred_source: str | None = None, adult: bool | None = None) -> None:
         """Change a series. ``adult`` marks it 18+ (or not) by hand, over what the indexer says."""
+        adult_changed = False
         with self.Session.begin() as session:
             series = session.get(Series, series_id)
             if series is None:
@@ -1054,12 +1116,15 @@ class Library:
                 series.monitored = monitored
             if adult is not None and adult != bool(series.adult):
                 series.adult, series.adult_manual = adult, True
+                adult_changed = True
                 self._event(session, "edited", f"{series.title}: {'marked' if adult else 'no longer marked'} as 18+",
                             series=series)
             if preferred_source is not None:
                 if preferred_source and preferred_source not in sources.available():
                     raise ValueError(f"Unknown site: {preferred_source}")
                 series.preferred_source = preferred_source or None
+        if adult_changed:
+            self.sidecars.mark(series_id)
 
     def set_source_link(self, series_id: int, source: str, source_series_id: str | None = None,
                         url: str | None = None) -> int:
@@ -1132,6 +1197,10 @@ class Library:
             self._event(session, "deleted", f"Removed {title}" + (" and its files" if delete_files else ""), "warning")
         if delete_files:
             self._delete_series_files(folder, files)
+        with self._registry_lock:
+            self._series_locks.pop(series_id, None)
+        with self._claim_lock:
+            self._series_site.pop(series_id, None)
 
     def _delete_series_files(self, folder: Path, files: list[str]) -> None:
         """Delete only what we downloaded: our chapter files and cover.
@@ -1230,6 +1299,10 @@ class Library:
             if old != new:
                 shutil.move(old, new)
         self._delete_series_files(src_folder, [])  # cover, and the folder if now empty
+        with self._registry_lock:
+            self._series_locks.pop(source_id, None)
+        with self._claim_lock:
+            self._series_site.pop(source_id, None)
         self.sidecars.mark(target_id)
 
     # ------------------------------------------------------------ chapters
@@ -1633,43 +1706,65 @@ class Library:
         """
         with self._claim_lock:
             limits = self.download_limits()
-            with self.Session() as session:
-                q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source, Chapter.series_id).join(Series)
-                     .where(Chapter.state == DownloadState.QUEUED)
-                     .order_by(*queue_order()).limit(CLAIM_WINDOW))
-                if ready_only:
-                    q = q.where(or_(Chapter.retry_at.is_(None), Chapter.retry_at <= utcnow()))
-                rows = session.execute(q).all()
-                if not rows:
-                    return None
-                rels: dict[int, list[tuple[str, bool, bool]]] = {}
-                ids = [r[0] for r in rows]
-                for i in range(0, len(ids), 500):
-                    for cid, src, locked, blocked in session.execute(
-                            select(ChapterRelease.chapter_id, ChapterRelease.source, ChapterRelease.locked,
-                                   ChapterRelease.blocked).where(ChapterRelease.chapter_id.in_(ids[i:i + 500]))):
-                        rels.setdefault(cid, []).append((src, locked, blocked))
-                homes = self._home_sites(session, {r[3] for r in rows}) if self.app_settings.one_site_per_series else {}
+            enabled = self.enabled_sources()
+            free_sites = {k for k in enabled if self._busy[k] < limits.get(k, {}).get("chapters", 1)}
             pick, primary, pick_series = None, None, None
-            spill = self.app_settings.use_free_sites
-            for cid, pinned, preferred, sid in rows:
-                sites = self._usable_sources(pinned, preferred, rels.get(cid, []))
-                if not sites or not respect_limits:
-                    pick, primary, pick_series = cid, (sites[0] if sites else None), sid
-                    break
-                home = (homes.get(sid) or self._series_site.get(sid)) if self.app_settings.one_site_per_series else None
-                if pinned:  # a pinned chapter only ever starts from its pinned site (or the first one)
-                    tries = sites[:1]
-                elif home in sites:  # the series' own site: wait for it, even when others are free
-                    tries = [home]
-                else:
-                    tries = sites if spill else sites[:1]
-                for site in tries:
-                    if self._busy[site] < limits.get(site, {}).get("chapters", 1):
-                        pick, primary, pick_series = cid, site, sid
+            if respect_limits and not free_sites:
+                # Every site is at its chapter limit: only look for a chapter with no usable release
+                # so it can fail immediately, instead of scanning CLAIM_WINDOW rows and releases.
+                has_usable = exists().where(
+                    ChapterRelease.chapter_id == Chapter.id,
+                    ChapterRelease.blocked.is_(False),
+                    ChapterRelease.locked.is_(False),
+                    ChapterRelease.source.in_(enabled),
+                ) if enabled else false()
+                with self.Session() as session:
+                    q = (select(Chapter.id, Chapter.series_id)
+                         .where(Chapter.state == DownloadState.QUEUED, ~has_usable)
+                         .order_by(*queue_order()).limit(1))
+                    if ready_only:
+                        q = q.where(or_(Chapter.retry_at.is_(None), Chapter.retry_at <= utcnow()))
+                    dead = session.execute(q).first()
+                if dead is None:
+                    return None
+                pick, primary, pick_series = dead[0], None, dead[1]
+            else:
+                with self.Session() as session:
+                    q = (select(Chapter.id, Chapter.pinned_source, Series.preferred_source, Chapter.series_id).join(Series)
+                         .where(Chapter.state == DownloadState.QUEUED)
+                         .order_by(*queue_order()).limit(CLAIM_WINDOW))
+                    if ready_only:
+                        q = q.where(or_(Chapter.retry_at.is_(None), Chapter.retry_at <= utcnow()))
+                    rows = session.execute(q).all()
+                    if not rows:
+                        return None
+                    rels: dict[int, list[tuple[str, bool, bool]]] = {}
+                    ids = [r[0] for r in rows]
+                    for i in range(0, len(ids), 500):
+                        for cid, src, locked, blocked in session.execute(
+                                select(ChapterRelease.chapter_id, ChapterRelease.source, ChapterRelease.locked,
+                                       ChapterRelease.blocked).where(ChapterRelease.chapter_id.in_(ids[i:i + 500]))):
+                            rels.setdefault(cid, []).append((src, locked, blocked))
+                    homes = self._home_sites(session, {r[3] for r in rows}) if self.app_settings.one_site_per_series else {}
+                spill = self.app_settings.use_free_sites
+                for cid, pinned, preferred, sid in rows:
+                    sites = self._usable_sources(pinned, preferred, rels.get(cid, []))
+                    if not sites or not respect_limits:
+                        pick, primary, pick_series = cid, (sites[0] if sites else None), sid
                         break
-                if pick is not None:
-                    break
+                    home = (homes.get(sid) or self._series_site.get(sid)) if self.app_settings.one_site_per_series else None
+                    if pinned:  # a pinned chapter only ever starts from its pinned site (or the first one)
+                        tries = sites[:1]
+                    elif home in sites:  # the series' own site: wait for it, even when others are free
+                        tries = [home]
+                    else:
+                        tries = sites if spill else sites[:1]
+                    for site in tries:
+                        if site in free_sites:
+                            pick, primary, pick_series = cid, site, sid
+                            break
+                    if pick is not None:
+                        break
             if pick is None:
                 return None
             with self.Session.begin() as session:
@@ -1720,8 +1815,7 @@ class Library:
         order = self.source_order(series.preferred_source, ch.pinned_source)
         rank = {k: i for i, k in enumerate(order)}
         with self.Session() as session:  # MangaDex's chapter name and volume, for ComicInfo.xml
-            extra = session.get(SeriesExtra, series.id)
-            names = (extra.chapter_names if extra else None) or {}
+            names = session.scalar(select(SeriesExtra.chapter_names).where(SeriesExtra.series_id == series.id)) or {}
         md_name, md_volume = sidecar.chapter_title(ch, names), sidecar.chapter_volume(ch, names)
         # The site the chapter was started from goes first (with free sites on, that can be a later
         # one); the others follow in the usual order if it fails.
@@ -1756,7 +1850,7 @@ class Library:
             self.active.pop(ch.id, None)
             if primary:
                 self._adjust_busy(primary, -1)
-            self._wake_worker.set()  # a slot is free
+            self._wake_worker.wake_one()  # one slot is free: wake one worker, not all of them
 
     def _adjust_busy(self, key: str, delta: int) -> None:
         with self._claim_lock:
@@ -1786,6 +1880,7 @@ class Library:
             row.retry_at = utcnow() + timedelta(minutes=5 * tries) if retry else None
             row.error = error[:1000]
             if not retry:
+                self._retries.pop(ch.id, None)
                 self._event(session, "failed", f"{series.title} {name}: {error}", "error",
                             session.get(Series, series.id), row)
 
@@ -1829,6 +1924,7 @@ class Library:
 
     def _ensure_workers(self) -> None:
         with self._workers_lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
             while self._worker_count < self.wanted_workers():
                 self._worker_count += 1
                 t = threading.Thread(target=self._worker_loop, name=f"download-worker-{self._worker_count}",
@@ -1842,6 +1938,7 @@ class Library:
                 if self._worker_count > self.wanted_workers():  # limits went down
                     self._worker_count -= 1
                     return
+            epoch = self._wake_worker.epoch()
             try:
                 # Retried chapters have a retry_at in the future; they are skipped until then.
                 job = self._claim()
@@ -1851,8 +1948,7 @@ class Library:
                 log.exception("Worker error")
                 job = None
             if not job:
-                self._wake_worker.wait(timeout=30)
-                self._wake_worker.clear()
+                self._wake_worker.wait(epoch, timeout=30)
 
     # ------------------------------------------------------------ monitor
 
@@ -1918,17 +2014,58 @@ class Library:
         self.last_monitor_run = datetime.now(timezone.utc) - timedelta(days=1)
         self._wake_monitor.set()
 
+    # ------------------------------------------------------------ housekeeping
+
+    def housekeep(self, max_idle: float | None = None) -> dict[str, int]:
+        """Release idle HTTP sessions, stale caches, and fragmented C heap pages."""
+        closed_sessions = 0
+        pruned_caches = 0
+        with self._registry_lock:
+            srcs = list(self._sources.values())
+            idxs = list(self._indexers.values())
+            hooks = list(self._idle_hooks)
+        for src in srcs:
+            if hasattr(src, "prune_idle"):
+                closed_sessions += src.prune_idle(max_idle)
+            if hasattr(src, "prune_cache") and src.prune_cache():
+                pruned_caches += 1
+        for idx in idxs:
+            if hasattr(idx.http, "prune_idle"):
+                closed_sessions += idx.http.prune_idle(max_idle)
+        closed_sessions += self.import_lists.prune_idle(max_idle)
+        closed_sessions += self.extras.prune_idle(max_idle)
+        pruned_caches += stats.evict_idle()
+        for hook in hooks:
+            try:
+                if hook():
+                    pruned_caches += 1
+            except Exception:
+                log.debug("Idle hook failed", exc_info=True)
+        # Reclaim freed Python/C heap pages back to the OS when idle or after pruning.
+        if closed_sessions or pruned_caches or not self.active:
+            memory.trim()
+        return {"closed_sessions": closed_sessions, "pruned_caches": pruned_caches}
+
+    def _housekeep_loop(self) -> None:
+        while not self._stop.wait(timeout=HOUSEKEEP_SECONDS):
+            try:
+                self.housekeep()
+            except Exception:
+                log.exception("Housekeeping error")
+
     # ------------------------------------------------------------ lifecycle
 
     def start(self) -> None:
         _raise_open_files_limit()
+        memory.configure_allocator()
         # Chapters left "downloading" by a crash or restart go back in the queue.
         with self.Session.begin() as session:
             session.execute(update(Chapter).where(Chapter.state == DownloadState.DOWNLOADING)
                             .values(state=DownloadState.QUEUED))
         for target, name in ((self._monitor_loop, "monitor"), (self.import_lists.loop, "import-lists"),
                              (self.latest.loop, "latest-releases"),
-                             (lambda: self.sidecars.loop(self._stop), "sidecars")):
+                             (lambda: self.sidecars.loop(self._stop), "sidecars"),
+                             (self._housekeep_loop, "housekeep")):
             t = threading.Thread(target=target, name=name, daemon=True)
             t.start()
             self._threads.append(t)

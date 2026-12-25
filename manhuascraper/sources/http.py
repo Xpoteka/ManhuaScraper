@@ -25,6 +25,16 @@ from typing import Any, Iterator
 
 from curl_cffi import requests as cffi
 
+try:
+    from curl_cffi import CurlOpt
+
+    _MAXCONNECTS_OPT: dict[Any, Any] = {CurlOpt.MAXCONNECTS: 2}
+except Exception:  # older curl_cffi or stubbed module
+    _MAXCONNECTS_OPT = {}
+
+#: Seconds an extra pooled session may sit idle before being closed to free BoringSSL/libcurl buffers.
+IDLE_SESSION_TIMEOUT = 60.0
+
 log = logging.getLogger(__name__)
 
 DEFAULT_HEADERS = {
@@ -188,9 +198,11 @@ class HttpClient:
         timeout: float = 30.0,
         retries: int = 3,
         pool_size: int = 1,
+        idle_timeout: float = IDLE_SESSION_TIMEOUT,
     ) -> None:
         self.impersonate = impersonate
         self.timeout = timeout
+        self.idle_timeout = idle_timeout
         self._session = self._new_session()
         self.limiter = RateLimiter(rate_limit)
         self.retries = retries
@@ -206,6 +218,7 @@ class HttpClient:
         # Requests marked first_in_line() get the next free session before the others.
         self._sessions = [self._session]
         self._idle = [self._session]
+        self._last_used: dict[int, float] = {}
         self._pool_size = max(1, pool_size)
         self._cond = threading.Condition()
         self._urgent = 0
@@ -229,11 +242,19 @@ class HttpClient:
         # already hands a session to one thread at a time; with a handle per thread, every
         # download worker kept its own handle (and open connection) for every session of every
         # site, until the app ran out of open files ("[Errno 24] Too many open files").
+        # Cap libcurl's per-handle connection cache (MAXCONNECTS=2) so pooled sessions do not
+        # keep 5 idle TLS/HTTP2 connections each.
+        kwargs: dict[str, Any] = {"impersonate": self.impersonate, "timeout": self.timeout}
+        if _MAXCONNECTS_OPT:
+            kwargs["curl_options"] = dict(_MAXCONNECTS_OPT)
         try:
-            session = cffi.Session(impersonate=self.impersonate, timeout=self.timeout,
-                                   use_thread_local_curl=False)
-        except TypeError:  # curl_cffi before 0.10
-            session = cffi.Session(impersonate=self.impersonate, timeout=self.timeout)
+            session = cffi.Session(**kwargs, use_thread_local_curl=False)
+        except TypeError:  # curl_cffi before 0.10 or without curl_options
+            kwargs.pop("curl_options", None)
+            try:
+                session = cffi.Session(**kwargs, use_thread_local_curl=False)
+            except TypeError:
+                session = cffi.Session(**kwargs)
         session.headers.update(DEFAULT_HEADERS)
         return session
 
@@ -262,7 +283,9 @@ class HttpClient:
             try:
                 while True:
                     if self._idle and (urgent or not self._urgent):
-                        return self._idle.pop()
+                        session = self._idle.pop()
+                        self._last_used.pop(id(session), None)
+                        return session
                     if len(self._sessions) < self._pool_size:
                         session = self._new_session()
                         session.headers.update(self.session.headers)
@@ -278,12 +301,44 @@ class HttpClient:
         with self._cond:
             extra = session is not self.session and len(self._sessions) > self._pool_size
             if self._closed or extra:  # closed meanwhile, or the pool got smaller
-                if extra:
+                self._last_used.pop(id(session), None)
+                if extra and session in self._sessions:
                     self._sessions.remove(session)
                 session.close()
             else:
+                self._last_used[id(session)] = time.monotonic()
                 self._idle.append(session)
             self._cond.notify_all()
+
+    def prune_idle(self, max_idle: float | None = None) -> int:
+        """Close extra pooled sessions idle longer than ``max_idle`` seconds.
+
+        The primary ``self.session`` (which holds any cookies sources set) is kept; extra
+        burst sessions are closed so their BoringSSL/libcurl buffers return to the OS.
+        """
+        timeout = self.idle_timeout if max_idle is None else max_idle
+        cutoff = time.monotonic() - timeout
+        to_close: list[cffi.Session] = []
+        with self._cond:
+            if self._closed or len(self._sessions) <= 1:
+                return 0
+            kept: list[cffi.Session] = []
+            for session in self._idle:
+                used = self._last_used.get(id(session), 0.0)
+                if session is not self._session and used and used <= cutoff:
+                    to_close.append(session)
+                    self._last_used.pop(id(session), None)
+                    if session in self._sessions:
+                        self._sessions.remove(session)
+                else:
+                    kept.append(session)
+            self._idle = kept
+        for session in to_close:
+            try:
+                session.close()
+            except Exception:
+                pass
+        return len(to_close)
 
     def request(self, method: str, url: str, *, check: bool = True, **kwargs: Any) -> cffi.Response:
         last_exc: Exception | None = None
@@ -365,5 +420,6 @@ class HttpClient:
         with self._cond:
             self._closed = True
             idle, self._idle = self._idle, []
+            self._last_used.clear()
         for session in idle:
             session.close()

@@ -32,6 +32,10 @@ from .db import CustomFilter, Series, SeriesSource
 #: Lists rebuild at least this often (seconds) even when nothing was written: the
 #: date filters ("added in the last 7 days") move with the clock.
 MAX_AGE = 60.0
+#: Drop cached library snapshots from RAM after this many seconds without a request.
+IDLE_EVICT = 180.0
+#: Maximum distinct (filter, fields) payloads kept per snapshot.
+MAX_PAYLOADS = 4
 
 #: What the web UI's lists show, search and sort by. ``GET /api/series?fields=`` takes any keys;
 #: the UI asks for these, which is a sixth of the full list (no descriptions, tags or links).
@@ -96,22 +100,24 @@ def to_json(data: Any) -> bytes:
 
 @dataclass
 class Payload:
-    """One answer, ready to send."""
+    """One answer, ready to send. Stored gzipped in RAM (~5x smaller); plain JSON is decoded on demand."""
 
-    body: bytes
+    _gzip: bytes
     etag: str
-    _gzip: bytes | None = None
 
     @classmethod
     def of(cls, data: Any) -> "Payload":
         body = to_json(data)
-        return cls(body, 'W/"' + hashlib.blake2b(body, digest_size=10).hexdigest() + '"')
+        etag = 'W/"' + hashlib.blake2b(body, digest_size=10).hexdigest() + '"'
+        return cls(gzip.compress(body, compresslevel=6, mtime=0), etag)
 
     @property
     def gzipped(self) -> bytes:
-        if self._gzip is None:
-            self._gzip = gzip.compress(self.body, compresslevel=6, mtime=0)
         return self._gzip
+
+    @property
+    def body(self) -> bytes:
+        return gzip.decompress(self._gzip)
 
 
 @dataclass
@@ -138,7 +144,7 @@ class Snapshot:
                 rows = self.items if filter_key is None else [x for x in self.items if filter_key in x["filters"]]
                 if fields is not None:
                     rows = [{k: x[k] for k in fields if k in x} for x in rows]
-                if len(self._payloads) >= 12:  # an API client trying many field sets
+                if len(self._payloads) >= MAX_PAYLOADS:  # an API client trying many field sets
                     self._payloads.pop(next(iter(self._payloads)))
                 hit = self._payloads[key] = Payload.of(rows)
             return hit
@@ -164,6 +170,7 @@ class LibraryList:
         self._lock = threading.Lock()
         self._snaps: dict[bool, Snapshot] = {}
         self._watch: sqlite3.Connection | None = None
+        self._last_access = 0.0
         self.builds = 0  # how many times the list was built (for the tests and the curious)
 
     def _data_version(self) -> int:
@@ -182,12 +189,24 @@ class LibraryList:
                 self._watch = None
             self._snaps.clear()
 
+    def evict_idle(self, max_idle: float = IDLE_EVICT) -> bool:
+        """Drop cached snapshots when nobody has read the library list recently."""
+        with self._lock:
+            if self._snaps and time.monotonic() - self._last_access >= max_idle:
+                self._snaps.clear()
+                return True
+            return False
+
     def get(self, hide_adult: bool = False) -> Snapshot:
         """The current list; without the 18+ series when ``hide_adult``."""
         with self._lock:  # a second request waits for the first one's list instead of building its own
+            now = time.monotonic()
+            self._last_access = now
             version = self._data_version()
             snap = self._snaps.get(hide_adult)
-            if snap is None or snap.version != version or time.monotonic() - snap.built > MAX_AGE:
+            if snap is None or snap.version != version or now - snap.built > MAX_AGE:
+                # Free any previous snapshot before allocating the new one so peak RAM never doubles.
+                self._snaps.clear()
                 snap = self._snaps[hide_adult] = self._build(hide_adult, version)
                 self.builds += 1
             return snap

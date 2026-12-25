@@ -441,9 +441,14 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        with lib._registry_lock:
+            lib._idle_hooks.append(listing.evict_idle)
         if start_background:
             lib.start()
         yield
+        with lib._registry_lock:
+            if listing.evict_idle in lib._idle_hooks:
+                lib._idle_hooks.remove(listing.evict_idle)
         if start_background:
             lib.stop()
         listing.close()
@@ -1372,8 +1377,12 @@ def create_app(library: Library | None = None, start_background: bool = True, au
 
     def _per_site(counter: str) -> dict[str, int]:
         """A counter of every site's HTTP clients (pages and images), by site."""
-        return {k: sum(getattr(h, counter, 0) for h in {id(c): c for c in (src.http, src.image_http)}.values())
-                for k, src in list(lib._sources.items())}
+        out: dict[str, int] = {}
+        for k, src in list(lib._sources.items()):
+            # Read _image_http directly so /api/status never creates an unused image pool.
+            clients = {id(c): c for c in (src.http, getattr(src, "_image_http", None)) if c is not None}
+            out[k] = sum(getattr(h, counter, 0) for h in clients.values())
+        return out
 
     @app.get("/api/status")
     def status():

@@ -298,9 +298,9 @@ class ImportLists:
         wanted.discard("")
         if not wanted:
             return None
-        for s in session.scalars(select(Series)):
-            if normalize(s.title) in wanted or normalize(s.file_title) in wanted:
-                return s
+        for sid, title, lib_title in session.execute(select(Series.id, Series.title, Series.library_title)):
+            if normalize(title) in wanted or normalize(lib_title or title) in wanted:
+                return session.get(Series, sid)
         return None
 
     def _process(self, item_id: int) -> ImportItemState | None:
@@ -508,6 +508,15 @@ class ImportLists:
                 self.sync_due()
             except Exception:
                 log.exception("Import list sync error")
+
+    def prune_idle(self, max_idle: float | None = None) -> int:
+        closed = 0
+        with self._providers_lock:
+            providers = list(self._providers.values())
+        for p in providers:
+            if hasattr(p.http, "prune_idle"):
+                closed += p.http.prune_idle(max_idle)
+        return closed
 
     def close(self) -> None:
         self._wake.set()

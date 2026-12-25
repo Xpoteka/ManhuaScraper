@@ -28,6 +28,8 @@ from . import __version__
 log = logging.getLogger(__name__)
 
 TIMEOUT = 10
+#: Limit concurrent webhook deliveries without keeping idle threads alive.
+_SEND_SEM = threading.Semaphore(2)
 
 
 def check_url(url: str) -> str:
@@ -63,8 +65,9 @@ def send_async(url: str, secret: str, body: dict) -> None:
         return
 
     def run() -> None:
-        ok, msg = send(url, secret, body)
-        if not ok:
-            log.warning("Webhook %s: %s", body.get("event"), msg)
+        with _SEND_SEM:
+            ok, msg = send(url, secret, body)
+            if not ok:
+                log.warning("Webhook %s: %s", body.get("event"), msg)
 
     threading.Thread(target=run, name="webhook", daemon=True).start()

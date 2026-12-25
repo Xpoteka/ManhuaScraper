@@ -75,6 +75,14 @@ class Hentara(Source):
         except Exception as exc:
             raise SourceError(f"Hentara answered with something that is not JSON: {exc}") from exc
 
+    def prune_cache(self) -> bool:
+        """Drop the cached catalogue JSON once it expires so idle memory stays low."""
+        with self._index_lock:
+            if self._index is not None and time.monotonic() - self._index_at > INDEX_MAX_AGE:
+                self._index = None
+                return True
+            return False
+
     def index(self) -> list[dict[str, Any]]:
         """Every series on the site (cached for half an hour)."""
         with self._index_lock:

@@ -256,6 +256,14 @@ class Source(abc.ABC):
     def get_chapters(self, series_id: str) -> list[ChapterInfo]:
         return self.get_series(series_id).chapters
 
+    def prune_idle(self, max_idle: float | None = None) -> int:
+        """Close extra idle sessions in this source's HTTP clients without creating unused ones."""
+        closed = 0
+        for client in (self.http, self._image_http):
+            if client is not None and hasattr(client, "prune_idle"):
+                closed += client.prune_idle(max_idle)
+        return closed
+
     def close(self) -> None:
         self.http.close()
         if self._image_http is not None:
